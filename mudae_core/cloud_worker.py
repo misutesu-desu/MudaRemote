@@ -304,6 +304,9 @@ def main():
     transport = None
     worker = None
     previous = {}
+    # Bot processes inherit this. glibc otherwise opens up to eight arenas
+    # per CPU, and each one holds on to freed memory.
+    os.environ.setdefault("MALLOC_ARENA_MAX", "2")
     try:
         transport = RequestsTransport(
             os.environ.get("MUDAREMOTE_CLOUD_URL", ""),

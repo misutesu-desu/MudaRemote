@@ -118,7 +118,7 @@
     {
       "path": "mudae_core/cloud_worker.py",
       "url": "https://raw.githubusercontent.com/misutesu-desu/MudaRemote/v5.3.9/mudae_core/cloud_worker.py",
-      "sha256": "c8acc8900fc8f970d30f458f7318b246504a816ce15fee36907776c4ad1de5d0"
+      "sha256": "52607f21bb86bf0201ba36da322484f2088ce8cd57e4099a4f9c8fffcfb9b2b8"
     },
     {
       "path": "mudae_core/sphere_runtime.py",

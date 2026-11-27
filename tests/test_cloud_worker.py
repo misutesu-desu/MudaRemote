@@ -217,5 +217,20 @@ class WorkerTests(unittest.TestCase):
         transport.close.assert_called_once()
 
 
+class MainTests(unittest.TestCase):
+    def test_bot_processes_get_few_malloc_arenas(self):
+        import os
+        from unittest.mock import patch
+        from mudae_core import cloud_worker
+        env = {k: v for k, v in os.environ.items() if k != "MALLOC_ARENA_MAX"}
+        env["MUDAREMOTE_CLOUD_URL"] = ""
+        with patch.dict(os.environ, env, clear=True):
+            self.assertEqual(cloud_worker.main(), 1)
+            self.assertEqual(os.environ.get("MALLOC_ARENA_MAX"), "2")
+        with patch.dict(os.environ, dict(env, MALLOC_ARENA_MAX="4"), clear=True):
+            cloud_worker.main()
+            self.assertEqual(os.environ.get("MALLOC_ARENA_MAX"), "4")
+
+
 if __name__ == "__main__":
     unittest.main()
