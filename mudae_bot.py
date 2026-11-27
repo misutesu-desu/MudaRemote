@@ -361,6 +361,12 @@ def _install_discord_login_fallbacks():
 
 _install_discord_login_fallbacks()
 
+from mudae_core.memory_diag import install_interaction_limit, memory_report
+
+from discord.state import ConnectionState as _DiscordConnectionState
+
+install_interaction_limit(_DiscordConnectionState)
+
 try:
     from discord.http import Route
 except ImportError:
@@ -3402,6 +3408,7 @@ def run_bot(preset_name, preset_data, log_function=print_log):
 
     async def health_monitor_task():
         unhealthy = 0
+        checks = 0
         while not client.is_closed():
             for _ in range(30):
                 await asyncio.sleep(2)
@@ -3409,6 +3416,13 @@ def run_bot(preset_name, preset_data, log_function=print_log):
                     return
                 await client._preset_reload.poll_once()
             request_hourly_status_refresh()
+            checks += 1
+            # One minute per check: report memory 10 minutes after start, then hourly.
+            if getattr(client, "debug_mode", False) and checks % 60 == 10:
+                try:
+                    BotLogger.log(memory_report(client), preset_name, "DEBUG", client)
+                except Exception as e:
+                    BotLogger.log(f"Memory report failed: {e}", preset_name, "DEBUG", client)
             if client.latency == float('inf'):
                 unhealthy += 1
                 BotLogger.log(f"Connection lost ({unhealthy}/3).", preset_name, "ERROR")
