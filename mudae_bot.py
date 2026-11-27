@@ -700,6 +700,7 @@ def get_base_path():
 
 MUDAE_EMOJI_ASSET_DIR = os.path.join(get_base_path(), "mudae_emoji_assets")
 _mudae_emoji_asset_tasks = set()
+_mudae_emoji_asset_disabled = False
 
 
 async def cache_mudae_emoji_asset(emoji):
@@ -713,7 +714,14 @@ async def cache_mudae_emoji_asset(emoji):
     if os.path.isfile(destination):
         return
 
-    os.makedirs(MUDAE_EMOJI_ASSET_DIR, exist_ok=True)
+    global _mudae_emoji_asset_disabled
+    try:
+        os.makedirs(MUDAE_EMOJI_ASSET_DIR, exist_ok=True)
+    except OSError:
+        # A read-only install, like the cloud worker, cannot keep the artwork.
+        # Stop trying instead of failing once for every roll with buttons.
+        _mudae_emoji_asset_disabled = True
+        return
     url = f"https://cdn.discordapp.com/emojis/{emoji_id}.png?size=64&quality=lossless"
 
     def download():
@@ -734,6 +742,8 @@ async def cache_mudae_emoji_asset(emoji):
 
 def schedule_mudae_emoji_asset_cache(client, message):
     """Cache real button artwork without delaying roll/claim handling."""
+    if _mudae_emoji_asset_disabled:
+        return
     for component in getattr(message, "components", ()) or ():
         for button in getattr(component, "children", ()) or ():
             emoji = getattr(button, "emoji", None)
