@@ -80,6 +80,34 @@ def cache_sizes(client):
     return sizes
 
 
+_malloc_trim = None
+
+
+def release_free_memory():
+    """Hand freed heap pages back to the OS. True when glibc did it.
+
+    glibc keeps memory Python has freed inside its arenas, so a long-running
+    process stays at its peak size. ``malloc_trim(0)`` returns those pages.
+    Elsewhere, such as Windows, macOS or Android, this does nothing.
+    """
+    global _malloc_trim
+    if _malloc_trim is None:
+        _malloc_trim = False
+        try:
+            import ctypes
+            _malloc_trim = ctypes.CDLL("libc.so.6").malloc_trim
+            _malloc_trim.argtypes = [ctypes.c_size_t]
+            _malloc_trim.restype = ctypes.c_int
+        except (OSError, AttributeError, ImportError):
+            _malloc_trim = False
+    if not _malloc_trim:
+        return False
+    try:
+        return bool(_malloc_trim(0))
+    except Exception:
+        return False
+
+
 def top_object_types(limit=12):
     """The most common live object types, as (name, count) pairs."""
     counts = collections.Counter(type(obj).__name__ for obj in gc.get_objects())

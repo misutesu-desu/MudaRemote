@@ -361,7 +361,7 @@ def _install_discord_login_fallbacks():
 
 _install_discord_login_fallbacks()
 
-from mudae_core.memory_diag import install_interaction_limit, memory_report
+from mudae_core.memory_diag import install_interaction_limit, memory_report, release_free_memory
 
 from discord.state import ConnectionState as _DiscordConnectionState
 
@@ -3427,7 +3427,13 @@ def run_bot(preset_name, preset_data, log_function=print_log):
                 await client._preset_reload.poll_once()
             request_hourly_status_refresh()
             checks += 1
-            # One minute per check: report memory 10 minutes after start, then hourly.
+            # One minute per check: give freed memory back to the OS every hour.
+            if checks % 60 == 5:
+                try:
+                    release_free_memory()
+                except Exception:
+                    pass
+            # Report memory 10 minutes after start, then hourly.
             if getattr(client, "debug_mode", False) and checks % 60 == 10:
                 try:
                     BotLogger.log(memory_report(client), preset_name, "DEBUG", client)

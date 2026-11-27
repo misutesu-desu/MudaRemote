@@ -57,5 +57,32 @@ class MemoryReportTests(unittest.TestCase):
         self.assertNotIn("top=", line)
 
 
+class ReleaseFreeMemoryTests(unittest.TestCase):
+    def setUp(self):
+        self.saved = memory_diag._malloc_trim
+        self.addCleanup(setattr, memory_diag, "_malloc_trim", self.saved)
+
+    def test_calls_malloc_trim_with_zero(self):
+        calls = []
+        memory_diag._malloc_trim = lambda pad: calls.append(pad) or 1
+        self.assertTrue(memory_diag.release_free_memory())
+        self.assertEqual(calls, [0])
+
+    def test_does_nothing_without_glibc(self):
+        memory_diag._malloc_trim = False
+        self.assertFalse(memory_diag.release_free_memory())
+
+    def test_never_raises_on_this_platform(self):
+        memory_diag._malloc_trim = None
+        self.assertIn(memory_diag.release_free_memory(), (True, False))
+
+    def test_health_monitor_trims_hourly(self):
+        import inspect
+        import mudae_bot
+        source = inspect.getsource(mudae_bot)
+        self.assertIn("if checks % 60 == 5:", source)
+        self.assertIn("release_free_memory()", source)
+
+
 if __name__ == "__main__":
     unittest.main()
