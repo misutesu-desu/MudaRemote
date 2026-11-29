@@ -29,7 +29,7 @@ try:
         parse_scheduled_times,
         validate_preset,
     )
-    from mudae_core.fast_setup import rearm
+    from mudae_core.fast_setup import rearm, setup_round
     from mudae_core.filters import split_dollar_names
     from mudae_core.key_limit import normalize_scope
     from mudae_core.secrets import SecretStoreError
@@ -50,7 +50,7 @@ except (ModuleNotFoundError, ImportError) as core_error:
     import mudae_bot  # noqa: F401
     from mudae_core import SecretStore, active_stagger_seconds, prepare_active_presets
     from mudae_core.config import atomic_write_json, load_json, parse_inactive_hours, parse_scheduled_times, validate_preset
-    from mudae_core.fast_setup import rearm
+    from mudae_core.fast_setup import rearm, setup_round
     from mudae_core.filters import split_dollar_names
     from mudae_core.key_limit import normalize_scope
     from mudae_core.secrets import SecretStoreError
@@ -600,6 +600,12 @@ DEFAULTS = {
     "auto_oq_enabled": False,
     "auto_ot_enabled": False,
     "sphere_games_daily_only": False,
+    "auto_perk10": False,
+    "perk10_min_spheres": 2000,
+    "perk10_max_characters": 100,
+    "perk10_daily_cap": 3,
+    "perk10_amount": 0,
+    "perk10_now_round": 0,
     "roll_speed": 0.4,
     "snipe_delay": 2,
     "series_snipe_delay": 3,
@@ -1206,6 +1212,7 @@ class PresetEditor:
         self.presets = {}
         self.current_preset = None
         self._fast_setup_draft = None
+        self._perk10_now_round_draft = None
         self.widgets = {}  # Store widget references for data binding
         self.settings_fields = []  # References for real-time search/filter
         self.subframe_controls = {}  # Map of subframe -> control_key
@@ -1530,6 +1537,13 @@ class PresetEditor:
                 if not query or query in lbl or query in key:
                     child.pack(fill=tk.X, pady=5)
                     any_match = True
+            elif isinstance(child, CollapsibleLabelFrame):
+                sub_match = self._filter_container_children(child.content, query)
+                if not query or sub_match:
+                    child.pack(fill=tk.X, pady=5)
+                    if query and not child.is_open:
+                        child.toggle()
+                    any_match = any_match or sub_match
             elif isinstance(child, (tk.Frame, ttk.Frame, tk.LabelFrame)):
                 # Filter its children recursively
                 sub_match = self._filter_container_children(child, query)
@@ -3013,6 +3027,35 @@ class PresetEditor:
         self.add_checkbox(power_frame.content, "auto_oq_enabled", "Auto $oq (Automatically play Sphere Quest when available)")
         self.add_checkbox(power_frame.content, "auto_ot_enabled", "Auto $ot (Automatically play Sphere Trace when available)")
         self.add_checkbox(power_frame.content, "sphere_games_daily_only", "Sphere Games: Daily Uses Only (Leave stored $oh/$oc/$oq/$ot uses for you to play)")
+        perk10_frame = CollapsibleLabelFrame(power_frame.content, text="Perk 10 upgrade", start_open=False)
+        perk10_frame.pack(fill=tk.X, pady=(5, 10))
+        self.add_checkbox(
+            perk10_frame.content, "auto_perk10",
+            "Upgrade perk 10 automatically (spends spheres with $oic after the sphere games)",
+        )
+        self.add_number_field(
+            perk10_frame.content, "perk10_min_spheres", "Minimum sphere stock", 2000,
+            description="Start an automatic upgrade once you have at least this many spheres.",
+        )
+        self.add_number_field(
+            perk10_frame.content, "perk10_max_characters", "Maximum characters per upgrade", 100,
+            description="Upgrade at most this many characters per pass. Enter 0 for no limit.",
+        )
+        self.add_number_field(
+            perk10_frame.content, "perk10_daily_cap", "Daily upgrade limit", 3,
+            description="Run at most this many automatic upgrades per day.",
+        )
+        self.add_number_field(
+            perk10_frame.content, "perk10_amount", "Characters to upgrade", 0,
+            description="Enter an exact amount or 0 for as many as the stock allows, up to the maximum.",
+        )
+        perk10_button_row = tk.Frame(perk10_frame.content, bg=self._get_parent_bg(perk10_frame.content))
+        perk10_button_row.pack(fill=tk.X, pady=5)
+        self.create_flat_button(
+            perk10_button_row, "Upgrade perk 10 now", self._request_upgrade_perk10,
+            bg_color=BG_PANEL, fg_color=TEXT_MAIN, hover_bg=BG_INPUT,
+        ).pack(anchor=tk.W)
+        self._register_settings_widget(perk10_frame.content, perk10_button_row, "Upgrade perk 10 now", "perk10_now_round")
         self.add_checkbox(power_frame.content, "dk_power_management", "Smart Power Refill (Auto-use $dk when low on energy)")
         self.add_text_field(
             power_frame.content, "dk_schedule_time",
@@ -3551,6 +3594,7 @@ class PresetEditor:
         self.current_preset = preset_name
         data = self.presets[preset_name]
         self._fast_setup_draft = None
+        self._perk10_now_round_draft = None
 
         # Update title
         self.title_label.config(text=f"Editing: {preset_name}")
@@ -3577,6 +3621,7 @@ class PresetEditor:
                     "main_account_id", "webhook_url", "dk_schedule_time", "auto_divorce_max_kakera", "rt_min_kakera", "snipe_chat_delay_min", "snipe_chat_delay_max",
                     "max_claim_rank", "max_like_rank", "hybrid_panic_instant_claim_min_kakera",
                     "hybrid_panic_instant_claim_max_rank", "oh_unknown_explore_clicks", "sphere_collect_any_last",
+                    "perk10_min_spheres", "perk10_max_characters", "perk10_daily_cap", "perk10_amount",
                     "scrap_target_id", "slash_claim_target", "kl_amount", "kl_arlp_every", "scrap_amount",
                     "loot_min_cooldown", "loot_max_cooldown", "slash_claim_limit", "slash_claim_window_minutes"]:
             if key in self.widgets:
@@ -3600,7 +3645,7 @@ class PresetEditor:
             self.widgets["key_limit_pause_scope"].set(normalize_scope(data.get("key_limit_pause_scope")))
 
         # Populate boolean fields
-        for key in ["rolling", "use_slash_rolls", "pause_on_key_limit", "fast_setup", "snipe_mode", "snipe_ignore_min_kakera_reset",
+        for key in ["rolling", "use_slash_rolls", "pause_on_key_limit", "fast_setup", "auto_perk10", "snipe_mode", "snipe_ignore_min_kakera_reset",
                     "series_snipe_mode", "series_snipe_only_self_rolls", "kakera_snipe_mode", "kakera_reaction_snipe_mode",
                     "reactive_snipe_on_own_rolls", "key_mode", "only_chaos", "perk_eight_only", "shop_perk_7_only",
                     "auto_free_claim",
@@ -3806,6 +3851,14 @@ class PresetEditor:
         self.widgets["fast_setup"].set(self._fast_setup_draft["fast_setup"])
         self.mark_dirty()
 
+    def _request_upgrade_perk10(self):
+        if not self.current_preset:
+            return
+        if self._perk10_now_round_draft is None:
+            self._perk10_now_round_draft = setup_round(self.presets[self.current_preset].get("perk10_now_round", 0))
+        self._perk10_now_round_draft += 1
+        self.mark_dirty()
+
     def save_current_preset(self, show_success=True, require_runtime=False):
         """Save the current form data to the preset."""
         if not self.current_preset:
@@ -3818,6 +3871,11 @@ class PresetEditor:
             data["fast_setup_round"] = setup_data.get("fast_setup_round", 0)
         if "fast_setup_message" in self.widgets:
             data["fast_setup_message"] = self.widgets["fast_setup_message"].get()
+        if "auto_perk10" in self.widgets:
+            now_round = self._perk10_now_round_draft
+            if now_round is None:
+                now_round = self.presets[self.current_preset].get("perk10_now_round", 0)
+            data["perk10_now_round"] = now_round
 
         resolved_token = self.widgets["token"].get().strip() if "token" in self.widgets else ""
         additional_token_text = (
@@ -3858,12 +3916,16 @@ class PresetEditor:
                     "auto_divorce_max_kakera", "rt_min_kakera", "snipe_chat_delay_min", "snipe_chat_delay_max", "max_claim_rank", "max_like_rank",
                     "hybrid_panic_instant_claim_min_kakera", "hybrid_panic_instant_claim_max_rank",
                     "oh_unknown_explore_clicks", "sphere_collect_any_last", "kl_amount", "kl_arlp_every", "scrap_amount",
+                    "perk10_min_spheres", "perk10_max_characters", "perk10_daily_cap", "perk10_amount",
                     "loot_min_cooldown", "loot_max_cooldown", "slash_claim_limit", "slash_claim_window_minutes"]
         for key in numeric_keys:
             if key in self.widgets:
                 value = self.widgets[key].get().strip()
                 if value:
                     try:
+                        if key in {"perk10_min_spheres", "perk10_max_characters", "perk10_daily_cap", "perk10_amount"}:
+                            data[key] = int(value.replace(",", ""))
+                            continue
                         if key in {"kl_amount", "kl_arlp_every", "scrap_amount", "slash_claim_limit", "slash_claim_window_minutes"}:
                             data[key] = int(value) if re.fullmatch(r"[0-9]+", value) else value
                             continue
@@ -3930,7 +3992,7 @@ class PresetEditor:
             data["key_limit_pause_scope"] = self.widgets["key_limit_pause_scope"].get()
 
         # Collect boolean fields
-        for key in ["rolling", "use_slash_rolls", "pause_on_key_limit", "fast_setup", "snipe_mode", "snipe_ignore_min_kakera_reset",
+        for key in ["rolling", "use_slash_rolls", "pause_on_key_limit", "fast_setup", "auto_perk10", "snipe_mode", "snipe_ignore_min_kakera_reset",
                     "series_snipe_mode", "series_snipe_only_self_rolls", "kakera_snipe_mode", "kakera_reaction_snipe_mode",
                     "reactive_snipe_on_own_rolls", "key_mode", "only_chaos", "perk_eight_only", "shop_perk_7_only",
                     "auto_free_claim",
@@ -4098,6 +4160,7 @@ class PresetEditor:
         )
         if saved:
             self._fast_setup_draft = None
+            self._perk10_now_round_draft = None
         return saved
 
     def _manage_autostart(self, preset_name, enable):

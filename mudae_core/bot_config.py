@@ -12,6 +12,7 @@ from types import SimpleNamespace
 
 from mudae_core.claiming import expand_claim_emojis
 from mudae_core.fast_setup import setup_round
+from mudae_core.perk_upgrade import Perk10Settings
 from mudae_core.filters import CharacterNameSet, split_dollar_names
 from mudae_core.key_limit import normalize_scope
 from mudae_core.kakera import (
@@ -341,6 +342,13 @@ def configure_client(
     client.auto_oq_enabled = bool(preset_data.get("auto_oq_enabled", False))
     client.auto_ot_enabled = bool(preset_data.get("auto_ot_enabled", False))
     client.sphere_games_daily_only = bool(preset_data.get("sphere_games_daily_only", False))
+    perk10 = Perk10Settings.from_preset(preset_data)
+    client.auto_perk10 = perk10.enabled
+    client.perk10_min_spheres = perk10.min_spheres
+    client.perk10_max_characters = perk10.max_characters
+    client.perk10_daily_cap = perk10.daily_cap
+    client.perk10_amount = perk10.amount
+    client.perk10_now_round = setup_round(preset_data.get("perk10_now_round", 0))
     client.oh_use_individually = bool(preset_data.get("oh_use_individually", False))
     client.oh_priority_order = [
         str(item).strip()
@@ -710,6 +718,8 @@ LIVE_CONFIG_ATTRIBUTES = frozenset({
     "sphere_emojis", "sphere_click_targets", "sphere_collect_any_last", "immediate_kakera_click",
     "collect_purple_kakera", "auto_oh_enabled", "auto_oc_enabled",
     "auto_oq_enabled", "auto_ot_enabled", "sphere_games_daily_only",
+    "auto_perk10", "perk10_min_spheres", "perk10_max_characters", "perk10_daily_cap",
+    "perk10_amount", "perk10_now_round",
     "oh_use_individually", "oh_priority_order", "oh_unknown_explore_clicks",
     "oc_reward_priority_order", "oc_collect_after_red",
     "enable_snipe_chat_reactions", "snipe_chat_messages",

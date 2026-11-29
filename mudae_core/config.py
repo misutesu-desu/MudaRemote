@@ -9,6 +9,7 @@ import uuid
 
 from .fast_setup import validate_fast_setup_settings
 from .key_limit import validate_key_limit_settings
+from .perk_upgrade import validate_perk10_settings
 
 
 _TIME_RE = re.compile(r"^(?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d)?$")
@@ -180,6 +181,9 @@ def validate_preset(data, resolved_token=None, require_runtime=True):
         errors.append("Loot mode must be off, kl, or scrap.")
     errors.extend(validate_key_limit_settings(data))
     errors.extend(validate_fast_setup_settings(data))
+    errors.extend(validate_perk10_settings(data))
+    if not isinstance(data.get("auto_perk10", False), bool):
+        errors.append("Automatic perk 10 upgrade must be on or off.")
 
     def setting_int(key, default, minimum):
         value = data.get(key, default)
@@ -195,6 +199,8 @@ def validate_preset(data, resolved_token=None, require_runtime=True):
             errors.append("{} must be an integer >= {}.".format(key, minimum))
             return None
         return result
+
+    setting_int("perk10_now_round", 0, 0)
 
     slash_limit = setting_int("slash_claim_limit", 0, 0)
     setting_int("slash_claim_window_minutes", 180, 1)
