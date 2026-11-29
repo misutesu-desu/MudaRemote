@@ -362,6 +362,7 @@ def _install_discord_login_fallbacks():
 _install_discord_login_fallbacks()
 
 from mudae_core.memory_diag import install_interaction_limit, memory_report, release_free_memory
+from mudae_core.key_limit import AREA_OTHER, key_limit_blocks, key_limit_pause_line
 
 from discord.state import ConnectionState as _DiscordConnectionState
 
@@ -4735,7 +4736,7 @@ def run_bot(preset_name, preset_data, log_function=print_log):
 
     async def check_status(client, channel, mudae_prefix, proceed_to_rolls: bool = True, scheduler_cycle_id=None):
         request_hourly_status_refresh()
-        if client.is_paused or client.key_limit_hit or is_maintenance_active(): return
+        if client.is_paused or key_limit_blocks(client, AREA_OTHER) or is_maintenance_active(): return
         if getattr(client, 'is_claiming', False): return
         if getattr(client, 'is_processing_cycle', False): return
         if (
@@ -8707,7 +8708,7 @@ def run_bot(preset_name, preset_data, log_function=print_log):
                 client.interrupt_rolling = True
                 client._roll_interrupt_reason = "key-limit"
                 client.key_limit_hit = True
-                BotLogger.log("Key Limit Hit. Pausing 1h.", preset_name, "ERROR")
+                BotLogger.log(key_limit_pause_line(client.key_limit_pause_scope), preset_name, "ERROR")
                 async def _key_limit_recovery():
                     await asyncio.sleep(3600 + random.randint(0, 600))
                     client.key_limit_hit = False

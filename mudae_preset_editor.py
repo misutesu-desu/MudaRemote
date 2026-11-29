@@ -30,6 +30,7 @@ try:
         validate_preset,
     )
     from mudae_core.filters import split_dollar_names
+    from mudae_core.key_limit import normalize_scope
     from mudae_core.secrets import SecretStoreError
     from mudae_core.versioning import (
         CURRENT_VERSION,
@@ -49,6 +50,7 @@ except (ModuleNotFoundError, ImportError) as core_error:
     from mudae_core import SecretStore, active_stagger_seconds, prepare_active_presets
     from mudae_core.config import atomic_write_json, load_json, parse_inactive_hours, parse_scheduled_times, validate_preset
     from mudae_core.filters import split_dollar_names
+    from mudae_core.key_limit import normalize_scope
     from mudae_core.secrets import SecretStoreError
     from mudae_core.versioning import (
         CURRENT_VERSION,
@@ -678,6 +680,7 @@ DEFAULTS = {
     "character_snipe_targets": [],
     "snipe_ignore_users": [],
     "auto_free_claim": True,
+    "key_limit_pause_scope": "everything",
     "loot_mode": "off",
     "kl_amount": 1000,
     "kl_arlp_every": 0,
@@ -2579,6 +2582,12 @@ class PresetEditor:
             roll_sub, "pause_on_key_limit", "Pause on Key Limit",
             description="Pause for 60-70 minutes at the key limit.\nTurn off to keep rolling and collecting Kakera; Mudae's key cap still applies."
         )
+        self.add_choice_field(
+            roll_sub, "key_limit_pause_scope", "What the key limit pause stops", {
+                "everything": "Everything: rolls and the $tu loop, so $daily, $dk and sphere games wait too",
+                "rolls only": "Rolls only: $tu, $daily, $dk and sphere games keep running",
+            }, description="Only used while Pause on Key Limit is on."
+        )
         self.add_number_field(roll_sub, "roll_speed", "Rolling Speed (Seconds between each roll)", 0.4)
         self.add_number_field(roll_sub, "roll_interval", "Roll Timer (Minutes until your rolls refresh)", 60)
         self.add_text_field(
@@ -3567,6 +3576,8 @@ class PresetEditor:
             self.widgets["kakera_filter_match_mode"].set(data.get("kakera_filter_match_mode", "all"))
         if "loot_mode" in self.widgets:
             self.widgets["loot_mode"].set(data.get("loot_mode", "off"))
+        if "key_limit_pause_scope" in self.widgets:
+            self.widgets["key_limit_pause_scope"].set(normalize_scope(data.get("key_limit_pause_scope")))
 
         # Populate boolean fields
         for key in ["rolling", "use_slash_rolls", "pause_on_key_limit", "snipe_mode", "snipe_ignore_min_kakera_reset",
@@ -3878,6 +3889,8 @@ class PresetEditor:
             data["kakera_filter_match_mode"] = self.widgets["kakera_filter_match_mode"].get()
         if "loot_mode" in self.widgets:
             data["loot_mode"] = self.widgets["loot_mode"].get()
+        if "key_limit_pause_scope" in self.widgets:
+            data["key_limit_pause_scope"] = self.widgets["key_limit_pause_scope"].get()
 
         # Collect boolean fields
         for key in ["rolling", "use_slash_rolls", "pause_on_key_limit", "snipe_mode", "snipe_ignore_min_kakera_reset",

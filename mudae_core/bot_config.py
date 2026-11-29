@@ -12,6 +12,7 @@ from types import SimpleNamespace
 
 from mudae_core.claiming import expand_claim_emojis
 from mudae_core.filters import CharacterNameSet, split_dollar_names
+from mudae_core.key_limit import normalize_scope
 from mudae_core.kakera import (
     KakeraInteractionLedger,
     KakeraPowerLedger,
@@ -72,6 +73,7 @@ def configure_client(
     client.mudae_prefix = preset_data.get("mudae_prefix", "$")
     client.key_mode = preset_data.get("key_mode", False)
     client.pause_on_key_limit = bool(preset_data.get("pause_on_key_limit", True))
+    client.key_limit_pause_scope = normalize_scope(preset_data.get("key_limit_pause_scope"))
     client.delay_seconds = preset_data.get("delay_seconds", 0)
     client.rolling_enabled = preset_data.get("rolling", True)
     client.skip_initial_commands = preset_data.get("skip_initial_commands", False)
@@ -664,7 +666,7 @@ def configure_client(
 # events, none of which may be replaced while the client is running.
 LIVE_CONFIG_ATTRIBUTES = frozenset({
     "roll_command", "base_min_kakera", "roll_speed", "mudae_prefix",
-    "key_mode", "pause_on_key_limit", "delay_seconds", "use_slash_rolls",
+    "key_mode", "pause_on_key_limit", "key_limit_pause_scope", "delay_seconds", "use_slash_rolls",
     "slash_claim_target", "slash_claim_limit", "slash_claim_window_minutes",
     "slash_min_interval", "snipe_mode", "snipe_delay",
     "snipe_ignore_min_kakera_reset", "wishlist", "series_snipe_mode",

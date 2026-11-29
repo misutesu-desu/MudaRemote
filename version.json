@@ -8,12 +8,12 @@
     {
       "path": "mudae_bot.py",
       "url": "https://raw.githubusercontent.com/misutesu-desu/MudaRemote/v5.3.10/mudae_bot.py",
-      "sha256": "dfcd82e0f8107203069f6fa3ea9407094d47a11ebe9807dfe3ddee4d3dd0dd58"
+      "sha256": "2c6031e12b7721a5563252a88306c7698432b2a801bc10ec2d6190fa76ec3d27"
     },
     {
       "path": "mudae_preset_editor.py",
       "url": "https://raw.githubusercontent.com/misutesu-desu/MudaRemote/v5.3.10/mudae_preset_editor.py",
-      "sha256": "68b7c8cc3cd3c9a67265be8c1f832b29de4f2cfdfa00b04db09d4339d406c0fe"
+      "sha256": "3596dbd35de86eb447e86b23e1b729cebba6162440bf7041dacbce1da4608f61"
     },
     {
       "path": "mudae_core/__init__.py",
@@ -28,7 +28,7 @@
     {
       "path": "mudae_core/config.py",
       "url": "https://raw.githubusercontent.com/misutesu-desu/MudaRemote/v5.3.10/mudae_core/config.py",
-      "sha256": "a7ae9b1be1577f0fcca01745638a5eb2df1e657f53b2639142b8a022853d4d3a"
+      "sha256": "d102abf53d205cbea18639cc91bdaf4c0c73fc92a7bf7200f76dd8f1bb621aa6"
     },
     {
       "path": "mudae_core/kakera.py",
@@ -83,7 +83,7 @@
     {
       "path": "mudae_core/bot_config.py",
       "url": "https://raw.githubusercontent.com/misutesu-desu/MudaRemote/v5.3.10/mudae_core/bot_config.py",
-      "sha256": "d730003901f934c1f93792984deab63af7eddbc0df1f526966b8add2fefd1bae"
+      "sha256": "d7dbb6e9ec88ea9cf9e7b8b2058d05e2bcef435e7b1174a904aac55cae8f0530"
     },
     {
       "path": "mudae_core/activity_events.py",
@@ -149,6 +149,11 @@
       "path": "mudae_core/memory_diag.py",
       "url": "https://raw.githubusercontent.com/misutesu-desu/MudaRemote/v5.3.10/mudae_core/memory_diag.py",
       "sha256": "5451f3525ec7159e29c4d53d78c2b958716abee69e977a5f780788b31c5b8ea9"
+    },
+    {
+      "path": "mudae_core/key_limit.py",
+      "url": "https://raw.githubusercontent.com/misutesu-desu/MudaRemote/v5.3.10/mudae_core/key_limit.py",
+      "sha256": "8b8dfa05e7dce5fe3d88a919b90d7ba1d839ca51bc16cf11b1c76e3f1fd9aaa5"
     }
   ],
   "apk_version": "1.2.37",

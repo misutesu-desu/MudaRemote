@@ -7,6 +7,8 @@ import re
 import datetime
 import uuid
 
+from .key_limit import validate_key_limit_settings
+
 
 _TIME_RE = re.compile(r"^(?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d)?$")
 
@@ -175,6 +177,7 @@ def validate_preset(data, resolved_token=None, require_runtime=True):
     loot_mode = data.get("loot_mode", "off")
     if loot_mode not in ("off", "kl", "scrap"):
         errors.append("Loot mode must be off, kl, or scrap.")
+    errors.extend(validate_key_limit_settings(data))
 
     def setting_int(key, default, minimum):
         value = data.get(key, default)
