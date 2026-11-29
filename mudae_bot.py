@@ -8409,6 +8409,12 @@ def run_bot(preset_name, preset_data, log_function=print_log):
     def perk10_busy_reason():
         return manual_busy_reason() or ("rolling or claiming" if claim_critical_work_pending() else None)
 
+    def auto_perk10_busy_reason():
+        # Checked again between commands and right before Y: turning the switch off stops a running pass.
+        if not client.auto_perk10:
+            return "automatic perk 10 was turned off"
+        return perk10_busy_reason()
+
     def own_display_names():
         user = client.user
         names = [getattr(user, "name", None), getattr(user, "display_name", None), getattr(user, "global_name", None)]
@@ -8445,7 +8451,7 @@ def run_bot(preset_name, preset_data, log_function=print_log):
             outcome = await upgrader.maybe_upgrade(
                 channel, perk10_settings(), own_id=str(client.user.id), own_names=own_display_names(),
                 totals=client.account_totals, prefix=client.mudae_prefix,
-                games=perk10_games_reason, busy=perk10_busy_reason,
+                games=perk10_games_reason, busy=auto_perk10_busy_reason,
             )
             if outcome.status == "skipped":
                 if outcome.reason != client._perk10_last_skip:

@@ -35,6 +35,7 @@ class Perk10WiringTests(unittest.IsolatedAsyncioTestCase):
         self.next_reply_id = 9000
         self.question = question(3000, 3)
         self.refuse = False
+        self.turn_off_on_question = False
         self.begin_manual_during_tu = False
         self.check_roll_deferral = False
         self.page_edit = None
@@ -96,6 +97,8 @@ class Perk10WiringTests(unittest.IsolatedAsyncioTestCase):
                 if self.refuse:
                     await self.react(sent.id, "\U0001f6d1")
                 else:
+                    if self.turn_off_on_question:
+                        self.bot.auto_perk10 = False
                     await self.receive(embeds=[SimpleNamespace(fields=[SimpleNamespace(value=self.question)])])
             elif content.lower() == "y":
                 await self.react(sent.id, "\u2705")
@@ -171,6 +174,13 @@ class Perk10WiringTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.command_channel.sent, ["$tu", "$mmz-", OIC, "Y"])
         self.assertEqual(self.bot.account_totals.spheres, 0)
         self.assertEqual(self.bot.account_totals.snapshot()["spheres_source"], SOURCE_UPGRADE)
+
+    async def test_turning_automatic_upgrade_off_mid_pass_answers_n(self):
+        self.turn_off_on_question = True
+        await self.ready()
+        await self.read_tu()
+        await self.finish_upgrade()
+        self.assertEqual(self.command_channel.sent, ["$tu", "$mmz-", OIC, "n"])
 
     async def test_mismatching_question_is_declined(self):
         self.question = question(3000, 2)
