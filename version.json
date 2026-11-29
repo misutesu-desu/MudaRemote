@@ -163,7 +163,7 @@
     {
       "path": "mudae_core/totals.py",
       "url": "https://raw.githubusercontent.com/misutesu-desu/MudaRemote/v5.3.10/mudae_core/totals.py",
-      "sha256": "25782b08b568845d0268c28e52bb694ee173e2648c36a0f3b0b9bcd24ec06497"
+      "sha256": "f1ae0c842baeddbe41d0695260ac164fb4d869cb62e2ee36092b878f3341f4ac"
     },
     {
       "path": "mudae_core/fast_setup.py",

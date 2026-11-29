@@ -16,7 +16,9 @@ SOURCE_UPGRADE = "upgrade"
 SOURCE_MANUAL = "your own command"
 
 _SEPARATORS = r"[,.\u00a0\u202f ]"
-_NUMBER = r"(?:\d{1,3}(?:" + _SEPARATORS + r"\d{3})+|\d+)"
+_NUMBER = r"(?:\d{1,3}(?:" + _SEPARATORS + r"\d{3})+(?!\d)|\d+)"
+# Public name for other parsers (perk-10 questions, harem lists).
+NUMBER = _NUMBER
 _STOCK = r"(?:stock|estoque|existencias|reserva)\s*:\s*\**\s*(?P<num>" + _NUMBER + r")\s*\**\s*"
 _EMOJI = r"<a?:(?P<raw>[A-Za-z0-9_~]+):\d+>|:(?P<rendered>[A-Za-z0-9_~]+):"
 _TU_STOCK_RE = re.compile(
