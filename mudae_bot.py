@@ -366,8 +366,10 @@ def _install_discord_login_fallbacks():
 _install_discord_login_fallbacks()
 
 from mudae_core.fast_setup import FastSetup
+from mudae_core import manual_commands as _manual
 from mudae_core.memory_diag import install_interaction_limit, memory_report, release_free_memory
 from mudae_core.key_limit import AREA_OTHER, key_limit_blocks, key_limit_pause_line
+from mudae_core.totals import KAKERA as TOTAL_KAKERA, SPHERES as TOTAL_SPHERES, SOURCE_MANUAL
 
 from discord.state import ConnectionState as _DiscordConnectionState
 
@@ -1794,7 +1796,20 @@ def run_bot(preset_name, preset_data, log_function=print_log):
         )
 
     async def guarded_send(channel, content, *, is_allowed=None):
-        return await paced_mudae_action(lambda: channel.send(content), is_allowed=is_allowed)
+        async def send_now():
+            # The gateway can echo the message before send() returns its id.
+            token = client.app_sends.expect(getattr(channel, "id", None), content)
+            sent = None
+            try:
+                sent = await channel.send(content)
+                return sent
+            finally:
+                if sent:
+                    client.app_sends.confirm(token, getattr(sent, "id", None))
+                else:
+                    client.app_sends.cancel(token)
+
+        return await paced_mudae_action(send_now, is_allowed=is_allowed)
 
     async def send_mudae_reaction_command(channel, content, timeout=6.0, on_sent=None, automation_command_name=None):
         """Send a command whose successful execution is acknowledged with ✅."""
@@ -3235,15 +3250,28 @@ def run_bot(preset_name, preset_data, log_function=print_log):
         except Exception: pass
         return main
 
+    def manual_busy_reason():
+        return client.manual_watch.busy_reason()
+
+    fast_setup_deferred = False
+
     async def run_fast_setup():
+        nonlocal fast_setup_deferred
+        if not client.fast_setup:
+            fast_setup_deferred = False
+            return False
         user_id = getattr(client.user, "id", None)
 
         def setup_allowed():
-            return (
+            nonlocal fast_setup_deferred
+            if not (
                 user_id is not None and getattr(client.user, "id", None) == user_id
                 and client.fast_setup and not client.is_paused
                 and not is_maintenance_active() and not key_limit_blocks(client, AREA_OTHER)
-            )
+            ):
+                return False
+            fast_setup_deferred = manual_busy_reason() is not None
+            return not fast_setup_deferred
 
         if not setup_allowed():
             return False
@@ -3516,6 +3544,8 @@ def run_bot(preset_name, preset_data, log_function=print_log):
                 if client.is_closed():
                     return
                 await client._preset_reload.poll_once()
+                if fast_setup_deferred and manual_busy_reason() is None:
+                    await run_live_fast_setup()
             request_hourly_status_refresh()
             checks += 1
             # One minute per check: give freed memory back to the OS every hour.
@@ -8447,22 +8477,69 @@ def run_bot(preset_name, preset_data, log_function=print_log):
             return
         BotLogger.log(f"Control command failed: {error}", preset_name, "WARN")
 
+    def observe_manual_activity(message):
+        author_id = getattr(getattr(message, "author", None), "id", None)
+        channel_id = getattr(getattr(message, "channel", None), "id", None)
+        user_id = getattr(client.user, "id", None)
+        if author_id is None or channel_id is None or user_id is None:
+            return
+        command_channel = getattr(client, "command_channel", None)
+        if (
+            channel_id not in {client.target_channel_id, *client.snipe_channels, getattr(command_channel, "id", None)}
+            and str(channel_id) != client.command_channel_id_preset
+        ):
+            return
+        if author_id == TARGET_BOT_ID:
+            client.manual_watch.on_bot_reply(channel_id)
+            return
+        if author_id != user_id:
+            return
+
+        message_id = getattr(message, "id", None)
+        content = getattr(message, "content", "") or ""
+        if client.app_sends.is_app_message(message_id, channel_id, content):
+            return
+        kind, word = _manual.classify_command(content, client.mudae_prefix, client.roll_command)
+        if kind is None:
+            return
+        client.manual_watch.begin(kind, word, channel_id, message_id, content)
+        if kind == _manual.ANSWER:
+            return
+
+        total = None
+        if kind in _manual.SPHERE_CHANGING:
+            total = TOTAL_SPHERES
+        elif kind in _manual.KAKERA_CHANGING:
+            total = TOTAL_KAKERA
+        if total is not None:
+            client.account_totals.set_total(total, None, SOURCE_MANUAL)
+            line = _manual.saw_command_line(word, f"{total} unknown until the next $tu")
+            BotLogger.log(line, preset_name, "INFO", client)
+        else:
+            BotLogger.log(_manual.saw_command_line(word), preset_name, "DEBUG", client)
+
     @client.event
     async def on_message(message):
+        if client.loot_automation is None:
+            update_dynamic_thresholds()
+            observe_roll_command_message(message)
+            observe_manual_rt_command(message)
+            observe_shared_tu_resets(message)
+            capture_tu_response(message)
+            observe_dk_reply(message)
+            client.sphere_runtime.capture_sphere_game_response(message)
+            client.sphere_runtime.capture_sphere_game_bonus(message)
+            observe_sphere_game_result(message)
+        try:
+            observe_manual_activity(message)
+        except Exception as error:
+            detail = str(error).encode("ascii", "backslashreplace").decode("ascii")
+            BotLogger.log(f"Manual command tracking error: {detail}", preset_name, "WARN", client)
         if client.loot_automation is not None:
             client.loot_automation.on_message(message)
             if not client.is_paused:
                 await client.process_commands(message)
             return
-        update_dynamic_thresholds()
-        observe_roll_command_message(message)
-        observe_manual_rt_command(message)
-        observe_shared_tu_resets(message)
-        capture_tu_response(message)
-        observe_dk_reply(message)
-        client.sphere_runtime.capture_sphere_game_response(message)
-        client.sphere_runtime.capture_sphere_game_bonus(message)
-        observe_sphere_game_result(message)
         is_roll = (message.channel.id == client.target_channel_id)
         is_snipe = (client.snipe_mode and message.channel.id in client.snipe_channels)
         is_kakera_snipe_channel = (

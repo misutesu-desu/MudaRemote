@@ -20,6 +20,7 @@ from mudae_core.kakera import (
     normalize_character_sphere_emoji,
     resolve_sphere_click_targets,
 )
+from mudae_core.manual_commands import AppSendLedger, ManualCommandWatch
 from mudae_core.runtime import (
     NormalRollActionOwner,
     RollActionTiming,
@@ -52,6 +53,8 @@ def configure_client(
     # Identity and target channel
     client.preset_name = preset_name
     client.account_totals = AccountTotals(preset_name)
+    client.app_sends = AppSendLedger()
+    client.manual_watch = ManualCommandWatch()
     client.muda_name = bot_name
     client.claim_right_available = False
     try:

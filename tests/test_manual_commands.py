@@ -1,0 +1,236 @@
+import datetime
+import os
+import tempfile
+import threading
+import unittest
+from types import SimpleNamespace
+from unittest import mock
+
+import mudae_bot
+from mudae_core import manual_commands as mc
+from mudae_core.fast_setup import DEFAULT_FAST_SETUP_MESSAGE
+from mudae_core.totals import KAKERA, SOURCE_MANUAL, SOURCE_TU, SPHERES
+from tests.test_kakera_snipe_ownership import _Channel, _create_test_client
+
+
+class Clock:
+    def __init__(self):
+        self.now = 50.0
+
+    def __call__(self):
+        return self.now
+
+
+class CommandTests(unittest.TestCase):
+    def test_classify(self):
+        cases = {
+            "$tu": (mc.TU, "tu"), "  $TU ": (mc.TU, "tu"),
+            "$m": (mc.ROLL, "m"), "$wa": (mc.ROLL, "wa"), "$rt": (mc.RT, "rt"),
+            "$givek <@1> 500": (mc.GIVEK, "givek"), "$givesp <@1> 100": (mc.GIVESP, "givesp"),
+            "$give <@1>": (mc.GIVE, "give"), "$oi Name $ 10": (mc.OI, "oi"),
+            "$oic A $ B $ 10": (mc.OIC, "oic"), "$oh": (mc.SPHERE_GAME, "oh"),
+            "$oc 1": (mc.SPHERE_GAME, "oc"), "$oq": (mc.SPHERE_GAME, "oq"), "$ot": (mc.SPHERE_GAME, "ot"),
+            "$dk": (mc.DK, "dk"), "$daily": (mc.DAILY, "daily"), "$us 5": (mc.US, "us"),
+            "$mk": (mc.MK, "mk"), "$im Rem": (mc.OTHER, "im"),
+            "hello there": (None, ""), "y please": (None, ""), "$": (None, ""),
+        }
+        for answer in ("y", "N", "yes", "no", "cancel", "$exit"):
+            cases[answer] = (mc.ANSWER, answer.lower())
+        for text, expected in cases.items():
+            with self.subTest(text=text):
+                self.assertEqual(mc.classify_command(text), expected)
+        self.assertEqual(mc.classify_command("!tu", "!"), (mc.TU, "tu"))
+        self.assertEqual(mc.classify_command("!stats", "!", extra_tu_aliases=("stats",)), (mc.TU, "stats"))
+        self.assertEqual(mc.classify_command("!custom", "!", "custom"), (mc.ROLL, "custom"))
+        self.assertEqual(mc.mentioned_ids("$givek <@123> <@!456> 5"), ["123", "456"])
+
+
+class LedgerTests(unittest.TestCase):
+    def setUp(self):
+        self.clock = Clock()
+        self.ledger = mc.AppSendLedger(monotonic=self.clock)
+
+    def test_confirmed_send_matches_only_its_id(self):
+        token = self.ledger.expect(555, "$tu")
+        self.assertTrue(self.ledger.confirm(token, 9))
+        self.assertTrue(self.ledger.is_app_message(9, 555, "edited content"))
+        self.assertFalse(self.ledger.is_app_message(10, 555, "$tu"))
+
+    def test_pending_send_matches_normalized_content_in_its_channel(self):
+        token = self.ledger.expect(555, "$tu")
+        self.clock.now += mc.APP_SEND_MATCH_SECONDS - 1
+        self.assertFalse(self.ledger.is_app_message(9, 777, "$tu"))
+        self.assertTrue(self.ledger.is_app_message(10, 555, "  $TU "))
+        self.assertFalse(self.ledger.confirm(token, 10))
+        self.assertTrue(self.ledger.is_app_message(10, 555, "edited content"))
+        self.assertFalse(self.ledger.is_app_message(11, 555, "$tu"))
+
+    def test_expired_and_cancelled_sends_do_not_match(self):
+        self.ledger.expect(555, "$tu")
+        self.clock.now += mc.APP_SEND_MATCH_SECONDS + 1
+        self.assertFalse(self.ledger.is_app_message(9, 555, "$tu"))
+        token = self.ledger.expect(555, "$tu")
+        self.ledger.cancel(token)
+        self.assertFalse(self.ledger.is_app_message(10, 555, "$tu"))
+
+
+class BusyWindowTests(unittest.TestCase):
+    def test_busy_until_reply_or_timeout(self):
+        clock = Clock()
+        watch = mc.ManualCommandWatch(monotonic=clock)
+        watch.begin(mc.GIVEK, "givek", 555, 1)
+        self.assertIn("givek", watch.busy_reason())
+        clock.now += mc.BUSY_SECONDS - 1
+        self.assertIsNotNone(watch.busy_reason())
+        clock.now += 1
+        self.assertIsNone(watch.busy_reason())
+
+        command = watch.begin(mc.DK, "dk", 555, 2, "$dk")
+        self.assertIs(watch.current(), command)
+        self.assertEqual(command.content, "$dk")
+        self.assertIsNone(watch.on_bot_reply(777))
+        self.assertIsNotNone(watch.busy_reason())
+        self.assertIs(watch.on_bot_reply(555), command)
+        self.assertTrue(command.replied)
+        self.assertIsNone(watch.busy_reason())
+
+
+class ManualCommandsBotTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.addCleanup(os.chdir, os.getcwd())
+        os.chdir(directory.name)
+        log_patch = mock.patch.object(mudae_bot.BotLogger, "log")
+        self.log = log_patch.start()
+        self.addCleanup(log_patch.stop)
+        for patch in (
+            mock.patch.dict(os.environ, {"MUDAREMOTE_RUNTIME_HOME": directory.name}),
+            mock.patch.multiple(
+                mudae_bot, _account_state_store=None, _global_paused=False, _active_clients=[],
+                _mobile_runtime_stop_event=threading.Event(),
+            ),
+            mock.patch.object(mudae_bot, "pause_interruptible_sleep", new=mock.AsyncMock(return_value=True)),
+            mock.patch.object(mudae_bot.discord, "TextChannel", _Channel),
+        ):
+            patch.start()
+            self.addCleanup(patch.stop)
+
+        self.bot, self.roll_channel = _create_test_client(
+            fast_setup=True, skip_initial_commands=True, _live_preset_push_only=True, snipe_channels=[9876],
+        )
+        self.bot.manual_watch = mc.ManualCommandWatch(monotonic=Clock())
+        self.command_channel = _Channel(5678, lambda: self.bot)
+        self.command_channel.name = "commands"
+        self.bot._fetched_channels[self.command_channel.id] = self.command_channel
+
+    async def receive(self, content, *, channel=None, author_id=None, message_id=9001):
+        await self.bot.events["on_message"](SimpleNamespace(
+            id=message_id, channel=channel or self.command_channel,
+            author=SimpleNamespace(id=self.bot.user.id if author_id is None else author_id),
+            content=content, created_at=datetime.datetime.now(datetime.timezone.utc),
+            embeds=[], components=[], interaction=None,
+        ))
+
+    async def test_guarded_send_echoes_are_not_manual(self):
+        original_send = self.command_channel.send
+
+        async def send_with_echo(content):
+            sent = await original_send(content)
+            await self.receive(content, message_id=sent.id)
+            self.assertIsNone(self.bot.manual_watch.current())
+            return sent
+
+        with mock.patch.object(self.command_channel, "send", new=send_with_echo):
+            await self.bot.events["on_ready"]()
+        self.assertEqual(self.command_channel.sent, [DEFAULT_FAST_SETUP_MESSAGE])
+        await self.receive(DEFAULT_FAST_SETUP_MESSAGE, message_id=8001)
+        self.assertIsNone(self.bot.manual_watch.current())
+        await self.receive(DEFAULT_FAST_SETUP_MESSAGE, message_id=8002)
+        self.assertEqual(self.bot.manual_watch.current().kind, mc.OTHER)
+
+    async def test_guarded_send_cancels_failed_records_and_preserves_outcomes(self):
+        send = self.bot.sphere_runtime._send
+        for returned, expected in ((False, False), (None, True)):
+            with self.subTest(returned=returned), mock.patch.object(
+                self.command_channel, "send", new=mock.AsyncMock(return_value=returned),
+            ):
+                self.assertIs(await send(self.command_channel, "$oic"), expected)
+                self.assertFalse(self.bot.app_sends.is_app_message(9001, self.command_channel.id, "$oic"))
+        error = RuntimeError("send failed")
+        with mock.patch.object(self.command_channel, "send", new=mock.AsyncMock(side_effect=error)):
+            with self.assertRaises(RuntimeError) as raised:
+                await send(self.command_channel, "$oic")
+        self.assertIs(raised.exception, error)
+        self.assertFalse(self.bot.app_sends.is_app_message(9001, self.command_channel.id, "$oic"))
+
+    async def test_manual_oic_marks_spheres_unknown_and_waits_for_reply_in_its_channel(self):
+        totals = self.bot.account_totals
+        totals.set_total(KAKERA, 50000, SOURCE_TU)
+        totals.set_total(SPHERES, 900, SOURCE_TU)
+        await self.receive("$oic A $ B $ 10")
+        self.assertIsNone(totals.spheres)
+        self.assertEqual(totals.snapshot()["spheres_source"], SOURCE_MANUAL)
+        self.assertEqual(totals.kakera, 50000)
+        self.assertIn("$oic", self.bot.manual_watch.busy_reason())
+        self.log.assert_any_call(
+            "saw your $oic - spheres unknown until the next $tu", self.bot.preset_name, "INFO", self.bot,
+        )
+        await self.receive("Reply elsewhere", channel=self.roll_channel, author_id=mudae_bot.TARGET_BOT_ID)
+        self.assertIsNotNone(self.bot.manual_watch.busy_reason())
+        await self.receive("Reply in command channel", author_id=mudae_bot.TARGET_BOT_ID)
+        self.assertIsNone(self.bot.manual_watch.busy_reason())
+        self.assertEqual(self.command_channel.sent, [])
+        self.assertEqual(self.roll_channel.sent, [])
+
+    async def test_manual_givek_and_answer_in_snipe_channel(self):
+        totals = self.bot.account_totals
+        totals.set_total(KAKERA, 50000, SOURCE_TU)
+        totals.set_total(SPHERES, 900, SOURCE_TU)
+        snipe_channel = _Channel(9876, lambda: self.bot)
+        await self.receive("$givek <@1> 20", channel=snipe_channel)
+        self.assertIsNone(totals.kakera)
+        self.assertEqual(totals.snapshot()["kakera_source"], SOURCE_MANUAL)
+        self.assertEqual(totals.spheres, 900)
+        self.log.assert_any_call(
+            "saw your $givek - kakera unknown until the next $tu", self.bot.preset_name, "INFO", self.bot,
+        )
+        before = totals.snapshot()
+        await self.receive("no", channel=snipe_channel, message_id=9002)
+        self.assertEqual(self.bot.manual_watch.current().kind, mc.ANSWER)
+        self.assertEqual(totals.snapshot(), before)
+        self.assertEqual(snipe_channel.sent, [])
+
+    async def test_fast_setup_retries_after_manual_reply(self):
+        await self.receive("$oic A $ B $ 10")
+        original_create_task = self.bot.loop.create_task
+        health_tasks = []
+
+        def capture_health_task(coroutine):
+            if coroutine.__name__ == "health_monitor_task":
+                health_tasks.append(coroutine)
+                self.addCleanup(coroutine.close)
+                return None
+            return original_create_task(coroutine)
+
+        with mock.patch.object(self.bot.loop, "create_task", side_effect=capture_health_task):
+            await self.bot.events["on_ready"]()
+        self.assertEqual(self.command_channel.sent, [])
+        self.assertIsNone(getattr(self.bot, "fast_setup_runner", None))
+        self.assertEqual(len(health_tasks), 1)
+
+        await self.receive("Confirmed", author_id=mudae_bot.TARGET_BOT_ID)
+        self.assertIsNone(self.bot.manual_watch.busy_reason())
+        self.assertEqual(self.command_channel.sent, [])
+
+        with mock.patch.object(self.bot, "is_closed", side_effect=[False, False, True]), mock.patch.object(
+            mudae_bot.asyncio, "sleep", new=mock.AsyncMock(),
+        ):
+            await health_tasks[0]
+        self.assertEqual(self.command_channel.sent, [DEFAULT_FAST_SETUP_MESSAGE])
+        self.assertEqual(self.bot.fast_setup_runner.record()["state"], "sent")
+        self.assertEqual(self.roll_channel.sent, [])
+
+
+if __name__ == "__main__":
+    unittest.main()
