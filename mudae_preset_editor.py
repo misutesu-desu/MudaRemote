@@ -635,6 +635,8 @@ DEFAULTS = {
     "kakera_priority_order": ["kakeraP", "kakeraC", "kakeraL", "kakeraW", "kakeraR", "kakeraO", "kakeraD", "kakeraY", "kakeraG", "kakeraT", "kakera"],
     "enable_snipe_chat_reactions": False,
     "snipe_chat_messages": ["omg", "ezz"],
+    "snipe_chat_delay_min": 2.0,
+    "snipe_chat_delay_max": 5.0,
     "enable_kakera_snipe_chat_reactions": False,
     "kakera_snipe_chat_messages": ["nice", "free kakera"],
     "farm_character": "",
@@ -771,6 +773,8 @@ NUMERIC_SETTINGS = [
     ("auto_rolls_limit", "Maximum times to use daily rolls (0 = unlimited)", 0, int),
     ("panic_roll_minutes", "Panic Roll Start (Minutes before claim reset)", 5, int),
     ("auto_divorce_max_kakera", "Auto-Divorce Kakera Threshold (Divorce if value <= this)", 50, int),
+    ("snipe_chat_delay_min", "Snipe Chat Delay Min (Seconds to wait before the chat message)", 2.0, float),
+    ("snipe_chat_delay_max", "Snipe Chat Delay Max (Seconds, a random wait between min and max is used)", 5.0, float),
     ("rt_min_kakera", "Minimum Value for $rt (Only use $rt on characters worth this much, 0 = same as Minimum Value to Claim)", 0, int),
     ("max_claim_rank", "Maximum Claims Rank Limit (e.g. 500 to claim any character ranked #1-#500. 0 = disabled)", 0, int),
     ("max_like_rank", "Maximum Likes Rank Limit (e.g. 300 to claim any character ranked #1-#300. 0 = disabled)", 0, int),
@@ -2757,6 +2761,14 @@ class PresetEditor:
             "kakera_snipe_chat_messages",
             "Kakera Snipe Chat Messages (Comma-separated)",
         )
+        self.add_number_field(
+            char_snipe_frame.content, "snipe_chat_delay_min",
+            "Snipe Chat Delay Min (Seconds to wait before the chat message)", 2.0,
+        )
+        self.add_number_field(
+            char_snipe_frame.content, "snipe_chat_delay_max",
+            "Snipe Chat Delay Max (Seconds, a random wait between min and max is used)", 5.0,
+        )
 
         # --- Kakera Reaction Collection ---
         kakera_react_outer = ttk.Frame(frame)
@@ -3533,7 +3545,7 @@ class PresetEditor:
                     "humanization_inactivity_seconds", "reactive_snipe_delay",
                     "claim_interval", "roll_interval", "server_reset_minute", "auto_us_limit",
                     "auto_rolls_limit", "panic_roll_minutes", "max_dk_power", "auto_dk_min_power",
-                    "main_account_id", "webhook_url", "dk_schedule_time", "auto_divorce_max_kakera", "rt_min_kakera",
+                    "main_account_id", "webhook_url", "dk_schedule_time", "auto_divorce_max_kakera", "rt_min_kakera", "snipe_chat_delay_min", "snipe_chat_delay_max",
                     "max_claim_rank", "max_like_rank", "hybrid_panic_instant_claim_min_kakera",
                     "hybrid_panic_instant_claim_max_rank", "oh_unknown_explore_clicks", "sphere_collect_any_last",
                     "scrap_target_id", "slash_claim_target", "kl_amount", "kl_arlp_every", "scrap_amount",
@@ -3795,7 +3807,7 @@ class PresetEditor:
                     "humanization_inactivity_seconds", "reactive_snipe_delay",
                     "claim_interval", "roll_interval", "auto_us_limit",
                     "auto_rolls_limit", "panic_roll_minutes", "max_dk_power", "auto_dk_min_power",
-                    "auto_divorce_max_kakera", "rt_min_kakera", "max_claim_rank", "max_like_rank",
+                    "auto_divorce_max_kakera", "rt_min_kakera", "snipe_chat_delay_min", "snipe_chat_delay_max", "max_claim_rank", "max_like_rank",
                     "hybrid_panic_instant_claim_min_kakera", "hybrid_panic_instant_claim_max_rank",
                     "oh_unknown_explore_clicks", "sphere_collect_any_last", "kl_amount", "kl_arlp_every", "scrap_amount",
                     "loot_min_cooldown", "loot_max_cooldown", "slash_claim_limit", "slash_claim_window_minutes"]

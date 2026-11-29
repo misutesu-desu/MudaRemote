@@ -380,6 +380,13 @@ def configure_client(
     client.kakera_snipe_chat_messages = preset_data.get(
         "kakera_snipe_chat_messages"
     ) or ["nice", "free kakera"]
+    chat_delay_bounds = []
+    for key, default in (("snipe_chat_delay_min", 2.0), ("snipe_chat_delay_max", 5.0)):
+        try:
+            chat_delay_bounds.append(max(0.0, float(preset_data.get(key, default))))
+        except (TypeError, ValueError):
+            chat_delay_bounds.append(default)
+    client.snipe_chat_delay_range = (min(chat_delay_bounds), max(chat_delay_bounds))
 
     # Kakera farm / forcedivorce settings
     configured_farm_characters = list(preset_data.get("farm_characters") or [])
@@ -681,7 +688,7 @@ LIVE_CONFIG_ATTRIBUTES = frozenset({
     "lurker_final_round_only",
     "auto_rt_enabled", "auto_rt_after_claim", "time_rolls_to_claim_reset",
     "rt_ignore_min_kakera_for_wishlist", "rt_only_self_rolls", "rt_in_command_channel", "rt_min_kakera",
-    "reactive_kakera_delay_range", "auto_p_enabled",
+    "reactive_kakera_delay_range", "snipe_chat_delay_range", "auto_p_enabled",
     "enable_hybrid_panic_claim", "hybrid_panic_instant_claim_min_kakera",
     "hybrid_panic_instant_claim_max_rank", "claim_rounds_thresholds",
     "randomized_claim_reactions", "scheduled_roll_times",

@@ -83,6 +83,8 @@
     "kakera_snipe_threshold": 0,
     "enable_snipe_chat_reactions": false,
     "snipe_chat_messages": ["omg", "ezz"],
+    "snipe_chat_delay_min": 2.0,
+    "snipe_chat_delay_max": 5.0,
 
     "kakera_reaction_snipe_mode": false,
     "kakera_reaction_snipe_delay": 0.75,

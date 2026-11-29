@@ -2279,6 +2279,24 @@ def run_bot(preset_name, preset_data, log_function=print_log):
             return await active_delay(0)
         return await active_delay(seconds + random.uniform(0.05, 0.25))
 
+    def schedule_snipe_chat_message(channel, messages, label):
+        """Send a snipe chat message after Snipe Chat Delay without holding up claims or clicks."""
+        low, high = getattr(client, "snipe_chat_delay_range", (2.0, 5.0))
+
+        async def send_later():
+            try:
+                if await active_delay(random.uniform(low, high)):
+                    await guarded_send(channel, random.choice(messages))
+            except Exception as e:
+                BotLogger.log(f"{label} failed: {e}", preset_name, "ERROR")
+
+        tasks = getattr(client, "_snipe_chat_tasks", None)
+        if tasks is None:
+            tasks = client._snipe_chat_tasks = set()
+        task = client.loop.create_task(send_later())
+        tasks.add(task)
+        task.add_done_callback(tasks.discard)
+
     async def series_wishlist_matches(message, series, known_self_roll=None):
         if not client.series_snipe_mode or not client.series_wishlist:
             return False
@@ -6914,11 +6932,7 @@ def run_bot(preset_name, preset_data, log_function=print_log):
                 )
 
         if is_snipe_action and client.enable_snipe_chat_reactions and client.snipe_chat_messages:
-            try:
-                if await active_delay(random.uniform(2.0, 5.0)):
-                    await guarded_send(channel, random.choice(client.snipe_chat_messages))
-            except Exception as e:
-                BotLogger.log(f"Snipe chat reaction failed: {e}", preset_name, "ERROR")
+            schedule_snipe_chat_message(channel, client.snipe_chat_messages, "Snipe chat reaction")
 
     def retry_pending_claim_from_cached_state(pending, pending_channel):
         """Retry one unconfirmed click without spending time on a redundant $tu."""
@@ -7936,18 +7950,9 @@ def run_bot(preset_name, preset_data, log_function=print_log):
                     and client.enable_kakera_snipe_chat_reactions
                     and client.kakera_snipe_chat_messages
                 ):
-                    try:
-                        if await active_delay(random.uniform(2.0, 5.0)):
-                            await guarded_send(
-                                channel,
-                                random.choice(client.kakera_snipe_chat_messages),
-                            )
-                    except Exception as error:
-                        BotLogger.log(
-                            f"Kakera snipe chat reaction failed: {error}",
-                            preset_name,
-                            "ERROR",
-                        )
+                    schedule_snipe_chat_message(
+                        channel, client.kakera_snipe_chat_messages, "Kakera snipe chat reaction",
+                    )
                 return clicked
 
             clicked_claim = False
