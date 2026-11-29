@@ -531,8 +531,9 @@ def console_text(text):
 
 class BotLogger:
     _file_lock = threading.Lock()
-    _max_log_bytes = 5 * 1024 * 1024
-    _backup_count = 3
+    # One file per preset for each run, kept whole: logs/<preset>-<start time>_log.txt
+    _log_dir_name = "logs"
+    _session_log_paths = {}
     COLORS = {
         "INFO": "\033[94m", "CLAIM": "\033[92m", "KAKERA": "\033[93m",
         "ERROR": "\033[91m", "CHECK": "\033[95m", "RESET": "\033[36m",
@@ -559,6 +560,24 @@ class BotLogger:
             if any(marker in lowered for marker in markers):
                 return category
         return "other"
+
+    @staticmethod
+    def _log_file_stem(preset_name):
+        stem = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "_", str(preset_name or ""))
+        return stem.strip().rstrip(". ")[:80] or "MudaRemote"
+
+    @classmethod
+    def _log_path_for(cls, preset_name):
+        """Caller holds _file_lock. The start time is fixed by the preset's first line."""
+        key = str(preset_name or "MudaRemote")
+        path = cls._session_log_paths.get(key)
+        if path is None:
+            directory = os.path.join(get_base_path(), cls._log_dir_name)
+            os.makedirs(directory, exist_ok=True)
+            started = datetime.datetime.now().strftime("%Y-%m-%d_%H-%M-%S")
+            path = os.path.join(directory, f"{cls._log_file_stem(key)}-{started}_log.txt")
+            cls._session_log_paths[key] = path
+        return path
 
     @classmethod
     def log(cls, message, preset_name="MudaRemote", log_type="INFO", client=None):
@@ -589,14 +608,8 @@ class BotLogger:
             encoding = getattr(sys.stdout, "encoding", None) or "ascii"
             print(console_line.encode(encoding, errors="replace").decode(encoding, errors="replace"))
         try:
-            logs_path = os.path.join(get_base_path(), "logs.txt")
             with cls._file_lock:
-                if os.path.exists(logs_path) and os.path.getsize(logs_path) >= cls._max_log_bytes:
-                    for index in range(cls._backup_count, 0, -1):
-                        source = logs_path if index == 1 else "{}.{}".format(logs_path, index - 1)
-                        destination = "{}.{}".format(logs_path, index)
-                        if os.path.exists(source):
-                            os.replace(source, destination)
+                logs_path = cls._log_path_for(preset_name)
                 with open(logs_path, "a", encoding='utf-8') as f:
                     f.write(formatted + "\n")
         except Exception:

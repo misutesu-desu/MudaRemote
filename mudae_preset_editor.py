@@ -4280,7 +4280,7 @@ class PresetEditor:
         if self.current_preset == preset_name:
             self.run_status_label.configure(text=f"Stopped: {preset_name} (exit {exit_code})", fg=COLOR_DANGER)
         if exit_code != 0:
-            messagebox.showerror("Bot Stopped", f"'{preset_name}' exited with code {exit_code}. Check logs.txt for details.")
+            messagebox.showerror("Bot Stopped", f"'{preset_name}' exited with code {exit_code}. Check the logs folder for details.")
 
     def stop_bot(self):
         if not self.current_preset:
