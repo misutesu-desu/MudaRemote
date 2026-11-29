@@ -882,6 +882,10 @@ class PerkUpgrader:
         lead = re.match(r"^\s*(?:\*\*)?<@!?(\d+)>", text)
         if lead:
             return lead.group(1) == attempt.own_id
+        # "Name, do you really want to spend ...": a prompt led by another player's name is not ours.
+        addressed = re.match(r"^\s*(?:\*\*)?([^*,\n]{1,80}?)(?:\*\*)?\s*,\s*do you really want to spend", text, re.IGNORECASE)
+        if addressed:
+            return addressed.group(1).strip(" *_`~").casefold() in {name.casefold() for name in attempt.own_names}
         if parse_oic_question(text) is not None or parse_not_found(text) or looks_like_oi_syntax_error(text) \
                 or re.search(r"do you really want to spend", text, re.IGNORECASE):
             return True
