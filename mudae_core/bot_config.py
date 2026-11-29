@@ -379,6 +379,7 @@ def configure_client(
     client._sphere_game_response_channel_id = None
     client._sphere_game_response_kind = None
     client._own_sphere_result_ids = {}
+    client._own_sphere_board_ids = {}
     client._sphere_game_bonus_clicks = 0
     client._sphere_game_bonus_event = None
     client._sphere_game_bonus_counts = {}

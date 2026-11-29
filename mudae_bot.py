@@ -8511,6 +8511,12 @@ def run_bot(preset_name, preset_data, log_function=print_log):
                 parts.append(str(getattr(field, "value", "") or ""))
         return "\n".join(part for part in parts if part)
 
+    def remember_own_sphere_board(message):
+        boards = client._own_sphere_board_ids
+        boards[getattr(message, "id", None)] = True
+        while len(boards) > 50:
+            boards.pop(next(iter(boards)))
+
     def observe_sphere_game_result(message):
         try:
             _observe_sphere_game_result(message)
@@ -8525,10 +8531,9 @@ def run_bot(preset_name, preset_data, log_function=print_log):
             return
         tracked = client._own_sphere_result_ids
         if message_id not in tracked:
-            if client._sphere_game_response_kind is None:
-                return
-            game_channel = client._sphere_game_response_channel_id
-            if game_channel is not None and getattr(message.channel, "id", None) != game_channel:
+            # Only a board this account's own game captured counts; another player's
+            # result in the same channel must never move this account's stock.
+            if message_id not in client._own_sphere_board_ids:
                 return
 
         text = bot_message_text(message)
@@ -8681,7 +8686,8 @@ def run_bot(preset_name, preset_data, log_function=print_log):
             observe_shared_tu_resets(message)
             capture_tu_response(message)
             observe_dk_reply(message)
-            client.sphere_runtime.capture_sphere_game_response(message)
+            if client.sphere_runtime.capture_sphere_game_response(message):
+                remember_own_sphere_board(message)
             client.sphere_runtime.capture_sphere_game_bonus(message)
             observe_sphere_game_result(message)
             upgrader = client.perk_upgrader

@@ -193,7 +193,7 @@ class AccountTotalsBotTests(unittest.IsolatedAsyncioTestCase):
             "Totals: kakera 159,247, spheres 905 (from $tu)", bot.preset_name, "INFO",
         )
 
-    async def test_sphere_game_new_messages_require_active_game_and_matching_channel(self):
+    async def test_sphere_game_results_count_only_on_this_accounts_board(self):
         bot = self.bot
         bot.account_totals.set_total(SPHERES, 1000, SOURCE_TU)
         first = SimpleNamespace(
@@ -204,13 +204,14 @@ class AccountTotalsBotTests(unittest.IsolatedAsyncioTestCase):
         await bot.events["on_message"](first)
         self.assertEqual(bot.account_totals.spheres, 1000)
 
+        # While this account's game runs, another player's result in the same channel is still not ours.
         bot._sphere_game_response_kind = "oh"
         bot._sphere_game_response_channel_id = self.command_channel.id
-        wrong_channel = _Channel(9876, lambda: bot)
-        other = SimpleNamespace(**{**vars(first), "id": 901, "channel": wrong_channel})
+        other = SimpleNamespace(**{**vars(first), "id": 901})
         await bot.events["on_message"](other)
         self.assertEqual(bot.account_totals.spheres, 1000)
 
+        bot._own_sphere_board_ids[first.id] = True
         await bot.events["on_message"](first)
         self.assertEqual(bot.account_totals.spheres, 1028)
         bot._sphere_game_response_kind = None

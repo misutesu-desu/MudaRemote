@@ -225,6 +225,10 @@ class Perk10WiringTests(unittest.IsolatedAsyncioTestCase):
         self.bot.sphere_game_counts["oh"] = 0
         self.bot._sphere_game_response_kind = "oh"
         self.bot._sphere_game_response_channel_id = self.command_channel.id
+        # Another player's result in the same channel, not this account's board: ignored.
+        await self.receive("<:spR:11> +100 (Stock: **9,100**)")
+        self.assertNotEqual(self.bot.account_totals.spheres, 9100)
+        self.bot._own_sphere_board_ids[self.next_reply_id + 1] = True
         await self.receive("<:spR:11> +100 (Stock: **3,100**)")
         self.bot._sphere_game_response_kind = None
         await self.finish_upgrade()
