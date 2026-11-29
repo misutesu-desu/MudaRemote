@@ -26,6 +26,7 @@ from mudae_core.runtime import (
 )
 from mudae_core.spheres import SphereButtonBudget
 from mudae_core.status import ResetAnchor, initialize_status_tracking
+from mudae_core.totals import AccountTotals
 
 
 def configure_client(
@@ -49,6 +50,7 @@ def configure_client(
 
     # Identity and target channel
     client.preset_name = preset_name
+    client.account_totals = AccountTotals(preset_name)
     client.muda_name = bot_name
     client.claim_right_available = False
     try:
@@ -361,6 +363,7 @@ def configure_client(
     client._sphere_game_response_future = None
     client._sphere_game_response_channel_id = None
     client._sphere_game_response_kind = None
+    client._own_sphere_result_ids = {}
     client._sphere_game_bonus_clicks = 0
     client._sphere_game_bonus_event = None
     client._sphere_game_bonus_counts = {}

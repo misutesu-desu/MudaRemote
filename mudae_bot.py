@@ -268,6 +268,8 @@ try:
     from mudae_core.config import atomic_write_json, load_json, seconds_until_window_end, validate_preset
     from mudae_core.loot import LootAutomation
     from mudae_core.roll_mode import adaptive_slash_ledger
+    from mudae_core.account_state import AccountStateStore, default_state_path
+    from mudae_core.totals import parse_sphere_game_result
 except (ModuleNotFoundError, ImportError) as core_error:
     missing_module = str(getattr(core_error, "name", ""))
     if missing_module and not missing_module.startswith("mudae_core"):
@@ -305,6 +307,8 @@ except (ModuleNotFoundError, ImportError) as core_error:
     from mudae_core.config import atomic_write_json, load_json, seconds_until_window_end, validate_preset
     from mudae_core.roll_mode import adaptive_slash_ledger
     from mudae_core.loot import LootAutomation
+    from mudae_core.account_state import AccountStateStore, default_state_path
+    from mudae_core.totals import parse_sphere_game_result
 
 if os.name == 'nt':
     import msvcrt
@@ -710,6 +714,18 @@ def get_base_path():
     if getattr(sys, 'frozen', False):
         return os.path.dirname(sys.executable)
     return os.path.dirname(os.path.abspath(__file__))
+
+
+_account_state_store = None
+_account_state_store_lock = threading.Lock()
+
+
+def _get_account_state_store():
+    global _account_state_store
+    with _account_state_store_lock:
+        if _account_state_store is None:
+            _account_state_store = AccountStateStore(default_state_path(get_base_path()))
+        return _account_state_store
 
 
 MUDAE_EMOJI_ASSET_DIR = os.path.join(get_base_path(), "mudae_emoji_assets")
@@ -4734,6 +4750,13 @@ def run_bot(preset_name, preset_data, log_function=print_log):
                 and (datetime.datetime.now(timezone.utc) - client.last_tu_query_utc).total_seconds() >= 3600):
             request_status_refresh({"claim", "rolls", "dk", "points"}, reason="hourly-tu-refresh")
 
+    def note_tu_totals(tu_content):
+        totals = client.account_totals
+        before = (totals.kakera, totals.spheres)
+        parsed = totals.apply_tu(tu_content)
+        if (parsed.kakera, parsed.spheres) != before:
+            BotLogger.log(f"Totals: {totals.describe()} (from $tu)", preset_name, "INFO")
+
     async def check_status(client, channel, mudae_prefix, proceed_to_rolls: bool = True, scheduler_cycle_id=None):
         request_hourly_status_refresh()
         if client.is_paused or key_limit_blocks(client, AREA_OTHER) or is_maintenance_active(): return
@@ -5103,6 +5126,11 @@ def run_bot(preset_name, preset_data, log_function=print_log):
                 # Reset skip reason cache after successful physical $tu
                 client._last_tu_skip_reason_key = None
                 c_lower = tu_content.lower()
+                try:
+                    note_tu_totals(tu_content)
+                except Exception as error:
+                    detail = str(error).encode("ascii", "backslashreplace").decode("ascii")
+                    BotLogger.log(f"Totals parse error: {detail}", preset_name, "WARN")
 
             sphere_budget_observed = client.sphere_button_budget.observe(tu_content, request_started_at)
             if sphere_budget_observed:
@@ -8265,6 +8293,45 @@ def run_bot(preset_name, preset_data, log_function=print_log):
         finally:
             edited_wish_attempts.discard(message.id)
 
+    def observe_sphere_game_result(message):
+        try:
+            _observe_sphere_game_result(message)
+        except Exception as error:
+            BotLogger.log(f"Totals parse error: {error}", preset_name, "WARN")
+
+    def _observe_sphere_game_result(message):
+        if getattr(getattr(message, "author", None), "id", None) != TARGET_BOT_ID:
+            return
+        message_id = getattr(message, "id", None)
+        if message_id is None:
+            return
+        tracked = client._own_sphere_result_ids
+        if message_id not in tracked:
+            if client._sphere_game_response_kind is None:
+                return
+            game_channel = client._sphere_game_response_channel_id
+            if game_channel is not None and getattr(message.channel, "id", None) != game_channel:
+                return
+
+        parts = [str(getattr(message, "content", "") or "")]
+        for embed in getattr(message, "embeds", ()) or ():
+            parts.append(str(getattr(embed, "description", "") or ""))
+            for field in getattr(embed, "fields", ()) or ():
+                parts.append(str(getattr(field, "value", "") or ""))
+        text = "\n".join(part for part in parts if part)
+        if message_id not in tracked:
+            if not parse_sphere_game_result(text).is_result:
+                return
+            tracked[message_id] = True
+            while len(tracked) > 50:
+                tracked.pop(next(iter(tracked)))
+
+        totals = client.account_totals
+        before = totals.spheres
+        totals.apply_sphere_game_result(message_id, text)
+        if totals.spheres != before:
+            BotLogger.log(f"Totals: {totals.describe()} (from the sphere game)", preset_name, "INFO")
+
     @client.event
     async def on_message_edit(before, after):
         if client.loot_automation is not None:
@@ -8274,6 +8341,7 @@ def run_bot(preset_name, preset_data, log_function=print_log):
         if update_event is not None:
             update_event.set()
         client.sphere_runtime.capture_sphere_game_bonus(after)
+        observe_sphere_game_result(after)
         schedule_farm_release_after_other_claim(after, previous_message=before)
         await process_edited_wish(after)
 
@@ -8351,6 +8419,7 @@ def run_bot(preset_name, preset_data, log_function=print_log):
         observe_dk_reply(message)
         client.sphere_runtime.capture_sphere_game_response(message)
         client.sphere_runtime.capture_sphere_game_bonus(message)
+        observe_sphere_game_result(message)
         is_roll = (message.channel.id == client.target_channel_id)
         is_snipe = (client.snipe_mode and message.channel.id in client.snipe_channels)
         is_kakera_snipe_channel = (
