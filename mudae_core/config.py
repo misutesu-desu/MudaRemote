@@ -7,6 +7,7 @@ import re
 import datetime
 import uuid
 
+from .fast_setup import validate_fast_setup_settings
 from .key_limit import validate_key_limit_settings
 
 
@@ -178,6 +179,7 @@ def validate_preset(data, resolved_token=None, require_runtime=True):
     if loot_mode not in ("off", "kl", "scrap"):
         errors.append("Loot mode must be off, kl, or scrap.")
     errors.extend(validate_key_limit_settings(data))
+    errors.extend(validate_fast_setup_settings(data))
 
     def setting_int(key, default, minimum):
         value = data.get(key, default)

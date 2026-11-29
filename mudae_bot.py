@@ -365,6 +365,7 @@ def _install_discord_login_fallbacks():
 
 _install_discord_login_fallbacks()
 
+from mudae_core.fast_setup import FastSetup
 from mudae_core.memory_diag import install_interaction_limit, memory_report, release_free_memory
 from mudae_core.key_limit import AREA_OTHER, key_limit_blocks, key_limit_pause_line
 
@@ -1336,6 +1337,8 @@ def run_bot(preset_name, preset_data, log_function=print_log):
                 client.scheduled_roll_due = False
                 if client.rolling_enabled and client.scheduled_roll_times:
                     client._scheduled_roll_task = client.loop.create_task(scheduled_roll_task(client._main_channel))
+            if changed.intersection(("fast_setup", "fast_setup_round", "fast_setup_message")):
+                client.loop.create_task(run_live_fast_setup())
             wake_status_loop()
         return changed
 
@@ -1783,15 +1786,15 @@ def run_bot(preset_name, preset_data, log_function=print_log):
         )
         return True
 
-    async def paced_mudae_action(action):
+    async def paced_mudae_action(action, *, is_allowed=None):
         return await client.command_pacer.run(
             action,
             lambda seconds: pause_interruptible_sleep(client, seconds, abort_on_pause=True),
-            lambda: not client.is_paused and not is_maintenance_active(),
+            lambda: not client.is_paused and not is_maintenance_active() and (is_allowed is None or is_allowed()),
         )
 
-    async def guarded_send(channel, content):
-        return await paced_mudae_action(lambda: channel.send(content))
+    async def guarded_send(channel, content, *, is_allowed=None):
+        return await paced_mudae_action(lambda: channel.send(content), is_allowed=is_allowed)
 
     async def send_mudae_reaction_command(channel, content, timeout=6.0, on_sent=None, automation_command_name=None):
         """Send a command whose successful execution is acknowledged with ✅."""
@@ -3232,6 +3235,41 @@ def run_bot(preset_name, preset_data, log_function=print_log):
         except Exception: pass
         return main
 
+    async def run_fast_setup():
+        user_id = getattr(client.user, "id", None)
+
+        def setup_allowed():
+            return (
+                user_id is not None and getattr(client.user, "id", None) == user_id
+                and client.fast_setup and not client.is_paused
+                and not is_maintenance_active() and not key_limit_blocks(client, AREA_OTHER)
+            )
+
+        if not setup_allowed():
+            return False
+        channel = _get_command_channel()
+        if channel is None:
+            return False
+        runner = getattr(client, "fast_setup_runner", None)
+        if runner is None or runner.key != str(user_id):
+            runner = client.fast_setup_runner = FastSetup(_get_account_state_store(), str(user_id))
+        return await runner.run(
+            client.fast_setup, client.fast_setup_round,
+            lambda channel, message: guarded_send(channel, message, is_allowed=setup_allowed),
+            channel, prefix=client.mudae_prefix, message=client.fast_setup_message,
+            log=lambda message, level: BotLogger.log(message, preset_name, level),
+        )
+
+    def log_fast_setup_error(error):
+        message = str(error).encode("ascii", "backslashreplace").decode("ascii")
+        BotLogger.log(f"Fast setup error: {message}", preset_name, "ERROR")
+
+    async def run_live_fast_setup():
+        try:
+            await run_fast_setup()
+        except Exception as error:
+            log_fast_setup_error(error)
+
     def same_guild(a, b):
         return a is not None and b is not None and getattr(getattr(a, "guild", None), "id", None) == getattr(getattr(b, "guild", None), "id", None)
 
@@ -3433,6 +3471,11 @@ def run_bot(preset_name, preset_data, log_function=print_log):
                 except Exception as e:
                     BotLogger.log(f"Runtime ready callback error: {e}", preset_name, "WARN")
             return
+
+        try:
+            await run_fast_setup()
+        except Exception as error:
+            log_fast_setup_error(error)
 
         if client.rolling_enabled:
             if not client.skip_initial_commands:

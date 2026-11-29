@@ -11,6 +11,7 @@ from datetime import timezone
 from types import SimpleNamespace
 
 from mudae_core.claiming import expand_claim_emojis
+from mudae_core.fast_setup import setup_round
 from mudae_core.filters import CharacterNameSet, split_dollar_names
 from mudae_core.key_limit import normalize_scope
 from mudae_core.kakera import (
@@ -76,6 +77,9 @@ def configure_client(
     client.key_mode = preset_data.get("key_mode", False)
     client.pause_on_key_limit = bool(preset_data.get("pause_on_key_limit", True))
     client.key_limit_pause_scope = normalize_scope(preset_data.get("key_limit_pause_scope"))
+    client.fast_setup = bool(preset_data.get("fast_setup", False))
+    client.fast_setup_round = setup_round(preset_data.get("fast_setup_round", 0))
+    client.fast_setup_message = preset_data.get("fast_setup_message", "")
     client.delay_seconds = preset_data.get("delay_seconds", 0)
     client.rolling_enabled = preset_data.get("rolling", True)
     client.skip_initial_commands = preset_data.get("skip_initial_commands", False)
@@ -670,6 +674,7 @@ def configure_client(
 LIVE_CONFIG_ATTRIBUTES = frozenset({
     "roll_command", "base_min_kakera", "roll_speed", "mudae_prefix",
     "key_mode", "pause_on_key_limit", "key_limit_pause_scope", "delay_seconds", "use_slash_rolls",
+    "fast_setup", "fast_setup_round", "fast_setup_message",
     "slash_claim_target", "slash_claim_limit", "slash_claim_window_minutes",
     "slash_min_interval", "snipe_mode", "snipe_delay",
     "snipe_ignore_min_kakera_reset", "wishlist", "series_snipe_mode",

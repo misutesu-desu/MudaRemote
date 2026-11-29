@@ -29,6 +29,7 @@ try:
         parse_scheduled_times,
         validate_preset,
     )
+    from mudae_core.fast_setup import rearm
     from mudae_core.filters import split_dollar_names
     from mudae_core.key_limit import normalize_scope
     from mudae_core.secrets import SecretStoreError
@@ -49,6 +50,7 @@ except (ModuleNotFoundError, ImportError) as core_error:
     import mudae_bot  # noqa: F401
     from mudae_core import SecretStore, active_stagger_seconds, prepare_active_presets
     from mudae_core.config import atomic_write_json, load_json, parse_inactive_hours, parse_scheduled_times, validate_preset
+    from mudae_core.fast_setup import rearm
     from mudae_core.filters import split_dollar_names
     from mudae_core.key_limit import normalize_scope
     from mudae_core.secrets import SecretStoreError
@@ -681,6 +683,9 @@ DEFAULTS = {
     "snipe_ignore_users": [],
     "auto_free_claim": True,
     "key_limit_pause_scope": "everything",
+    "fast_setup": False,
+    "fast_setup_round": 0,
+    "fast_setup_message": "",
     "loot_mode": "off",
     "kl_amount": 1000,
     "kl_arlp_every": 0,
@@ -698,6 +703,7 @@ BOOL_SETTINGS = [
     ("rolling", "Rolling Enabled (Turn off to only snipe without rolling yourself)", True),
     ("use_slash_rolls", "Use /slash commands for rolls and $tu (Earn 10% more Kakera)", False),
     ("pause_on_key_limit", "Pause on Key Limit", True),
+    ("fast_setup", "Fast setup (send a $ta message once so $tu shows what the bot reads)", False),
     ("snipe_mode", "Snipe Characters (Claim characters rolled by other people)", False),
     ("snipe_ignore_min_kakera_reset", "Panic Claim (Claim ANY character right before your timer resets)", False),
     ("series_snipe_mode", "Series Sniping (Auto-claim any character from specific shows/games)", False),
@@ -1199,6 +1205,7 @@ class PresetEditor:
         # Data
         self.presets = {}
         self.current_preset = None
+        self._fast_setup_draft = None
         self.widgets = {}  # Store widget references for data binding
         self.settings_fields = []  # References for real-time search/filter
         self.subframe_controls = {}  # Map of subframe -> control_key
@@ -2588,6 +2595,18 @@ class PresetEditor:
                 "rolls only": "Rolls only: $tu, $daily, $dk and sphere games keep running",
             }, description="Only used while Pause on Key Limit is on."
         )
+        self.add_checkbox(
+            roll_sub, "fast_setup", "Fast setup (send a $ta message once so $tu shows what the bot reads)",
+            description="This replaces the account's own $tu layout.",
+        )
+        fast_setup_entry = self.add_text_field(
+            roll_sub, "fast_setup_message", "Fast setup message",
+            description="Leave empty to use the default message.",
+        )
+        self.create_flat_button(
+            fast_setup_entry.master, "Send again", self._rearm_fast_setup,
+            bg_color=BG_PANEL, fg_color=TEXT_MAIN, hover_bg=BG_INPUT,
+        ).pack(side=tk.RIGHT, padx=(5, 0))
         self.add_number_field(roll_sub, "roll_speed", "Rolling Speed (Seconds between each roll)", 0.4)
         self.add_number_field(roll_sub, "roll_interval", "Roll Timer (Minutes until your rolls refresh)", 60)
         self.add_text_field(
@@ -3531,6 +3550,7 @@ class PresetEditor:
 
         self.current_preset = preset_name
         data = self.presets[preset_name]
+        self._fast_setup_draft = None
 
         # Update title
         self.title_label.config(text=f"Editing: {preset_name}")
@@ -3547,7 +3567,7 @@ class PresetEditor:
             data.get("tokens") or data.get("token", ""),
         )
         for key in ["token", "additional_tokens", "prefix", "mudae_prefix", "channel_id", "command_channel_id", "forcedivorce_channel_id",
-                    "roll_command",
+                    "roll_command", "fast_setup_message",
                     "min_kakera", "delay_seconds", "start_delay", "roll_speed",
                     "snipe_delay", "series_snipe_delay", "kakera_snipe_threshold",
                     "kakera_reaction_snipe_delay", "humanization_window_minutes",
@@ -3580,7 +3600,7 @@ class PresetEditor:
             self.widgets["key_limit_pause_scope"].set(normalize_scope(data.get("key_limit_pause_scope")))
 
         # Populate boolean fields
-        for key in ["rolling", "use_slash_rolls", "pause_on_key_limit", "snipe_mode", "snipe_ignore_min_kakera_reset",
+        for key in ["rolling", "use_slash_rolls", "pause_on_key_limit", "fast_setup", "snipe_mode", "snipe_ignore_min_kakera_reset",
                     "series_snipe_mode", "series_snipe_only_self_rolls", "kakera_snipe_mode", "kakera_reaction_snipe_mode",
                     "reactive_snipe_on_own_rolls", "key_mode", "only_chaos", "perk_eight_only", "shop_perk_7_only",
                     "auto_free_claim",
@@ -3775,6 +3795,17 @@ class PresetEditor:
         self.is_dirty = False
         return True
 
+    def _rearm_fast_setup(self):
+        if not self.current_preset:
+            return
+        if self._fast_setup_draft is None:
+            self._fast_setup_draft = {
+                "fast_setup_round": self.presets[self.current_preset].get("fast_setup_round", 0),
+            }
+        rearm(self._fast_setup_draft)
+        self.widgets["fast_setup"].set(self._fast_setup_draft["fast_setup"])
+        self.mark_dirty()
+
     def save_current_preset(self, show_success=True, require_runtime=False):
         """Save the current form data to the preset."""
         if not self.current_preset:
@@ -3782,6 +3813,12 @@ class PresetEditor:
             return False
 
         data = {}
+        if "fast_setup" in self.widgets:
+            setup_data = self._fast_setup_draft or self.presets[self.current_preset]
+            data["fast_setup_round"] = setup_data.get("fast_setup_round", 0)
+        if "fast_setup_message" in self.widgets:
+            data["fast_setup_message"] = self.widgets["fast_setup_message"].get()
+
         resolved_token = self.widgets["token"].get().strip() if "token" in self.widgets else ""
         additional_token_text = (
             self.widgets["additional_tokens"].get().strip()
@@ -3893,7 +3930,7 @@ class PresetEditor:
             data["key_limit_pause_scope"] = self.widgets["key_limit_pause_scope"].get()
 
         # Collect boolean fields
-        for key in ["rolling", "use_slash_rolls", "pause_on_key_limit", "snipe_mode", "snipe_ignore_min_kakera_reset",
+        for key in ["rolling", "use_slash_rolls", "pause_on_key_limit", "fast_setup", "snipe_mode", "snipe_ignore_min_kakera_reset",
                     "series_snipe_mode", "series_snipe_only_self_rolls", "kakera_snipe_mode", "kakera_reaction_snipe_mode",
                     "reactive_snipe_on_own_rolls", "key_mode", "only_chaos", "perk_eight_only", "shop_perk_7_only",
                     "auto_free_claim",
@@ -4053,12 +4090,15 @@ class PresetEditor:
 
         data["claim_rounds_thresholds"] = claim_rounds_thresholds
 
-        return self._persist_preset_data(
+        saved = self._persist_preset_data(
             data,
             resolved_tokens,
             show_success=show_success,
             require_runtime=require_runtime,
         )
+        if saved:
+            self._fast_setup_draft = None
+        return saved
 
     def _manage_autostart(self, preset_name, enable):
         """Refresh Windows Startup scripts using only enabled presets for stagger order."""
