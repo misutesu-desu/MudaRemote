@@ -231,6 +231,30 @@ class ManualCommandsBotTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.bot.fast_setup_runner.record()["state"], "sent")
         self.assertEqual(self.roll_channel.sent, [])
 
+    def tu_reply(self):
+        return (
+            f"**{self.bot.user.name}**, you can claim now!\n"
+            "You have **3** rolls left. Next rolls reset in **40** min.\n"
+            "$rt is available!\n2 $dk available\n$daily is on cooldown."
+        )
+
+    async def test_reply_to_a_hand_sent_tu_is_kept_for_the_status_check(self):
+        # Asked for: read the $tu the player sends, so extra $us rolls are seen.
+        await self.receive("$tu", message_id=9101)
+        await self.receive(self.tu_reply(), author_id=mudae_bot.TARGET_BOT_ID, message_id=9102)
+        self.assertEqual(self.bot._manual_tu_snapshot[0], self.tu_reply())
+
+    async def test_tu_reply_without_a_hand_sent_tu_is_not_kept(self):
+        await self.receive(self.tu_reply(), author_id=mudae_bot.TARGET_BOT_ID, message_id=9103)
+        self.assertIsNone(self.bot._manual_tu_snapshot)
+
+    async def test_hand_sent_tu_answered_in_another_channel_is_not_kept(self):
+        await self.receive("$tu", message_id=9104)
+        await self.receive(
+            self.tu_reply(), channel=self.roll_channel, author_id=mudae_bot.TARGET_BOT_ID, message_id=9105,
+        )
+        self.assertIsNone(self.bot._manual_tu_snapshot)
+
 
 if __name__ == "__main__":
     unittest.main()

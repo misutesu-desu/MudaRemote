@@ -408,6 +408,8 @@ IS_TERMUX = "TERMUX_VERSION" in os.environ or ("PREFIX" in os.environ and "com.t
 # Global Pause State
 _global_paused = False
 _active_clients = []
+# A $tu the player sent by hand stands in for the bot's own for this long.
+MANUAL_TU_MAX_AGE_SECONDS = 30.0
 _active_clients_lock = threading.Lock()
 _mobile_runtime_stop_event = threading.Event()
 _mobile_client_close_futures = {}
@@ -1625,6 +1627,39 @@ def run_bot(preset_name, preset_data, log_function=print_log):
             return False
         future.set_result(message.content)
         return True
+
+    def capture_manual_tu_response(message):
+        """Keep the reply to a $tu the player sent, so the bot can use it instead of its own."""
+        future = getattr(client, '_tu_response_future', None)
+        if future is not None and not future.done():
+            return False
+        channel_id = getattr(getattr(message, 'channel', None), 'id', None)
+        command = client.manual_watch.current()
+        typed_tu = command is not None and command.kind == _manual.TU and command.channel_id == channel_id
+        interaction = getattr(message, 'interaction_metadata', None) or getattr(message, 'interaction', None)
+        interaction_user = getattr(getattr(interaction, 'user', None), 'id', None)
+        interaction_name = str(getattr(interaction, 'name', '') or '').strip().lower().lstrip('/')
+        slash_tu = interaction_name == "tu" and interaction_user is not None and interaction_user == getattr(client.user, 'id', None)
+        if not (typed_tu or slash_tu):
+            return False
+        if not is_tu_status_snapshot_for_self(message):
+            return False
+        client._manual_tu_snapshot = (message.content, time.monotonic())
+        BotLogger.log("Reading the $tu you sent by hand.", preset_name, "INFO", client)
+        request_status_refresh({"claim", "rolls"}, "manual-tu", True)
+        return True
+
+    def take_manual_tu_snapshot(consume=False):
+        saved = getattr(client, '_manual_tu_snapshot', None)
+        if saved is None:
+            return None
+        content, seen_at = saved
+        if time.monotonic() - seen_at > MANUAL_TU_MAX_AGE_SECONDS:
+            client._manual_tu_snapshot = None
+            return None
+        if consume:
+            client._manual_tu_snapshot = None
+        return content
 
     def observe_shared_tu_resets(message):
         """Share only the server-wide roll reset boundary from visible ``$tu``."""
@@ -4889,8 +4924,11 @@ def run_bot(preset_name, preset_data, log_function=print_log):
 
         try:
             now_utc = datetime.datetime.now(datetime.timezone.utc)
+            # A $tu the player just sent gets a status check now even where
+            # the bot would otherwise wait.
+            forced_status = take_manual_tu_snapshot() is not None
             manual_sync_at = getattr(client, "_manual_roll_sync_at_utc", None)
-            if manual_sync_at is not None and now_utc < manual_sync_at:
+            if manual_sync_at is not None and now_utc < manual_sync_at and not forced_status:
                 return
             if manual_sync_at is not None:
                 client._manual_roll_sync_at_utc = None
@@ -4948,7 +4986,7 @@ def run_bot(preset_name, preset_data, log_function=print_log):
                 client.active_cycle_id = scheduler_cycle_id
             cmd_channel = await _resolve_administrative_command_channel(channel)
 
-            if suppress_physical_tu and not client._pre_roll_status_required:
+            if suppress_physical_tu and not client._pre_roll_status_required and not forced_status:
                 target_cycle = client.current_roll_cycle_id or action_owner.cycle_id
                 if action_status_policy == "suppress-routine":
                     scheduled_trigger = bool(client.scheduled_roll_due and client.rolling_enabled and proceed_to_rolls)
@@ -5039,7 +5077,7 @@ def run_bot(preset_name, preset_data, log_function=print_log):
                         if sphere_retry_due or sphere_refill_due:
                             can_bypass = False
 
-            if can_bypass and not client._pre_roll_status_required:
+            if can_bypass and not client._pre_roll_status_required and not forced_status:
                 BotLogger.log("Skipping $tu (using cached status).", preset_name, "CHECK")
                 claim_reset_m = max(0.0, (client.next_claim_reset_at_utc - now_utc).total_seconds() / 60.0) if client.next_claim_reset_at_utc else 0.0
                 roll_reset_m = max(0.0, (client.roll_reset_at_utc - now_utc).total_seconds() / 60.0) if client.roll_reset_at_utc else 0.0
@@ -5088,7 +5126,7 @@ def run_bot(preset_name, preset_data, log_function=print_log):
             if retry_wait > 0 and consume_tu_urgent_bypass(client):
                 BotLogger.log("Urgent claim/status evidence is bypassing the current $tu backoff once.", preset_name, "CHECK")
                 retry_wait = 0
-            if retry_wait > 0:
+            if retry_wait > 0 and not forced_status:
                 now_mono = time.monotonic()
                 if now_mono - getattr(client, '_tu_last_defer_log_monotonic', 0.0) >= 15.0:
                     dirty = ", ".join(sorted(status_dirty_fields(client))) or "scheduled status"
@@ -5101,6 +5139,8 @@ def run_bot(preset_name, preset_data, log_function=print_log):
                 proceed_to_rolls=client.rolling_enabled,
                 is_maintenance_fn=is_maintenance_active,
             )
+            if forced_status and not required and not client.is_paused:
+                required, skip_reason = True, "requested by the player"
             if not required:
                 # Deduplicate repeated skip logs for the same reason in the same cycles
                 reason_key = f"{skip_reason}:{getattr(client, 'current_claim_cycle_id', None)}:{getattr(client, 'current_roll_cycle_id', None)}"
@@ -5130,7 +5170,7 @@ def run_bot(preset_name, preset_data, log_function=print_log):
                 )
             )
             timing_deadline = getattr(client, "_tu_timing_deadline_utc", None)
-            if recovering_claim or lurker_panic_window_open(now_utc):
+            if recovering_claim or forced_status or lurker_panic_window_open(now_utc):
                 timing_deadline = now_utc
                 client._tu_timing_deadline_utc = timing_deadline
             if timing_deadline is None:
@@ -5158,7 +5198,7 @@ def run_bot(preset_name, preset_data, log_function=print_log):
             if now_utc < timing_deadline:
                 return
 
-            if not recovering_claim and client.tu_query_count > 0 and client.delay_seconds > 0:
+            if not recovering_claim and not forced_status and client.tu_query_count > 0 and client.delay_seconds > 0:
                 await _interruptible_sleep(client.delay_seconds)
             reason_text = skip_reason
             tu_may_reconcile_pending_power = any(
@@ -5178,6 +5218,10 @@ def run_bot(preset_name, preset_data, log_function=print_log):
                 client._tu_response_future = response_future
                 client._tu_response_channel_id = getattr(cmd_channel, 'id', None)
                 client._tu_request_started_at = request_started_at
+                manual_tu_content = take_manual_tu_snapshot(consume=True)
+                if manual_tu_content:
+                    response_future.set_result(manual_tu_content)
+                    BotLogger.log("Using your $tu instead of sending another.", preset_name, "INFO", client)
                 try:
                     for attempt in range(2):
                         if response_future.done():
@@ -8703,6 +8747,7 @@ def run_bot(preset_name, preset_data, log_function=print_log):
             observe_manual_rt_command(message)
             observe_shared_tu_resets(message)
             capture_tu_response(message)
+            capture_manual_tu_response(message)
             observe_dk_reply(message)
             if client.sphere_runtime.capture_sphere_game_response(message):
                 remember_own_sphere_board(message)

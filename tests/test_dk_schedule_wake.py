@@ -1,4 +1,5 @@
 import datetime
+import time
 from types import SimpleNamespace
 import unittest
 from unittest import mock
@@ -82,6 +83,30 @@ class ScheduledDkWakeTests(unittest.IsolatedAsyncioTestCase):
         local_now = datetime.datetime.now().astimezone()
         used = mudae_bot.scheduled_dk_window_if_due('00:00', local_now)
         bot, channel = self.waiting_bot(last_window=used)
+        await self.run_status(bot, channel)
+        self.assertEqual(channel.sent, [])
+
+
+class PlayerStatusCheckTests(ScheduledDkWakeTests):
+    """A $tu the player sent by hand is used even while the routine $tu is muted."""
+
+    def muted_bot(self):
+        used = mudae_bot.scheduled_dk_window_if_due('00:00', datetime.datetime.now().astimezone())
+        return self.waiting_bot(last_window=used)
+
+    async def test_hand_sent_tu_is_read_without_another_tu(self):
+        bot, channel = self.muted_bot()
+        bot.rolls_left = 0
+        bot._manual_tu_snapshot = (f'**{bot.user.name}**, ' + SNAPSHOT, time.monotonic())
+        await self.run_status(bot, channel)
+        self.assertNotIn('$tu', channel.sent)
+        self.assertIsNone(bot._manual_tu_snapshot)
+        self.assertEqual(bot.rolls_left, 10)
+
+    async def test_old_hand_sent_tu_is_ignored(self):
+        bot, channel = self.muted_bot()
+        stale = time.monotonic() - mudae_bot.MANUAL_TU_MAX_AGE_SECONDS - 1
+        bot._manual_tu_snapshot = (SNAPSHOT, stale)
         await self.run_status(bot, channel)
         self.assertEqual(channel.sent, [])
 

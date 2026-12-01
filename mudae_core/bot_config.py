@@ -56,6 +56,7 @@ def configure_client(
     client.account_totals = AccountTotals(preset_name)
     client.app_sends = AppSendLedger()
     client.manual_watch = ManualCommandWatch()
+    client._manual_tu_snapshot = None
     client.muda_name = bot_name
     client.claim_right_available = False
     try:
