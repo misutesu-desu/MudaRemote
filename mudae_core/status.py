@@ -309,12 +309,12 @@ def looks_like_tu_status_snapshot(content) -> bool:
     lowered = text.lower()
     marker_groups = (
         ("roll", "rolls"),
-        ("claim",),
+        ("claim", "reclamar", "casar", "marier", "remarier"),
         ("$rt",),
         ("$dk",),
         ("$daily",),
         ("$p",),
-        ("react", "kakera"),
+        ("react", "kakera", "reagir", "reaccionar", "réagir"),
     )
     matched_groups = sum(
         1 for markers in marker_groups if any(marker in lowered for marker in markers)
