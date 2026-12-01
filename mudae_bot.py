@@ -808,6 +808,18 @@ def schedule_mudae_emoji_asset_cache(client, message):
             task = client.loop.create_task(cache_mudae_emoji_asset(emoji))
             task.add_done_callback(lambda _task, key=task_key: _mudae_emoji_asset_tasks.discard(key))
 
+def _request_status_check_all():
+    with _active_clients_lock:
+        clients = list(_active_clients)
+    for c in clients:
+        request = getattr(c, "_request_forced_status_check", None)
+        loop = getattr(c, "loop", None)
+        if request is None or loop is None or not loop.is_running():
+            continue
+        loop.call_soon_threadsafe(request)
+    print_system_log("Checking $tu on every bot now.", "INFO")
+
+
 def _toggle_global_pause():
     global _global_paused
     _global_paused = not _global_paused
@@ -882,6 +894,8 @@ def _keyboard_listener_thread():
                     continue
                 if ch in (b'p', b'P'):
                     _toggle_global_pause()
+                elif ch in (b't', b'T'):
+                    _request_status_check_all()
             except Exception:
                 time.sleep(5)
     else:
@@ -911,6 +925,7 @@ def _keyboard_listener_thread():
                             while select.select([sys.stdin], [], [], 0.01)[0]: sys.stdin.read(1)
                             continue
                         if ch.lower() == 'p': _toggle_global_pause()
+                        elif ch.lower() == 't': _request_status_check_all()
             finally:
                 termios.tcsetattr(fd, termios.TCSADRAIN, old_settings)
         except Exception:
@@ -1660,6 +1675,13 @@ def run_bot(preset_name, preset_data, log_function=print_log):
         if consume:
             client._manual_tu_snapshot = None
         return content
+
+    def request_forced_status_check():
+        client._forced_tu_requested = True
+        BotLogger.log("Checking $tu now (requested from the keyboard).", preset_name, "INFO", client)
+        request_status_refresh({"claim", "rolls"}, "keyboard-tu", True)
+
+    client._request_forced_status_check = request_forced_status_check
 
     def observe_shared_tu_resets(message):
         """Share only the server-wide roll reset boundary from visible ``$tu``."""
@@ -4924,9 +4946,9 @@ def run_bot(preset_name, preset_data, log_function=print_log):
 
         try:
             now_utc = datetime.datetime.now(datetime.timezone.utc)
-            # A $tu the player just sent gets a status check now even where
-            # the bot would otherwise wait.
-            forced_status = take_manual_tu_snapshot() is not None
+            # A $tu the player just sent, or the keyboard's T, gets a status
+            # check now even where the bot would otherwise wait.
+            forced_status = take_manual_tu_snapshot() is not None or bool(getattr(client, "_forced_tu_requested", False))
             manual_sync_at = getattr(client, "_manual_roll_sync_at_utc", None)
             if manual_sync_at is not None and now_utc < manual_sync_at and not forced_status:
                 return
@@ -5265,6 +5287,7 @@ def run_bot(preset_name, preset_data, log_function=print_log):
                             record_tu_failure(client)
                             return
                 finally:
+                    client._forced_tu_requested = False
                     if client._tu_response_future is response_future:
                         client._tu_response_future = None
                         client._tu_response_channel_id = None
@@ -9620,7 +9643,7 @@ def main_menu():
         sys.stdin = original_stdin
         _menu_active.clear()
     if threads:
-        print(console_text(f"\033[1;32m[{BOT_NAME}] Press 'p' at any time to pause/resume all bots.\033[0m"))
+        print(console_text(f"\033[1;32m[{BOT_NAME}] Press 'p' at any time to pause/resume all bots, 't' to check $tu now.\033[0m"))
 
 def shutdown_mobile_runtime(timeout_seconds=8.0):
     """Cancel retries and close every mobile client with bounded waiting.

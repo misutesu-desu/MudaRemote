@@ -1956,6 +1956,8 @@ def is_tu_still_required(client, proceed_to_rolls: bool = True, is_maintenance_f
 
     if getattr(client, "_pre_roll_status_required", False):
         return True, "pre-roll-status"
+    if getattr(client, "_forced_tu_requested", False):
+        return True, "requested by the player"
 
     now_utc = datetime.datetime.now(datetime.timezone.utc)
     advance_fn = getattr(client, "_advance_predicted_reset_cycles", None)

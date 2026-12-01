@@ -88,7 +88,7 @@ class ScheduledDkWakeTests(unittest.IsolatedAsyncioTestCase):
 
 
 class PlayerStatusCheckTests(ScheduledDkWakeTests):
-    """A $tu the player sent by hand is used even while the routine $tu is muted."""
+    """A $tu the player sent by hand, or the T key, is used even while the routine $tu is muted."""
 
     def muted_bot(self):
         used = mudae_bot.scheduled_dk_window_if_due('00:00', datetime.datetime.now().astimezone())
@@ -109,6 +109,13 @@ class PlayerStatusCheckTests(ScheduledDkWakeTests):
         bot._manual_tu_snapshot = (SNAPSHOT, stale)
         await self.run_status(bot, channel)
         self.assertEqual(channel.sent, [])
+
+    async def test_keyboard_request_sends_tu_once(self):
+        bot, channel = self.muted_bot()
+        bot._forced_tu_requested = True
+        await self.run_status(bot, channel)
+        self.assertEqual(channel.sent[:1], ['$tu'])
+        self.assertFalse(bot._forced_tu_requested)
 
 
 if __name__ == '__main__':
