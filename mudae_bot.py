@@ -423,6 +423,21 @@ TU_GLOBAL_INTERVAL_SECONDS = 2.0
 # regardless of the last message age.
 TU_INACTIVITY_MAX_TOTAL_WAIT_SECONDS = 120.0
 
+def _client_rolls_in_guild(client, guild_id):
+    """Return whether the client's roll channel is in this server.
+
+    Servers keep their own roll reset minute, so a $tu seen in one server must
+    not move the reset of an account that only shares membership there.
+    """
+    get_channel = getattr(client, "get_channel", None)
+    channel_id = getattr(client, "target_channel_id", None)
+    if guild_id is None or channel_id is None or not callable(get_channel):
+        return False
+    channel = get_channel(channel_id)
+    channel_guild = getattr(channel, "guild", None)
+    return getattr(channel_guild, "id", None) == guild_id
+
+
 def _apply_shared_reset_snapshot(client, snapshot):
     """Apply only server-wide reset boundaries, never another user's private state."""
     observed_at = getattr(snapshot, "observed_at_utc", None)
@@ -1648,7 +1663,7 @@ def run_bot(preset_name, preset_data, log_function=print_log):
             active_clients = list(_active_clients)
         for active_client in active_clients:
             try:
-                if active_client.get_guild(guild.id) is None:
+                if not _client_rolls_in_guild(active_client, guild.id):
                     continue
                 active_loop = getattr(active_client, 'loop', None)
                 if active_loop is not None and active_loop.is_running():
