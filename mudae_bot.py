@@ -659,9 +659,9 @@ REGEX_PATTERNS = {
     "DK_STOCK": r"\**(\d+)\**\s*\$dk\s*(?:available|dispon[ií]ve(?:l|is)|no estoque|disponible|en stock|disponibles?)",
     "DK_READY": r"\$dk.*?(?:ready|available|pronto|disponible|prêt|dispon[ií]vel|listo)",
     "DK_COOLDOWN": r"(?:next \$dk|próximo \$dk|siguiente \$dk|prochain \$dk).*?\*{0,2}(\d+h)?\s*(\d+)\*{0,2}\s*min",
-    "DK_POWER": r"(?:power|poder):\s*\*{0,2}(\d+)%\*{0,2}",
-    "DK_CONSUMPTION": r"(?:each kakera (?:reaction|button) consumes|cada (?:reação|botão|botón) de kakera consume|chaque bouton kakera consomme)\s*(\d+)%",
-    "P_COOLDOWN": r"(?:next \$p|próximo \$p|prochain \$p).*?\*{0,2}(\d+h)?\s*(\d+)\*{0,2}\s*min",
+    "DK_POWER": r"(?:power|poder|pouvoir):\s*\*{0,2}(\d+)%\*{0,2}",
+    "DK_CONSUMPTION": r"(?:each kakera (?:reaction|button) consumes|cada (?:reação|reacción|botão|botón) de kakera cons[ou]me|chaque (?:bouton|réaction) (?:de )?kakera consomme)\s*(\d+)%",
+    "P_COOLDOWN": r"(?:next \$p|pr[oó]ximo \$p|siguiente \$p|prochain \$p).*?\*{0,2}(\d+h)?\s*(\d+)\*{0,2}\s*min",
     "RT_RESET": r"(?:\$rt|recarga|enfriamiento|cool).*?(?:\:|in|em|en|dans|left|restante|restam|falta|tiempo|temps|tempo|restantes|restant)\s*:?\s*\*{0,2}(\d+h)?\s*(\d+)\*{0,2}\s*min",
     "CLAIM_READY": r"(?:(?:you\s+)?_{0,2}(?:can|pode|puedes|pouvez)_{0,2}\s+(?:claim|se casar|reclamar|vous (?:re)?marier)|(?:claim|marry|casamento|reclamo|mariage).*?(?:is\s+)?(?:ready|available|pronto|dispon[ií]vel|disponible|prêt))",
     "CLAIM_RESET": r"(?:next claim|próximo|siguiente|prochain|tempo|temps|falta)\s+(?:reset|reclamo|tempo|temps|um tempo).*?(?:in|em|en|dans|left|restante|restant|falta|dentro de)\s*:?\s*\*{0,2}(\d+h)?\s*(\d+)\*{0,2}\s*min",
@@ -669,11 +669,11 @@ REGEX_PATTERNS = {
     "CLAIM_INTERVAL_COOLDOWN": r"(?:next interval begins in|intervalo comienza en|intervalo começa em|intervalle commence dans)\s*\*{0,2}(\d+h)?\s*(\d+)\*{0,2}\s*min",
     "GENERIC_COOLDOWN": r"\*{0,2}(\d+h)?\s*(\d+)\*{0,2}\s*min",
     "ROLL_RESET": r"(?:reset in|reinicialização é em|siguiente reinicio.*?en|prochain rolls reset dans)\s+\*{0,2}(\d+h)?\*{0,2}\s*\*{0,2}(\d+)\*{0,2}\s*min",
-    "KAKERA_COOLDOWN": r"(?:react|pegar|reaccionar).*?\*{0,2}(\d+h)?\s*(\d+)\*{0,2}\s*min",
+    "KAKERA_COOLDOWN": r"(?:react|pegar|reagir|reaccionar|réagir).*?\*{0,2}(\d+h)?\s*(\d+)\*{0,2}\s*min",
     "MK_BONUS": r"\(\+\*{0,2}([\d,.]+)\*{0,2}\s+\$mk\)",
     "ROLLS_COUNT": r"(?:you have|vous avez|tienes|você tem)\s+\*{0,2}([\d,.]+)\*{0,2}\s+rolls?(.*?)(?:left|restantes?|restants?\b)",
     "ROLL_LIMIT": r"\broulette is limited to\s+\*{0,2}[\d,.]+\*{0,2}\s+uses? per hour\b",
-    "KEY_LIMIT": r"\b(?:limit of|limite de|límite de)\s+\*{0,2}\d[\d,.]*\*{0,2}\s+(?:keys|chaves|llaves)\b",
+    "KEY_LIMIT": r"\b(?:limit of|limite de|límite de)\s+\*{0,2}\d[\d,.]*\*{0,2}\s+(?:keys|chaves|llaves|clés)\b",
     "BONUS_ROLLS": r"\(\+\*{0,2}([\d,.]+)\*{0,2}\s+\$(us|mk)\)",
     "ROLL_RESET_TU": r"(?:reset|reinicialização|reinicio).*?(?:in|em|en|dans)\s+(?:.*?)\*{0,2}(\d+h)?\*{0,2}\s*\*{0,2}(\d+)\*{0,2}\s*min",
     "KAKERA_EARNED": r"\+(\d+)\s*<:kakera:",
@@ -5422,11 +5422,14 @@ def run_bot(preset_name, preset_data, log_function=print_log):
             if client.rolling_enabled and (action_owner.state != "executing" or client._pre_roll_status_required):
                 if any(x in c_lower for x in [
                     "$daily is available",
+                    "$daily is ready",
                     "$daily está disponível",
                     "$daily está pronto",
                     "$daily esta pronto",
                     "$daily está disponible",
+                    "$daily está listo",
                     "$daily est disponible",
+                    "$daily est prêt",
                 ]):
                     BotLogger.log("$daily is available! Sending command...", preset_name, "INFO")
                     if not await guarded_send(cmd_channel, f"{client.mudae_prefix}daily"):
@@ -5502,7 +5505,8 @@ def run_bot(preset_name, preset_data, log_function=print_log):
                         p_ready = any(x in c_lower for x in [
                             "$p is available", "$p is ready",
                             "$p está disponível", "$p está pronto", "$p esta pronto",
-                            "$p está disponible", "$p est disponible",
+                            "$p está disponible", "$p está listo",
+                            "$p est disponible", "$p est prêt",
                         ])
                         p_cooldown_mins = parse_timer_minutes("P_COOLDOWN", c_lower)
                         if p_cooldown_mins is not None:

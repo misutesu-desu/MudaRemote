@@ -2289,6 +2289,33 @@ class PresetEditor:
         }.get(key)
         return "" if placeholder and value == placeholder else value
 
+    @staticmethod
+    def _describe_advanced_claim_rules(preset_data):
+        """Summarize active Advanced claim overrides that Quick Setup preserves."""
+        if not isinstance(preset_data, dict):
+            return []
+        rules = []
+        try:
+            max_claim_rank = int(preset_data.get("max_claim_rank") or 0)
+        except (TypeError, ValueError):
+            max_claim_rank = 0
+        if max_claim_rank > 0:
+            rules.append(f"Max Claim Rank <= {max_claim_rank}")
+        try:
+            max_like_rank = int(preset_data.get("max_like_rank") or 0)
+        except (TypeError, ValueError):
+            max_like_rank = 0
+        if max_like_rank > 0:
+            rules.append(f"Max Like Rank <= {max_like_rank}")
+        rounds = preset_data.get("claim_rounds_thresholds")
+        if isinstance(rounds, list) and rounds:
+            rules.append(f"{len(rounds)} dynamic round override(s)")
+        if preset_data.get("snipe_ignore_min_kakera_reset"):
+            rules.append("Ignore Min Kakera near reset")
+        if preset_data.get("enable_hybrid_panic_claim"):
+            rules.append("Hybrid Panic Claim")
+        return rules
+
     def update_quick_summary(self, *_args):
         if not self.current_preset or not self.quick_widgets:
             self.quick_summary_var.set("Select a profile to begin.")
@@ -2332,13 +2359,22 @@ class PresetEditor:
             missing.append("at least one automation option")
         status = "Ready to start" if not missing else "Needs: " + ", ".join(missing)
         external_text = ", ".join(external_actions) if external_actions else "off (recommended)"
-        self.quick_summary_var.set(
-            f"{status}\n"
-            f"Profile: {self.current_preset} · Channel: {channel}\n"
-            f"Core automation: {', '.join(core_actions)}.\n"
-            f"External-player actions: {external_text}.\n"
-            f"Extra targets: {target_count} characters, {series_count} series."
-        )
+        summary_lines = [
+            status,
+            f"Profile: {self.current_preset} · Channel: {channel}",
+            f"Core automation: {', '.join(core_actions)}.",
+            f"External-player actions: {external_text}.",
+            f"Extra targets: {target_count} characters, {series_count} series.",
+        ]
+        saved_preset = getattr(self, "presets", {}).get(self.current_preset, {})
+        advanced_claim_rules = self._describe_advanced_claim_rules(saved_preset)
+        if advanced_claim_rules:
+            summary_lines.append(
+                "Active Advanced claim rules: "
+                + ", ".join(advanced_claim_rules)
+                + " (edit in Advanced Settings)."
+            )
+        self.quick_summary_var.set("\n".join(summary_lines))
 
     def _quick_token_values(self):
         primary = self._quick_value("token")
@@ -2916,7 +2952,7 @@ class PresetEditor:
 
         # [NEW] Task 8: Customizable kakera/sphere priority map
         self.add_list_field(emoji_frame.content, "kakera_priority_order", "Kakera Priority Order",
-                            description="Drag cards from highest to lowest priority.")
+                            description="Drag cards from highest to lowest priority. Controls click order only — use Kakera Emojis above to exclude colours.")
 
         # [NEW] Sphere click targets setting
         self.add_list_field(emoji_frame.content, "sphere_click_targets", "Target Sphere Emojis")
@@ -4711,6 +4747,92 @@ def launch_gui(extensions=None, check_updates=True):
     root.mainloop()
 
 
+def _pause_before_exit():
+    """Pause only when attached to an interactive console so scripts never hang or hit EOFError."""
+    if not getattr(sys.stdin, "isatty", lambda: False)():
+        return
+    try:
+        input("\nPress Enter to close...")
+    except (EOFError, KeyboardInterrupt):
+        pass
+
+
+def _resolve_preset_with_defaults(name, raw_preset, secret_store):
+    """Merge runtime defaults and stored tokens for headless validation/startup."""
+    merged = copy.deepcopy(DEFAULTS)
+    if isinstance(raw_preset, dict):
+        merged.update(raw_preset)
+    tokens = secret_store.get_tokens(
+        name,
+        merged.get("tokens") or merged.get("token", ""),
+    )
+    merged["tokens"] = tokens
+    merged["token"] = tokens[0] if tokens else ""
+    return merged
+
+
+def list_presets_cli(presets_file=None, secret_store=None):
+    """Print configured presets and basic status without exposing tokens."""
+    path = presets_file or PRESETS_FILE
+    store = secret_store or SecretStore(get_base_path())
+    try:
+        all_presets = load_json(path, {})
+    except (json.JSONDecodeError, Exception) as e:
+        print(f"[MudaRemote] Failed to load {path}: {e}")
+        return 1
+    if not isinstance(all_presets, dict) or not all_presets:
+        print("[MudaRemote] No presets found in presets.json.")
+        return 0
+    for name, raw in all_presets.items():
+        if not isinstance(raw, dict):
+            print(f"- {name}: invalid entry (expected JSON object)")
+            continue
+        resolved = _resolve_preset_with_defaults(name, raw, store)
+        channel = resolved.get("channel_id") or "not set"
+        pool = resolved.get("roll_command") or "wa"
+        token_status = f"{len(resolved['tokens'])} token(s)" if resolved["tokens"] else "no token"
+        mode = "rolling" if resolved.get("rolling", True) else "snipe-only"
+        print(f"- {name}: channel={channel}, pool={pool}, mode={mode}, {token_status}")
+    return 0
+
+
+def validate_presets_cli(preset_names=None, presets_file=None, secret_store=None):
+    """Validate selected or all presets from disk without connecting to Discord."""
+    path = presets_file or PRESETS_FILE
+    store = secret_store or SecretStore(get_base_path())
+    try:
+        all_presets = load_json(path, {})
+    except (json.JSONDecodeError, Exception) as e:
+        print(f"[MudaRemote] Failed to load {path}: {e}")
+        return 1
+    if not isinstance(all_presets, dict) or not all_presets:
+        print("[MudaRemote] No presets found in presets.json.")
+        return 1
+
+    targets = list(preset_names) if preset_names else list(all_presets.keys())
+    has_errors = False
+    for name in targets:
+        if name not in all_presets:
+            print(f"[FAIL] {name}: preset not found.")
+            has_errors = True
+            continue
+        raw = all_presets[name]
+        if not isinstance(raw, dict):
+            print(f"[FAIL] {name}: preset must be a JSON object.")
+            has_errors = True
+            continue
+        resolved = _resolve_preset_with_defaults(name, raw, store)
+        errors = validate_preset(resolved, resolved_token=resolved["tokens"], require_runtime=True)
+        if errors:
+            has_errors = True
+            print(f"[FAIL] {name}:")
+            for err in errors:
+                print(f"  - {err}")
+        else:
+            print(f"[OK]   {name}")
+    return 1 if has_errors else 0
+
+
 def run_headless(preset_names, start_index=0):
     """
     Headless mode: import mudae_bot and run specified presets in threads.
@@ -4725,20 +4847,36 @@ def run_headless(preset_names, start_index=0):
         print(f"[MudaRemote] Failed to load {PRESETS_FILE}: {e}")
         sys.exit(1)
 
+    secret_store = SecretStore(get_base_path())
     requested_names = []
     resolved_presets = {}
     for name in preset_names:
         if name not in all_presets:
             print(f"[MudaRemote] Preset '{name}' not found. Skipping.")
             continue
-        preset_data = dict(all_presets[name])
-        preset_data["tokens"] = SecretStore(get_base_path()).get_tokens(
+        raw_preset = all_presets[name]
+        if not isinstance(raw_preset, dict):
+            print(f"[MudaRemote] Preset '{name}' is not a valid JSON object. Skipping.")
+            continue
+        preset_data = dict(raw_preset)
+        preset_data["tokens"] = secret_store.get_tokens(
             name,
             preset_data.get("tokens") or preset_data.get("token", ""),
         )
         preset_data["token"] = preset_data["tokens"][0] if preset_data["tokens"] else ""
         if not preset_data["tokens"]:
             print(f"[MudaRemote] Preset '{name}' has no token. Skipping.")
+            continue
+        validation_data = _resolve_preset_with_defaults(name, raw_preset, secret_store)
+        validation_errors = validate_preset(
+            validation_data,
+            resolved_token=preset_data["tokens"],
+            require_runtime=True,
+        )
+        if validation_errors:
+            print(f"[MudaRemote] Preset '{name}' has configuration error(s) and will be skipped:")
+            for err in validation_errors:
+                print(f"  - {err}")
             continue
         requested_names.append(name)
         resolved_presets[name] = preset_data
@@ -4785,6 +4923,16 @@ def main():
         help="Run ALL presets from presets.json in headless mode"
     )
     parser.add_argument(
+        "--list",
+        action="store_true",
+        help="List saved presets and exit without starting Discord"
+    )
+    parser.add_argument(
+        "--validate",
+        action="store_true",
+        help="Validate all presets (or --preset names) and exit without starting Discord"
+    )
+    parser.add_argument(
         "--stagger-index",
         type=int,
         default=0,
@@ -4792,6 +4940,12 @@ def main():
     )
 
     args = parser.parse_args()
+
+    if args.list:
+        sys.exit(list_presets_cli())
+
+    if args.validate:
+        sys.exit(validate_presets_cli(preset_names=args.preset))
 
     if args.all:
         # Load all preset names and run them all
@@ -4827,9 +4981,9 @@ if __name__ == "__main__":
         import traceback
         traceback.print_exc()
         if len(sys.argv) > 1:
-            input("\nPress Enter to close...")
+            _pause_before_exit()
         sys.exit(1)
     except SystemExit as e:
         if e.code != 0 and e.code is not None and len(sys.argv) > 1:
-            input("\nPress Enter to close...")
+            _pause_before_exit()
         sys.exit(e.code)

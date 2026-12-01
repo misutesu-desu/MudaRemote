@@ -8,12 +8,12 @@
     {
       "path": "mudae_bot.py",
       "url": "https://raw.githubusercontent.com/misutesu-desu/MudaRemote/v5.3.11/mudae_bot.py",
-      "sha256": "11939e1ed16a5bff4236ce3d26322c575230ce85d717949dcd2ebe901448ce5a"
+      "sha256": "0bae3409c9f50d54237a2628a65cda52f1a1bceebd23656937cb8ec58db96074"
     },
     {
       "path": "mudae_preset_editor.py",
       "url": "https://raw.githubusercontent.com/misutesu-desu/MudaRemote/v5.3.11/mudae_preset_editor.py",
-      "sha256": "06a5eeb691adb60e12b3d6ff45fdde80d0d0406592a37121f9fe52183bff695b"
+      "sha256": "50aa3162c5d5d7a144e1918a70ac3186ac1a2c4087694072647191c3864a30de"
     },
     {
       "path": "mudae_core/__init__.py",
@@ -53,7 +53,7 @@
     {
       "path": "mudae_core/status.py",
       "url": "https://raw.githubusercontent.com/misutesu-desu/MudaRemote/v5.3.11/mudae_core/status.py",
-      "sha256": "0d5a353a56ce08b38ea101d0cfe654308c267dad42e0f6732fe87b43b3b08cd3"
+      "sha256": "8d7b4d0a340d708169f14697ad119334ab553165ca2235c54f0f25160112bac7"
     },
     {
       "path": "mudae_core/spheres.py",
@@ -68,7 +68,7 @@
     {
       "path": "mudae_core/webhooks.py",
       "url": "https://raw.githubusercontent.com/misutesu-desu/MudaRemote/v5.3.11/mudae_core/webhooks.py",
-      "sha256": "a76782fa6c0c59bf1f3b5037de17cbc345469bcd172d08b10e3adcf53413e308"
+      "sha256": "08c06a67b15e02dd6d010eb8378859771678793162bb6eed30759b8601e67550"
     },
     {
       "path": "mudae_core/updater.py",
