@@ -1980,11 +1980,11 @@ def is_tu_still_required(client, proceed_to_rolls: bool = True, is_maintenance_f
         },
     )
 
-    if policy == "suppress-routine":
-        # A due Auto $dk time is not routine work: it needs this $tu now.
-        scheduled_dk_due = getattr(client, "_scheduled_dk_wake_due", None)
-        if callable(scheduled_dk_due) and scheduled_dk_due():
-            policy = "none"
+    # A due Auto $dk time is not routine work: it needs this $tu now.
+    scheduled_dk_due = getattr(client, "_scheduled_dk_wake_due", None)
+    dk_wake_due = bool(policy != "defer-executing" and callable(scheduled_dk_due) and scheduled_dk_due())
+    if policy == "suppress-routine" and dk_wake_due:
+        policy = "none"
     if policy in {"suppress-routine", "defer-executing"}:
         if policy == "suppress-routine" and action_owner is not None and (action_owner.is_pending(target_cid) or (action_owner.state == "pending" and target_cid is not None)):
             schedule_fn = getattr(client, "_schedule_owned_normal_roll_action", None)
@@ -1998,7 +1998,7 @@ def is_tu_still_required(client, proceed_to_rolls: bool = True, is_maintenance_f
         and getattr(client, "_roll_count_sync_handle", None) is not None
         and not client._roll_count_sync_handle.cancelled()
     )
-    if private_count_sync_pending:
+    if private_count_sync_pending and not dk_wake_due:
         return False, "private-roll-count-sync-pending"
 
     dirty = status_dirty_fields(client)

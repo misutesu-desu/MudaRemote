@@ -4910,7 +4910,8 @@ def run_bot(preset_name, preset_data, log_function=print_log):
                 },
             )
             suppress_physical_tu = action_status_policy in {"suppress-routine", "defer-executing"}
-            if action_status_policy == "suppress-routine" and scheduled_dk_wake_due():
+            dk_wake_due = action_status_policy != "defer-executing" and scheduled_dk_wake_due()
+            if dk_wake_due:
                 suppress_physical_tu = False
             private_count_sync_pending = bool(
                 getattr(client, "last_tu_snapshot_complete", False)
@@ -4918,7 +4919,9 @@ def run_bot(preset_name, preset_data, log_function=print_log):
                 and getattr(client, "_roll_count_sync_handle", None) is not None
                 and not client._roll_count_sync_handle.cancelled()
             )
-            if private_count_sync_pending:
+            if private_count_sync_pending and not dk_wake_due:
+                # A due $dk minute cannot wait for the private sync, which may
+                # only run with the next roll reset.
                 suppress_physical_tu = True
             if (locally_advanced or local_boundary_wake) and not status_dirty_fields(client):
                 # The action callback owns the visible Discord work.  Returning

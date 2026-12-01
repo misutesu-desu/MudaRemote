@@ -69,6 +69,15 @@ class ScheduledDkWakeTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(channel.sent[:2], ['$tu', '$dk'])
         self.assertIsNotNone(bot._last_scheduled_dk_window)
 
+    async def test_due_schedule_is_not_muted_by_a_pending_private_roll_count_sync(self):
+        # Reported: the $dk set for 20:59 went out only with the 21:25 roll reset.
+        # A pending private roll count sync muted the $tu that the $dk wake had unmuted.
+        bot, channel = self.waiting_bot()
+        bot._roll_count_sync_cycle_id = bot.current_roll_cycle_id
+        bot._roll_count_sync_handle = mock.Mock(cancelled=mock.Mock(return_value=False))
+        await self.run_status(bot, channel)
+        self.assertEqual(channel.sent[:2], ['$tu', '$dk'])
+
     async def test_used_schedule_window_keeps_the_routine_tu_muted(self):
         local_now = datetime.datetime.now().astimezone()
         used = mudae_bot.scheduled_dk_window_if_due('00:00', local_now)
