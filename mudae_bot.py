@@ -1643,6 +1643,16 @@ def run_bot(preset_name, preset_data, log_function=print_log):
         future.set_result(message.content)
         return True
 
+    def is_bot_command_channel(channel_id):
+        """True for the channels this bot rolls, snipes or sends commands in."""
+        if channel_id is None:
+            return False
+        command_channel = getattr(client, "command_channel", None)
+        return (
+            channel_id in {client.target_channel_id, *client.snipe_channels, getattr(command_channel, "id", None)}
+            or str(channel_id) == str(client.command_channel_id_preset)
+        )
+
     def capture_manual_tu_response(message):
         """Keep the reply to a $tu the player sent, so the bot can use it instead of its own."""
         future = getattr(client, '_tu_response_future', None)
@@ -1656,6 +1666,10 @@ def run_bot(preset_name, preset_data, log_function=print_log):
         interaction_name = str(getattr(interaction, 'name', '') or '').strip().lower().lstrip('/')
         slash_tu = interaction_name == "tu" and interaction_user is not None and interaction_user == getattr(client.user, 'id', None)
         if not (typed_tu or slash_tu):
+            return False
+        # Mudae's status is per server: a $tu used anywhere else says nothing
+        # about the server this bot plays in.
+        if not is_bot_command_channel(channel_id):
             return False
         if not is_tu_status_snapshot_for_self(message):
             return False
@@ -8727,11 +8741,7 @@ def run_bot(preset_name, preset_data, log_function=print_log):
         user_id = getattr(client.user, "id", None)
         if author_id is None or channel_id is None or user_id is None:
             return
-        command_channel = getattr(client, "command_channel", None)
-        if (
-            channel_id not in {client.target_channel_id, *client.snipe_channels, getattr(command_channel, "id", None)}
-            and str(channel_id) != client.command_channel_id_preset
-        ):
+        if not is_bot_command_channel(channel_id):
             return
         if author_id == TARGET_BOT_ID:
             client.manual_watch.on_bot_reply(channel_id)

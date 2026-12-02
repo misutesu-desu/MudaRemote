@@ -124,12 +124,12 @@ class ManualCommandsBotTests(unittest.IsolatedAsyncioTestCase):
         self.command_channel.name = "commands"
         self.bot._fetched_channels[self.command_channel.id] = self.command_channel
 
-    async def receive(self, content, *, channel=None, author_id=None, message_id=9001):
+    async def receive(self, content, *, channel=None, author_id=None, message_id=9001, interaction=None):
         await self.bot.events["on_message"](SimpleNamespace(
             id=message_id, channel=channel or self.command_channel,
             author=SimpleNamespace(id=self.bot.user.id if author_id is None else author_id),
             content=content, created_at=datetime.datetime.now(datetime.timezone.utc),
-            embeds=[], components=[], interaction=None,
+            embeds=[], components=[], interaction=interaction,
         ))
 
     async def test_guarded_send_echoes_are_not_manual(self):
@@ -252,6 +252,23 @@ class ManualCommandsBotTests(unittest.IsolatedAsyncioTestCase):
         await self.receive("$tu", message_id=9104)
         await self.receive(
             self.tu_reply(), channel=self.roll_channel, author_id=mudae_bot.TARGET_BOT_ID, message_id=9105,
+        )
+        self.assertIsNone(self.bot._manual_tu_snapshot)
+
+    def slash_tu(self):
+        return SimpleNamespace(name="tu", user=SimpleNamespace(id=self.bot.user.id))
+
+    async def test_hand_sent_slash_tu_is_kept(self):
+        await self.receive(
+            self.tu_reply(), author_id=mudae_bot.TARGET_BOT_ID, message_id=9106, interaction=self.slash_tu(),
+        )
+        self.assertEqual(self.bot._manual_tu_snapshot[0], self.tu_reply())
+
+    async def test_slash_tu_in_a_server_the_bot_does_not_use_is_not_kept(self):
+        elsewhere = _Channel(4444, lambda: self.bot)
+        await self.receive(
+            self.tu_reply(), channel=elsewhere, author_id=mudae_bot.TARGET_BOT_ID, message_id=9109,
+            interaction=self.slash_tu(),
         )
         self.assertIsNone(self.bot._manual_tu_snapshot)
 
