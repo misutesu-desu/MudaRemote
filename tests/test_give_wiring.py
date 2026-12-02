@@ -9,7 +9,6 @@ from unittest import mock
 
 import mudae_bot
 from mudae_core.coordinator import GlobalIntervalCoordinator
-from mudae_core.harem_give import main_receiving
 from tests.test_account_totals import TU_RAW
 from tests.test_harem_list import list_message
 from tests.test_kakera_snipe_ownership import _Bot, _Channel, _create_test_client
@@ -210,7 +209,7 @@ class GiveWiringTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.command_channel.sent, ["$mm", f"$give <@{MAIN_USER_ID}>", "Page 1 2 3"])
         self.assertEqual(self.main_sent, ["Y"])
         self.assertEqual(self.bot.harem_giver.gives_today(), 1)
-        self.assertFalse(main_receiving(MAIN_USER_ID))
+        self.assertFalse(mudae_bot.main_receiving(MAIN_USER_ID))
 
     async def test_harem_give_waits_when_the_main_account_is_not_running(self):
         await self.ready()
@@ -224,8 +223,8 @@ class GiveWiringTests(unittest.IsolatedAsyncioTestCase):
     async def test_own_rolls_wait_while_receiving_harem_pages(self):
         await self.ready()
         user_id = str(self.bot.user.id)
-        mudae_bot_receiving = mock.patch("mudae_core.harem_give._receiving_mains", {user_id})
-        with mudae_bot_receiving:
+        # Patch the registry mudae_bot really uses (other tests may re-import mudae_core modules).
+        with mock.patch.dict(mudae_bot.main_receiving.__globals__, {"_receiving_mains": {user_id}}):
             await self.bot._runtime_start_roll_commands(self.bot, self.roll_channel, 1, False, False)
         self.assertEqual(self.roll_channel.sent, [])
         self.assertIn("give-busy", mudae_bot.status_refresh_reasons(self.bot))
