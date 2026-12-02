@@ -65,6 +65,9 @@
     "rt_min_kakera": 0,
     "auto_rt_enabled": true,
     "auto_rt_after_claim": false,
+    "side_rolls_for_main": false,
+    "side_rolls_max_per_reset": 1,
+    "side_claim_leftovers": false,
 
     "auto_rolls_enabled": false,
     "auto_rolls_limit": 0,
