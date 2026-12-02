@@ -63,6 +63,8 @@
     "rt_only_self_rolls": false,
     "rt_in_command_channel": false,
     "rt_min_kakera": 0,
+    "rt_valuable_roll_enabled": false,
+    "rt_valuable_roll_min_kakera": 300,
     "auto_rt_enabled": true,
     "auto_rt_after_claim": false,
 
