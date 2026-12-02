@@ -8,6 +8,9 @@
     "command_channel_id": "",
     "forcedivorce_channel_id": "",
     "main_account_id": "",
+    "main_claims_alt_rolls": false,
+    "main_claims_alt_rolls_mode": "smart",
+    "alts_claim_main_rolls": false,
     "autostart": false,
 
     "rolling": true,
