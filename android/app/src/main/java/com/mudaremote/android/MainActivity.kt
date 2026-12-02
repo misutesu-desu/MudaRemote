@@ -122,6 +122,12 @@ class MainActivity : ComponentActivity() {
     private var logGeneration = 0
     private var lastLogSignature = ""
 
+    // "" shows every line; "| ERROR |" or "| claim" shows the lines of one level or feature.
+    private var logFilter = ""
+    private val logSaver = registerForActivityResult(ActivityResultContracts.CreateDocument("text/plain")) { uri ->
+        uri?.let { saveLogsTo(it) }
+    }
+
     private val presetsPicker = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         uri?.let { importPresets(it) }
     }
@@ -826,6 +832,8 @@ class MainActivity : ComponentActivity() {
             setPadding(0, UiTheme.dp(this@MainActivity, 6), 0, 0)
         }
         toolRow.addView(createGitHubSmallBtn("📋 Raw logs") { _ -> copyLogsToClipboard() })
+        toolRow.addView(createGitHubSmallBtn("🔎 Filter") { _ -> showLogFilterDialog() })
+        toolRow.addView(createGitHubSmallBtn("💾 Save as TXT") { _ -> logSaver.launch("MudaRemote-logs.txt") })
         toolRow.addView(createGitHubSmallBtn("🗑️ Clear logs") { _ -> clearRuntimeLogs() })
         val scrollToggleBtn = createGitHubSmallBtn("📜 Auto-scroll: on") { btn ->
             isAutoScrollEnabled = !isAutoScrollEnabled
@@ -1735,9 +1743,10 @@ class MainActivity : ComponentActivity() {
 
         val generation = ++logGeneration
         logJobInFlight = true
+        val filter = logFilter  // read on the main thread; the job only sees this copy
         val job = Runnable {
             val read = readSessionLog(startBytes)
-            val rawText = formatSessionLogs(read.first).ifBlank { "Waiting for workflow output..." }
+            val rawText = formatSessionLogs(read.first, filter).ifBlank { "Waiting for workflow output..." }
             val highlighted = UiTheme.highlightLogs(rawText)
             runOnUiThread {
                 logJobInFlight = false
@@ -1824,8 +1833,7 @@ class MainActivity : ComponentActivity() {
         return text to reset
     }
 
-    private fun formatSessionLogs(raw: String): String {
-        if (raw.isBlank()) return ""
+    private fun logEntries(raw: String, filter: String): List<List<String>> {
         val entries = mutableListOf<MutableList<String>>()
         LOG_ANSI_REGEX.replace(raw, "").replace("\r", "").lineSequence().forEach { line ->
             if (line.isBlank()) return@forEach
@@ -1835,8 +1843,48 @@ class MainActivity : ComponentActivity() {
                 entries.last().add(line)
             }
         }
-        return entries.takeLast(200).asReversed().joinToString("\n\n") { entry ->
+        return if (filter.isEmpty()) entries else entries.filter { it.first().contains(filter) }
+    }
+
+    private fun formatSessionLogs(raw: String, filter: String): String {
+        if (raw.isBlank()) return ""
+        return logEntries(raw, filter).takeLast(200).asReversed().joinToString("\n\n") { entry ->
             entry.joinToString("\n")
+        }
+    }
+
+    private fun showLogFilterDialog() {
+        val labels = arrayOf("All", "Errors", "Warnings", "Rolls", "Claims", "Kakera", "Spheres", "Perk 10", "Fast setup", "Key limit", "Manual", "Connection")
+        val filters = arrayOf("", "| ERROR |", "| WARN |", "| roll", "| claim", "| kakera", "| spheres", "| perk10", "| fast_setup", "| key_limit", "| manual", "| connection")
+        AlertDialog.Builder(this)
+            .setTitle("Show only")
+            .setItems(labels) { _, which ->
+                logFilter = filters[which]
+                displayedLogText = ""
+                cancelPendingLogResult()  // also clears the size/time signature so the read runs now
+                refreshLogs()
+            }
+            .show()
+    }
+
+    // The lines the filter keeps, oldest first, as the files hold them. Read and written on the
+    // log thread like every other log read; only the toast comes back to the main thread.
+    private fun saveLogsTo(uri: Uri) {
+        val startBytes = logSessionStartBytes
+        val filter = logFilter
+        val job = Runnable {
+            val text = logEntries(readSessionLog(startBytes).first, filter).joinToString("\n") { it.joinToString("\n") }
+            val saved = runCatching {
+                contentResolver.openOutputStream(uri)?.use { it.write((text + "\n").toByteArray(Charsets.UTF_8)) }
+            }.isSuccess
+            runOnUiThread {
+                if (!isFinishing && !isDestroyed) toast(if (saved) "Logs saved" else "Could not save the logs")
+            }
+        }
+        try {
+            logExecutor.execute(job)
+        } catch (_: java.util.concurrent.RejectedExecutionException) {
+            // The Activity is being destroyed.
         }
     }
 
@@ -2472,6 +2520,6 @@ class MainActivity : ComponentActivity() {
 
     private companion object {
         val LOG_ANSI_REGEX = Regex("\u001B\\[[;\\d]*m")
-        val LOG_ENTRY_START = Regex("^\\[(?:\\d{4}-\\d{2}-\\d{2}|INFO|ERROR|WARN|CHECK|RESET|CLAIM|KAKERA|UPDATER|ANDROID|DEBUG)")
+        val LOG_ENTRY_START = Regex("^(?:\\[(?:\\d{4}-\\d{2}-\\d{2}|INFO|ERROR|WARN|CHECK|RESET|CLAIM|KAKERA|UPDATER|ANDROID|DEBUG)|\\d{4}-\\d{2}-\\d{2} \\d{2}:\\d{2}:\\d{2} \\|)")
     }
 }

@@ -8,12 +8,12 @@
     {
       "path": "mudae_bot.py",
       "url": "https://raw.githubusercontent.com/misutesu-desu/MudaRemote/v5.3.11/mudae_bot.py",
-      "sha256": "2793077cd9fb965a0e0a7696dcf192d93a274ff5aead2288e1ccf7cc76862248"
+      "sha256": "5de8345f281bc3c473efa5ae575666fc3248a56548d585119bc8afdc20177eef"
     },
     {
       "path": "mudae_preset_editor.py",
       "url": "https://raw.githubusercontent.com/misutesu-desu/MudaRemote/v5.3.11/mudae_preset_editor.py",
-      "sha256": "2a3130ff27762cd9707686fc65160fe55aa3027ef09e721c187901707dd0b6be"
+      "sha256": "c1563286fc4c6deb20125d4fb98e9376a33e73ce65e07e4922447055d610defe"
     },
     {
       "path": "mudae_core/__init__.py",
@@ -189,6 +189,11 @@
       "path": "mudae_core/perk_upgrade.py",
       "url": "https://raw.githubusercontent.com/misutesu-desu/MudaRemote/v5.3.11/mudae_core/perk_upgrade.py",
       "sha256": "160a36d118c39f422e519af6613a6e082b7703867c4f3684e7f79d7c3147e9f9"
+    },
+    {
+      "path": "mudae_core/logs.py",
+      "url": "https://raw.githubusercontent.com/misutesu-desu/MudaRemote/v5.3.11/mudae_core/logs.py",
+      "sha256": "b56a513954304136eaadb0673be0a84e023cb77c8e5d202c6b7f6ba3cd55160c"
     }
   ],
   "apk_version": "1.2.37",
