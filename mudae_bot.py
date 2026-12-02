@@ -5474,7 +5474,7 @@ def run_bot(preset_name, preset_data, log_function=print_log):
                                 return
                             dk_answer, reported_power = await dk_reply(dk_message, cmd_channel)
                             BotLogger.log(
-                                action_summary(f"{client.mudae_prefix}dk", dk_answer, getattr(client, "_dk_last_reply", "")),
+                                action_summary(f"{client.mudae_prefix}dk", getattr(client, "_dk_last_reply", ""), dk_answer),
                                 preset_name, "INFO")
                             if dk_answer == "prompt" and scheduled_window is not None:
                                 # A scheduled $dk is wanted now whatever the power is.
