@@ -132,7 +132,13 @@ _FEATURE_RULES = (
     ("manual", re.compile(r"\bmanual\b|by hand|using your \$tu|saw your claim of")),
     ("updater", re.compile(r"\bupdater\b|\bupdate (?:check|channel)\b|python (?:runtime|update)")),
     ("status", re.compile(r"^(?:claim|rt|pokemon \(\$p\)): (?:cooldown|ready)|^totals:|reset (?:prediction|anchor)")),
-    ("main_alt", re.compile(r"main account sync|\bside account|\balt account")),
+    # Main/alt claims, side rolls and shared kakera (main_alt_coop, alt_roll_claim): handing
+    # rolls and buttons between the accounts of one profile.
+    ("main_alt", re.compile(
+        r"main account sync|\bside account|\balt account|hand-off|\bside roll|rolled by |left .+ for the main"
+        r"|of this profile\b|^smart: |\(smart: |^rolling on - |rolling follows the main|offering .+ again"
+        r"|^nobody took |rolling for (?:the|its) main|from the main with \$rt|^took kakera .+'s roll"
+        r"|^main claimed .+ from .+'s roll")),
     ("kakera.farm", re.compile(r"kakera farm")),
     ("divorce", re.compile(r"divorc")),
     ("kakera.loot", re.compile(r"kakera loot|\bloot\b|\$arlp|\$kl\b|\bcandle\b|\bpins released")),

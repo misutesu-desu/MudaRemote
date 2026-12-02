@@ -12,7 +12,8 @@ from types import SimpleNamespace
 
 from mudae_core.claiming import expand_claim_emojis, valuable_rt_settings
 from mudae_core.best_roll_claim import normalize_floor as normalize_best_roll_floor, normalize_when as normalize_best_roll_when
-from mudae_core.claiming import expand_claim_emojis
+from mudae_core.alt_roll_claim import normalize_mode as normalize_alt_roll_claim_mode
+from mudae_core.coordinator import normalize_max_sides
 from mudae_core.fast_setup import setup_round
 from mudae_core.auto_give import AutoGiveSettings
 from mudae_core.harem_give import HaremGiveSettings
@@ -293,6 +294,18 @@ def configure_client(
         "randomized_claim_reactions"
     ) or ["💖", "💗", "💘", "❤️", "👍", "🔥"]
     client.main_account_id = str(preset_data.get("main_account_id") or "").strip()
+    # Main and alts of one profile claim each other's good rolls (mudae_core.alt_roll_claim), off by default.
+    client.main_claims_alt_rolls = bool(preset_data.get("main_claims_alt_rolls", False))
+    client.main_claims_alt_rolls_mode = normalize_alt_roll_claim_mode(preset_data.get("main_claims_alt_rolls_mode"))
+    client.alts_claim_main_rolls = bool(preset_data.get("alts_claim_main_rolls", False))
+    # Side rolls: alts roll for the main when it found nothing (mudae_core.coordinator).
+    client.side_rolls_for_main = bool(preset_data.get("side_rolls_for_main", False))
+    client.side_rolls_max_per_reset = normalize_max_sides(preset_data.get("side_rolls_max_per_reset", 1))
+    client.side_claim_leftovers = bool(preset_data.get("side_claim_leftovers", False))
+    # Main and alts together (mudae_core.main_alt_coop), both off by default: the main keeps
+    # rolling while an alt can claim; the accounts of a profile take each other's kakera.
+    client.main_rolls_while_alt_can_claim = bool(preset_data.get("main_rolls_while_alt_can_claim", False))
+    client.accounts_share_kakera_reacts = bool(preset_data.get("accounts_share_kakera_reacts", False))
     client.scheduled_roll_times = preset_data.get("scheduled_roll_times") or []
     client.kakera_priority_order = preset_data.get("kakera_priority_order") or [
         "kakeraP",
@@ -723,6 +736,9 @@ LIVE_CONFIG_ATTRIBUTES = frozenset({
     "snipe_ignore_min_kakera_reset", "wishlist", "series_snipe_mode",
     "series_snipe_only_self_rolls", "series_snipe_delay", "series_wishlist",
     "snipe_channels", "kakera_snipe_channels", "main_account_id",
+    "main_claims_alt_rolls", "main_claims_alt_rolls_mode", "alts_claim_main_rolls",
+    "side_rolls_for_main", "side_rolls_max_per_reset", "side_claim_leftovers",
+    "main_rolls_while_alt_can_claim", "accounts_share_kakera_reacts",
     "avoid_list", "base_max_claim_rank", "base_max_like_rank",
     "kakera_snipe_mode_active", "kakera_snipe_threshold",
     "enable_reactive_self_snipe", "reactive_snipe_delay",

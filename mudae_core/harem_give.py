@@ -351,6 +351,23 @@ def _release_main(main_id):
         _receiving_mains.discard(str(main_id))
 
 
+_confirming_mains = set()
+
+
+def _set_confirming(main_id, on):
+    with _mains_lock:
+        if on:
+            _confirming_mains.add(str(main_id))
+        else:
+            _confirming_mains.discard(str(main_id))
+
+
+def main_confirming(user_id) -> bool:
+    """True from the confirm question until the main's «Y» is out (key mode holds its batch then)."""
+    with _mains_lock:
+        return str(user_id) in _confirming_mains
+
+
 def main_receiving(user_id) -> bool:
     """True while an alt is giving harem pages to this account (it may have to answer Y)."""
     with _mains_lock:
@@ -701,8 +718,14 @@ class HaremGiver:
             raise _Stop(wrong + "; the main account answered n", reply.text)
 
         self.state = CONFIRMING
-        await self._pause(busy, partner)
-        receipt = await partner.answer(attempt.channel_id, "Y")
+        # From the confirm question until the «Y» is out, the main's own rolls hold
+        # (main_alt_coop.receiver_holds_rolls).
+        _set_confirming(attempt.main_id, True)
+        try:
+            await self._pause(busy, partner)
+            receipt = await partner.answer(attempt.channel_id, "Y")
+        finally:
+            _set_confirming(attempt.main_id, False)
         if not receipt:
             raise _Stop("the main account could not answer Y")
         if getattr(receipt, "id", None) is not None:

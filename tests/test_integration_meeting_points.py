@@ -40,6 +40,25 @@ class LogFeatureOfJoinedLinesTests(unittest.TestCase):
 
 
 
+    def test_main_alt_lines_classify_as_main_alt(self):
+        from mudae_core import alt_roll_claim as arc, main_alt_coop as coop
+        for message in (
+            arc.smart_line("Rem", "alt 1", "main", "good for the main"),
+            arc.taken_line("Rem", "alt 1", "wishlist"),
+            arc.left_line("Rem"),
+            arc.reoffer_line("Rem", 200, "Ram", 100),
+            coop.capacity_line(("alt 1", "claim")),
+            coop.rt_taken_line("Rem"),
+            coop.kakera_taken_line("kakeraR", "alt 1"),
+            "Not claiming Rem: it is offered to another account of this profile.",
+            "Own roll batch skipped: this alt is rolling for the main.",
+        ):
+            with self.subTest(message=message):
+                self.assertEqual(logs.classify_feature(message, "CLAIM"), "main_alt")
+        # Ordinary claim lines stay "claim"; gives to the main stay "give".
+        self.assertEqual(logs.classify_feature("Claimed Rem (300 ka)", "CLAIM"), "claim")
+        self.assertEqual(logs.classify_feature("Kakera give: giving 10 kakera to the main account.", "INFO"), "give")
+
 class AccountColumnAndLabelTests(unittest.TestCase):
     """contrib-logs x contrib-account-labels: the account is named once per line."""
     WHEN = datetime.datetime(2026, 1, 2, 3, 4, 5)
