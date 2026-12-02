@@ -8,12 +8,12 @@
     {
       "path": "mudae_bot.py",
       "url": "https://raw.githubusercontent.com/misutesu-desu/MudaRemote/v5.3.12/mudae_bot.py",
-      "sha256": "096d05eb7a7c6167e02f12d183a9d459f733acfa67ceb58acebbf2fccf6ba2ce"
+      "sha256": "be35cafcb547216984186b63261886d5cbcbac18a6ec9989bc879faa046f3b0f"
     },
     {
       "path": "mudae_preset_editor.py",
       "url": "https://raw.githubusercontent.com/misutesu-desu/MudaRemote/v5.3.12/mudae_preset_editor.py",
-      "sha256": "06a5eeb691adb60e12b3d6ff45fdde80d0d0406592a37121f9fe52183bff695b"
+      "sha256": "7b8f70679ab4110f042778a3b5bd84523ee60637392f5b3988852fc1122db9a2"
     },
     {
       "path": "mudae_core/__init__.py",
@@ -28,7 +28,7 @@
     {
       "path": "mudae_core/config.py",
       "url": "https://raw.githubusercontent.com/misutesu-desu/MudaRemote/v5.3.12/mudae_core/config.py",
-      "sha256": "3f57b302451c5836cf556926d5be65bfbdf7209e212ac6367f3f55d6444bc19a"
+      "sha256": "1ea9e669e6ad4cd328560a78441ff0f8d05118bea45b900a94252205d332f0ea"
     },
     {
       "path": "mudae_core/kakera.py",
@@ -83,7 +83,7 @@
     {
       "path": "mudae_core/bot_config.py",
       "url": "https://raw.githubusercontent.com/misutesu-desu/MudaRemote/v5.3.12/mudae_core/bot_config.py",
-      "sha256": "208686f8ca4a1acabd809c259b3b01d62962bf8b004dd7f1cdffc4a6d3694503"
+      "sha256": "f7e627e24b2b75c61dbd3537d22c76fafd066af995db8afb2641d0636329269c"
     },
     {
       "path": "mudae_core/activity_events.py",
@@ -189,6 +189,16 @@
       "path": "mudae_core/perk_upgrade.py",
       "url": "https://raw.githubusercontent.com/misutesu-desu/MudaRemote/v5.3.12/mudae_core/perk_upgrade.py",
       "sha256": "160a36d118c39f422e519af6613a6e082b7703867c4f3684e7f79d7c3147e9f9"
+    },
+    {
+      "path": "mudae_core/auto_give.py",
+      "url": "https://raw.githubusercontent.com/misutesu-desu/MudaRemote/v5.3.12/mudae_core/auto_give.py",
+      "sha256": "6774655a9fcd52566b68854dd0dbd8c7c9e02e5235bfb6a46a279531b6ce83fa"
+    },
+    {
+      "path": "mudae_core/harem_give.py",
+      "url": "https://raw.githubusercontent.com/misutesu-desu/MudaRemote/v5.3.12/mudae_core/harem_give.py",
+      "sha256": "272a09196459a62be0c5dad7419916dcb0e01041fb2b5de392738f8fe01645b4"
     }
   ],
   "apk_version": "1.2.37",
