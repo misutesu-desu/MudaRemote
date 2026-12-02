@@ -8,12 +8,12 @@
     {
       "path": "mudae_bot.py",
       "url": "https://raw.githubusercontent.com/misutesu-desu/MudaRemote/v5.3.12/mudae_bot.py",
-      "sha256": "bbcbafeb8219f877b21c3e24eb14dbab13c448711aab39734d4e591296bc11ab"
+      "sha256": "e563a02c5638428b084ad3efc49746ac8e89c9d8a0d86bcbe3737d83b176afc7"
     },
     {
       "path": "mudae_preset_editor.py",
       "url": "https://raw.githubusercontent.com/misutesu-desu/MudaRemote/v5.3.12/mudae_preset_editor.py",
-      "sha256": "94763f002b96a866f9cf83cb0ee668d1c970bfca8175e331c519470fa217f55e"
+      "sha256": "0f4ff7a83b87c03f16695fd6a621a40beba0403459be484e22c31688af93e842"
     },
     {
       "path": "mudae_core/__init__.py",
@@ -183,7 +183,7 @@
     {
       "path": "mudae_core/alt_roll_claim.py",
       "url": "https://raw.githubusercontent.com/misutesu-desu/MudaRemote/v5.3.12/mudae_core/alt_roll_claim.py",
-      "sha256": "974a7fd6044208e7ebd897ec828f0d3f65dfdb4611f9bcc759a345d146febab8"
+      "sha256": "f62b178523ac519c49cd97ce429595ba00df7badb66cdab7cf11d1b72d7a11fb"
     },
     {
       "path": "mudae_core/bot_reply.py",
