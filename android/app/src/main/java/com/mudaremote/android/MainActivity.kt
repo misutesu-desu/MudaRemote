@@ -1,6 +1,7 @@
 package com.mudaremote.android
 
 import android.Manifest
+import android.app.ActivityManager
 import android.app.AlertDialog
 import android.content.ClipData
 import android.content.ClipboardManager
@@ -43,6 +44,7 @@ import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
@@ -90,6 +92,7 @@ class MainActivity : ComponentActivity() {
     private var activeCategoryFilter = "All"
     private var activeSearchQuery = ""
     private var logsVisibleForSession = false
+    private var pendingNoticeResume = false
     private var logSessionStartBytes = 0L
     private var displayedLogText = ""
     private var isAutoScrollEnabled = true
@@ -131,6 +134,10 @@ class MainActivity : ComponentActivity() {
         loadSchema()
         restore()
         loadEngineVersion()
+        if (savedInstanceState == null && intent?.action == KeepAlive.ACTION_RESUME_FROM_NOTICE) {
+            intent?.action = null
+            pendingNoticeResume = true  // started from onResume, when the app is in the foreground
+        }
     }
 
     override fun onResume() {
@@ -143,6 +150,28 @@ class MainActivity : ComponentActivity() {
         loadEngineVersion()
         syncRuntimeStatusBadge()
         adoptLiveLogsIfRunning()
+        if (pendingNoticeResume) {
+            pendingNoticeResume = false
+            resumeFromNotice()
+        }
+    }
+
+    /** "Tap to resume": the app is in the foreground now, so Android allows the start. */
+    private fun resumeFromNotice() {
+        KeepAlive.clearTapToResume(this)
+        if (MudaRemoteService.runtimeState != MudaRemoteService.RuntimeState.STOPPED) return
+        if (!KeepAlive.shouldBeRunning(this)) {
+            toast("Nothing to resume: the runtime was stopped.")
+            return
+        }
+        runCatching { MudaRemoteService.resume(this, KeepAlive.REASON_NOTICE) }
+            .onSuccess {
+                beginLogSession()
+                updateStatusBadge("● Resuming...", UiTheme.ACCENT_YELLOW)
+                logStatusDot.text = "🟡 "
+                toast("Resuming the runtime...")
+            }
+            .onFailure { error -> toast("Could not resume: ${error.message}") }
     }
 
     /**
@@ -2166,10 +2195,8 @@ class MainActivity : ComponentActivity() {
             !pm.isIgnoringBatteryOptimizations(packageName)
         AlertDialog.Builder(this)
             .setTitle("Background Execution")
-            .setMessage(
-                "To keep MudaRemote active when your screen is off or another app is open, " +
-                    "please disable battery optimizations for this application."
-            )
+            .setView(buildKeepRunningView())
+            .setNeutralButton("Auto-start") { _, _ -> openAutoStartSettings() }
             .setPositiveButton("Allow") { _, _ ->
                 if (directlyExemptable) {
                     runCatching {
@@ -2188,6 +2215,95 @@ class MainActivity : ComponentActivity() {
             }
             .setNegativeButton("Close", null)
             .show()
+    }
+
+    /** Battery Guide body: what may stop the runtime, the reboot switch and steps for this phone maker. */
+    private fun buildKeepRunningView(): View {
+        val pad = UiTheme.dp(this, 20)
+        val body = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(pad, UiTheme.dp(this@MainActivity, 8), pad, 0)
+        }
+        fun line(text: String, color: Int = UiTheme.TEXT_SECONDARY, size: Float = 12f, bold: Boolean = false) {
+            body.addView(TextView(this).apply {
+                this.text = text
+                textSize = size
+                setTextColor(color)
+                if (bold) setTypeface(null, Typeface.BOLD)
+                setPadding(0, UiTheme.dp(this@MainActivity, 3), 0, UiTheme.dp(this@MainActivity, 3))
+            })
+        }
+        line(
+            "To keep MudaRemote active when your screen is off or another app is open, " +
+                "please disable battery optimizations for this application. Some phones also close " +
+                "background apps on their own; follow the steps for your phone below."
+        )
+
+        val batteryExempt = runCatching {
+            getSystemService(PowerManager::class.java).isIgnoringBatteryOptimizations(packageName)
+        }.getOrDefault(false)
+        val notificationsOn = runCatching {
+            NotificationManagerCompat.from(this).areNotificationsEnabled()
+        }.getOrDefault(true)
+        val backgroundRestricted = Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && runCatching {
+            getSystemService(ActivityManager::class.java).isBackgroundRestricted
+        }.getOrDefault(false)
+        fun status(ok: Boolean, text: String) =
+            line((if (ok) "✓ " else "! ") + text, if (ok) UiTheme.ACCENT_GREEN_BRIGHT else UiTheme.ACCENT_YELLOW)
+        status(batteryExempt, if (batteryExempt) "Battery optimization is off (good)" else "Battery optimization is on: Android may stop the runtime")
+        status(notificationsOn, if (notificationsOn) "Notifications allowed (good)" else "Notifications blocked: you will not see stop or resume notices")
+        status(!backgroundRestricted, if (backgroundRestricted) "Background activity is restricted for this app" else "Background activity allowed (good)")
+
+        val bootRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, UiTheme.dp(this@MainActivity, 8), 0, UiTheme.dp(this@MainActivity, 8))
+        }
+        bootRow.addView(TextView(this).apply {
+            text = "Start again after reboot\nIf the runtime was running when the phone turned off, start it again after the phone starts."
+            textSize = 12f
+            setTextColor(UiTheme.TEXT_PRIMARY)
+        }, LinearLayout.LayoutParams(0, -2, 1f))
+        val initialBoot = KeepAlive.resumeAfterBoot(this)
+        val bootSwitch = Switch(this).apply {
+            isChecked = initialBoot
+            contentDescription = "Start again after reboot"
+            thumbTintList = ColorStateList.valueOf(if (initialBoot) UiTheme.ACCENT_GREEN_BRIGHT else UiTheme.TEXT_MUTED)
+            trackTintList = ColorStateList.valueOf(if (initialBoot) UiTheme.ACCENT_GREEN else UiTheme.BORDER_DEFAULT)
+            setOnCheckedChangeListener { _, isChecked ->
+                KeepAlive.setResumeAfterBoot(this@MainActivity, isChecked)
+                thumbTintList = ColorStateList.valueOf(if (isChecked) UiTheme.ACCENT_GREEN_BRIGHT else UiTheme.TEXT_MUTED)
+                trackTintList = ColorStateList.valueOf(if (isChecked) UiTheme.ACCENT_GREEN else UiTheme.BORDER_DEFAULT)
+            }
+        }
+        bootRow.addView(bootSwitch)
+        bootRow.setOnClickListener { bootSwitch.isChecked = !bootSwitch.isChecked }
+        body.addView(bootRow)
+
+        val maker = KeepAlive.maker()
+        line("Steps for ${KeepAlive.makerTitle(maker)}", UiTheme.TEXT_PRIMARY, bold = true)
+        KeepAlive.makerSteps(maker).forEachIndexed { index, step -> line("${index + 1}. $step") }
+
+        return ScrollView(this).apply { addView(body) }
+    }
+
+    /** Tries the maker's known auto-start pages; falls back to this app's details page. */
+    private fun openAutoStartSettings() {
+        for (component in KeepAlive.autoStartComponents(KeepAlive.maker())) {
+            val candidate = Intent().setComponent(component)
+            val resolvable = runCatching { candidate.resolveActivity(packageManager) != null }.getOrDefault(false)
+            if (!resolvable) continue
+            if (runCatching { startActivity(candidate) }.isSuccess) return
+        }
+        toast("No auto-start page found on this phone. Opening app info instead.")
+        runCatching {
+            startActivity(
+                Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS)
+                    .setData(Uri.parse("package:$packageName"))
+            )
+        }.onFailure {
+            runCatching { startActivity(Intent(Settings.ACTION_SETTINGS)) }
+        }
     }
 
     // =========================================================================
