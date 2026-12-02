@@ -113,6 +113,15 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    // The log file is read, formatted and highlighted on this one background thread; the main
+    // thread only checks the file's size and time and sets the finished text.
+    private val logExecutor = java.util.concurrent.Executors.newSingleThreadExecutor { runnable ->
+        Thread(runnable, "mudaremote-log").apply { isDaemon = true }
+    }
+    private var logJobInFlight = false
+    private var logGeneration = 0
+    private var lastLogSignature = ""
+
     private val presetsPicker = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         uri?.let { importPresets(it) }
     }
@@ -156,6 +165,11 @@ class MainActivity : ComponentActivity() {
         logSessionStartBytes = 0L  // surface the existing tail of the live run
         logsVisibleForSession = true
         refreshLogs()
+    }
+
+    override fun onDestroy() {
+        logExecutor.shutdownNow()
+        super.onDestroy()
     }
 
     override fun onPause() {
@@ -1710,19 +1724,51 @@ class MainActivity : ComponentActivity() {
     private fun refreshLogs() {
         if (!::logView.isInitialized) return
         if (!logsVisibleForSession) return
+        if (logJobInFlight) return  // one read at a time; the next tick catches up
 
-        val rawText = formatSessionLogs(readSessionLog()).ifBlank { "Waiting for workflow output..." }
-        if (rawText != displayedLogText) {
-            displayedLogText = rawText
+        val logFile = File(filesDir, "mudaremote_android.log")
+        val startBytes = logSessionStartBytes
+        // Two cheap stats instead of reading 512 KB every second: nothing changed, nothing to do.
+        val signature = "${logFile.length()}|${logFile.lastModified()}|$startBytes"
+        if (signature == lastLogSignature) return
+        lastLogSignature = signature
+
+        val generation = ++logGeneration
+        logJobInFlight = true
+        val job = Runnable {
+            val read = readSessionLog(startBytes)
+            val rawText = formatSessionLogs(read.first).ifBlank { "Waiting for workflow output..." }
             val highlighted = UiTheme.highlightLogs(rawText)
-            logView.text = highlighted
-            if (::logScroll.isInitialized && isAutoScrollEnabled) {
-                logScroll.post { logScroll.scrollTo(0, 0) }
+            runOnUiThread {
+                logJobInFlight = false
+                if (generation != logGeneration || isFinishing || isDestroyed || !logsVisibleForSession) return@runOnUiThread
+                // The file was truncated or rotated: read from its start from now on.
+                if (read.second && logSessionStartBytes == startBytes) logSessionStartBytes = 0L
+                if (rawText != displayedLogText) {
+                    displayedLogText = rawText
+                    logView.text = highlighted
+                    if (::logScroll.isInitialized && isAutoScrollEnabled) {
+                        logScroll.post { logScroll.scrollTo(0, 0) }
+                    }
+                }
             }
+        }
+        try {
+            logExecutor.execute(job)
+        } catch (_: java.util.concurrent.RejectedExecutionException) {
+            logJobInFlight = false  // the Activity is being destroyed
         }
     }
 
+    /** Drops any result still being computed (the console was cleared or a new session began). */
+    private fun cancelPendingLogResult() {
+        logGeneration++
+        logJobInFlight = false
+        lastLogSignature = ""
+    }
+
     private fun clearRuntimeLogs() {
+        cancelPendingLogResult()
         logsVisibleForSession = false
         displayedLogText = "No logs for this launch yet."
         if (::logView.isInitialized) logView.text = displayedLogText
@@ -1738,6 +1784,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun beginLogSession() {
+        cancelPendingLogResult()
         val logFile = File(filesDir, "mudaremote_android.log")
         logSessionStartBytes = if (logFile.exists()) logFile.length() else 0L
         logsVisibleForSession = true
@@ -1746,24 +1793,36 @@ class MainActivity : ComponentActivity() {
         if (::logScroll.isInitialized) logScroll.scrollTo(0, 0)
     }
 
-    private fun readSessionLog(): String = runCatching {
-        val logFile = File(filesDir, "mudaremote_android.log")
-        if (!logFile.exists()) return@runCatching ""
-        val fileLength = logFile.length()
-        if (fileLength < logSessionStartBytes) logSessionStartBytes = 0L
-        if (fileLength <= logSessionStartBytes) return@runCatching ""
+    /**
+     * Thread-safe read from [startBytes]: returns the text and whether the file was shorter than
+     * [startBytes] (truncated or rotated), in which case it is read from its start.
+     */
+    private fun readSessionLog(startBytes: Long): Pair<String, Boolean> {
+        var reset = false
+        val text = runCatching {
+            val logFile = File(filesDir, "mudaremote_android.log")
+            if (!logFile.exists()) return@runCatching ""
+            val fileLength = logFile.length()
+            var start = startBytes
+            if (fileLength < start) {
+                start = 0L
+                reset = true
+            }
+            if (fileLength <= start) return@runCatching ""
 
-        val maximumBytes = 512L * 1024L
-        val readFrom = maxOf(logSessionStartBytes, fileLength - maximumBytes)
-        val bytes = ByteArray((fileLength - readFrom).toInt())
-        RandomAccessFile(logFile, "r").use { file ->
-            file.seek(readFrom)
-            file.readFully(bytes)
-        }
-        var result = String(bytes, Charsets.UTF_8)
-        if (readFrom > logSessionStartBytes) result = result.substringAfter('\n', "")
-        result
-    }.getOrDefault("")
+            val maximumBytes = 512L * 1024L
+            val readFrom = maxOf(start, fileLength - maximumBytes)
+            val bytes = ByteArray((fileLength - readFrom).toInt())
+            RandomAccessFile(logFile, "r").use { file ->
+                file.seek(readFrom)
+                file.readFully(bytes)
+            }
+            var result = String(bytes, Charsets.UTF_8)
+            if (readFrom > start) result = result.substringAfter('\n', "")
+            result
+        }.getOrDefault("")
+        return text to reset
+    }
 
     private fun formatSessionLogs(raw: String): String {
         if (raw.isBlank()) return ""
