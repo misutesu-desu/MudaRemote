@@ -368,6 +368,7 @@ _install_discord_login_fallbacks()
 from mudae_core.fast_setup import FastSetup
 from mudae_core.perk_upgrade import Perk10Settings, PerkUpgrader, sphere_games_pending
 from mudae_core import manual_commands as _manual
+from mudae_core.account_roles import account_label_for, labelled_message
 from mudae_core.memory_diag import install_interaction_limit, memory_report, release_free_memory
 from mudae_core.key_limit import AREA_OTHER, key_limit_blocks, key_limit_pause_line
 from mudae_core.totals import KAKERA as TOTAL_KAKERA, SPHERES as TOTAL_SPHERES, SOURCE_MANUAL
@@ -1307,6 +1308,21 @@ def run_bot(preset_name, preset_data, log_function=print_log):
                 log_function(safe, safe_name, log_type)
 
         BotLogger = RuntimeLogger
+
+    # A profile with several tokens: every line says which account it is ("main", "alt 1"), never the token.
+    account_log_label = account_label_for(preset_data)
+    if account_log_label:
+        unlabelled_logger = BotLogger
+
+        class LabelledLogger:
+            @staticmethod
+            def log(message, *args, **kwargs):
+                return unlabelled_logger.log(labelled_message(account_log_label, message), *args, **kwargs)
+
+            def __getattr__(self, name):
+                return getattr(unlabelled_logger, name)
+
+        BotLogger = LabelledLogger()
 
     token = preset_data.get("token")
     prefix = preset_data.get("prefix", "/////////////")
