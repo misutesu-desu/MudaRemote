@@ -34,7 +34,7 @@ FEATURES = (
     "roll", "claim", "snipe.character", "snipe.series", "kakera.react", "kakera.power",
     "kakera.loot", "kakera.farm", "spheres", "spheres.oh", "spheres.oc", "spheres.oq",
     "spheres.ot", "perk10", "fast_setup", "key_limit", "manual", "divorce", "daily",
-    "main_alt", "schedule", "status", "connection", "updater", "runtime",
+    "main_alt", "give", "schedule", "status", "connection", "updater", "runtime",
 )
 
 _LINE_RE = re.compile(
@@ -118,6 +118,8 @@ def action_summary(command, reply=None, outcome=None) -> str:
 # the specific features come first.
 _FEATURE_RULES = (
     ("fast_setup", re.compile(r"fast setup")),
+    # Kakera, sphere and harem gives to the main account (auto give).
+    ("give", re.compile(r"^(?:kakera|sphere|harem) give\b|^harem check\b")),
     ("perk10", re.compile(r"\bperk[ -]?10\b|\$oi\b|\$mmz")),
     ("key_limit", re.compile(r"key[ -]?limit|\bkey mode\b")),
     ("manual", re.compile(r"\bmanual\b|by hand|using your \$tu|saw your claim of")),

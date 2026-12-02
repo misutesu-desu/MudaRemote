@@ -1854,8 +1854,8 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun showLogFilterDialog() {
-        val labels = arrayOf("All", "Errors", "Warnings", "Rolls", "Claims", "Kakera", "Spheres", "Perk 10", "Fast setup", "Key limit", "Manual", "Connection")
-        val filters = arrayOf("", "| ERROR |", "| WARN |", "| roll", "| claim", "| kakera", "| spheres", "| perk10", "| fast_setup", "| key_limit", "| manual", "| connection")
+        val labels = arrayOf("All", "Errors", "Warnings", "Rolls", "Claims", "Kakera", "Spheres", "Perk 10", "Fast setup", "Key limit", "Manual", "Gives", "Connection")
+        val filters = arrayOf("", "| ERROR |", "| WARN |", "| roll", "| claim", "| kakera", "| spheres", "| perk10", "| fast_setup", "| key_limit", "| manual", "| give", "| connection")
         AlertDialog.Builder(this)
             .setTitle("Show only")
             .setItems(labels) { _, which ->

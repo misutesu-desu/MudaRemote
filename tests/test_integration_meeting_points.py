@@ -22,5 +22,17 @@ class LogFeatureOfJoinedLinesTests(unittest.TestCase):
                 self.assertEqual(logs.classify_feature(message, kind), expected)
 
 
+    def test_give_lines_classify_as_give(self):
+        for message in (
+            "Kakera give: giving 1,000 kakera to the main account.",
+            "Sphere give stopped: refused. Next try in 30 min.",
+            "Harem give: page(s) 3 given to the main account.",
+            "Harem check: harem value reached 50,000; preparing the give.",
+        ):
+            with self.subTest(message=message):
+                self.assertEqual(logs.classify_feature(message, "INFO"), "give")
+        self.assertIn("give", logs.FEATURES)
+
+
 if __name__ == "__main__":
     unittest.main()
