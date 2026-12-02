@@ -17,6 +17,67 @@ def literal(node, fallback=None):
         return fallback
 
 
+def when(field, equals):
+    return {"field": field, "equals": equals}
+
+
+# Conditional fields. «visible_when» is one condition {"field", "equals"} or a list of
+# them (all must hold); «equals» is one value (a choice key, or true/false for a switch)
+# or a list (any of). A hidden field keeps its stored value. Only fields that the
+# controlling field really switches off are listed: a field that a manual «now» action
+# also reads (spheres_keep, perk10_max_characters, perk10_amount) stays visible.
+VISIBLE_WHEN = {
+    "key_limit_pause_scope": when("pause_on_key_limit", True),
+    "claim_best_when": when("claim_best_when_nothing_qualifies", True),
+    "claim_best_min_kakera": when("claim_best_when_nothing_qualifies", True),
+    "rt_valuable_roll_min_kakera": when("rt_valuable_roll_enabled", True),
+    "kl_amount": when("loot_mode", "kl"),
+    "kl_arlp_every": when("loot_mode", "kl"),
+    "scrap_target_id": when("loot_mode", "scrap"),
+    "scrap_amount": when("loot_mode", "scrap"),
+    "loot_min_cooldown": when("loot_mode", ["kl", "scrap"]),
+    "loot_max_cooldown": when("loot_mode", ["kl", "scrap"]),
+    "give_kakera_threshold": when("auto_give_kakera", True),
+    "give_kakera_amount_mode": when("auto_give_kakera", True),
+    "give_kakera_daily_cap": when("auto_give_kakera", True),
+    "sphere_give_interval_min": when("auto_give_spheres", True),
+    "harem_give_trigger": when("auto_give_harem", True),
+    "harem_give_pages": [when("auto_give_harem", True), when("harem_give_trigger", "pages")],
+    "harem_give_characters": [when("auto_give_harem", True), when("harem_give_trigger", "characters")],
+    "harem_give_value": [when("auto_give_harem", True), when("harem_give_trigger", "value")],
+    "harem_check_hours": when("auto_give_harem", True),
+    "harem_give_pages_text": when("auto_give_harem", True),
+    "harem_keep_first_pages": when("auto_give_harem", True),
+    "harem_give_daily_cap": when("auto_give_harem", True),
+    "perk10_min_spheres": when("auto_perk10", True),
+    "perk10_daily_cap": when("auto_perk10", True),
+}
+
+# Counters that an interface may show as a single button instead of a number field.
+# «send_again» raises the counter and switches the setting on (Fast setup);
+# «request_now» raises the counter once (the running account acts on it).
+WIDGETS = {
+    "fast_setup_round": "send_again",
+    "perk10_now_round": "request_now",
+}
+
+
+def add_ui_hints(settings):
+    """Pure data for interfaces that understand it; the classic editor and the
+    native Android screen ignore these keys."""
+    for entry in settings.values():
+        if isinstance(entry.get("choices"), dict):
+            # The generator's order of the options (a JSON object keeps it, but
+            # some readers sort the keys); a collapsible choice list shows this order.
+            entry["choice_order"] = list(entry["choices"].keys())
+    for key, condition in VISIBLE_WHEN.items():
+        if key in settings:
+            settings[key]["visible_when"] = condition
+    for key, widget in WIDGETS.items():
+        if key in settings:
+            settings[key]["widget"] = widget
+
+
 def main(project_root, output_dir):
     source_path = os.path.join(project_root, "mudae_preset_editor.py")
     tree = ast.parse(open(source_path, encoding="utf-8").read(), filename=source_path)
@@ -115,6 +176,7 @@ def main(project_root, output_dir):
     for order, key in enumerate(filter_keys):
         sections[key] = "Kakera Reactions"
         settings[key]["order"] = order
+    add_ui_hints(settings)
     for key, entry in settings.items():
         if "default" not in entry:
             entry["default"] = ""
