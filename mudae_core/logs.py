@@ -60,6 +60,18 @@ _BEARER_RE = re.compile(r"(?i)\b(bearer|bot)\s+[A-Za-z0-9._~+/=-]{20,}")
 _MENTION_RE = re.compile(r"<(@[!&]?|#|a?:\w+:)(\d{5,})>")
 _LONG_ID_RE = re.compile(r"(?<!\d)(\d{15,22})(?!\d)")
 TOKEN_REMOVED = "[token removed]"
+# An exact value is only removed when it looks like a real credential: long
+# and without whitespace. A short or word-like «token» (a test value, a typo)
+# would otherwise erase ordinary words such as «second» from every line. The
+# token shapes, authorization headers and webhook URLs above stay the main
+# protection and do not depend on this.
+MIN_SECRET_CHARS = 24
+
+
+def is_secret_like(value) -> bool:
+    """True for a value worth removing by exact match: >= 24 characters, no whitespace."""
+    text = str(value if value is not None else "")
+    return len(text) >= MIN_SECRET_CHARS and not any(ch.isspace() for ch in text)
 
 
 def shorten_id(digits) -> str:
@@ -70,13 +82,13 @@ def shorten_id(digits) -> str:
 def redact_text(text, secrets: Iterable[str] = ()) -> str:
     """Remove tokens, authorization headers and webhook URLs; shorten ids and mentions.
 
-    ``secrets`` are exact values to remove first (the preset's own tokens).
-    Safe to run twice.
+    ``secrets`` are exact values to remove first (the preset's own tokens);
+    only values that pass ``is_secret_like`` count, shorter or word-like
+    strings are ignored. Safe to run twice.
     """
     clean = str(text if text is not None else "")
-    for secret in sorted({str(s) for s in secrets if s}, key=len, reverse=True):
-        if len(secret) >= 6:
-            clean = clean.replace(secret, TOKEN_REMOVED)
+    for secret in sorted({str(s) for s in secrets if s and is_secret_like(s)}, key=len, reverse=True):
+        clean = clean.replace(secret, TOKEN_REMOVED)
     clean = _WEBHOOK_RE.sub(lambda m: m.group(1) + TOKEN_REMOVED, clean)
     clean = _AUTH_HEADER_RE.sub(lambda m: m.group(1) + m.group(2) + TOKEN_REMOVED, clean)
     clean = _BEARER_RE.sub(lambda m: m.group(1) + " " + TOKEN_REMOVED, clean)

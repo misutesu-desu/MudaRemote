@@ -370,7 +370,7 @@ from mudae_core.perk_upgrade import Perk10Settings, PerkUpgrader, sphere_games_p
 from mudae_core import manual_commands as _manual
 from mudae_core.memory_diag import install_interaction_limit, memory_report, release_free_memory
 from mudae_core.key_limit import AREA_OTHER, key_limit_blocks, key_limit_pause_line
-from mudae_core.logs import action_summary, build_line as build_log_line
+from mudae_core.logs import action_summary, build_line as build_log_line, is_secret_like
 from mudae_core.totals import KAKERA as TOTAL_KAKERA, SPHERES as TOTAL_SPHERES, SOURCE_MANUAL
 
 from discord.state import ConnectionState as _DiscordConnectionState
@@ -608,7 +608,13 @@ class BotLogger:
     @classmethod
     def register_secrets(cls, *values):
         with cls._file_lock:
-            cls._known_secrets.update(str(value) for value in values if value and len(str(value)) >= 6)
+            cls._known_secrets.update(str(value) for value in values if value and is_secret_like(value))
+
+    @classmethod
+    def reset_secrets(cls):
+        """Forget every registered value (runtime reset, tests): none leaks into the next run."""
+        with cls._file_lock:
+            cls._known_secrets.clear()
 
     @classmethod
     def log(cls, message, preset_name="MudaRemote", log_type="INFO", client=None):
@@ -9764,6 +9770,7 @@ def reset_mobile_runtime():
     _claim_coordinator = ClaimCoordinator()
     _server_reset_coordinator = ServerResetCoordinator()
     _tu_interval_coordinator = GlobalIntervalCoordinator()
+    BotLogger.reset_secrets()
 
 def parse_args(argv=None):
     import argparse
