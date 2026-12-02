@@ -13,6 +13,11 @@ three small adapters:
 * ``runtime`` - ``start(profiles, tokens)``, ``stop(names or None)``,
   ``apply_live(name, data, tokens) -> bool`` and ``snapshot() ->
   {"service": "RUNNING|STARTING|STOPPING|STOPPED", "active": {name: accounts}}``.
+  Per-account Run/Stop on Home (optional; the page sees ``runtime.start_account``
+  only when the runtime has it): ``stop_accounts(name, indexes)``, ``snapshot()``
+  adds ``"accounts": {name: [running account indexes]}`` and a profile given to
+  ``start`` may carry ``"_run_accounts": [indexes]`` (absent = every account):
+  the runtime makes sure those accounts run and leaves the others as they are.
 * ``handlers`` - optional ``{method: fn(params) -> result}`` for what only the
   host can answer (updates, clipboard, file dialogs).
 
@@ -57,6 +62,8 @@ MAX_LOG_RECORDS = 20000
 LOG_READ_BYTES = 4 * 1024 * 1024
 PENDING_SECONDS = 90.0
 APP_NAME = "MudaRemote"
+# android/generate_schema.py gives a field without its own description this line (the native screen shows it).
+GENERATED_FILLER = "This setting is also available in the desktop preset editor."
 
 # The page's buttons that raise a counter setting (the running account acts on it).
 ACTION_FIELDS = OrderedDict((
@@ -111,6 +118,8 @@ def build_schema(raw):
         if key in SECRET_KEYS or not isinstance(entry, dict):
             continue
         field = copy.deepcopy(entry)
+        if str(field.get("description") or "").strip() == GENERATED_FILLER:
+            field["description"] = ""  # the page shows nothing rather than a line without content
         if isinstance(field.get("choices"), dict) and "choice_order" not in field:
             field["choice_order"] = list(field["choices"].keys())
         if field.get("widget") and key in ACTION_LABELS:
@@ -437,6 +446,7 @@ class UiBridge:
         self.lock = threading.RLock()
         self.events = deque(maxlen=400)
         self.pending = {}          # profile name -> (state, since)
+        self.account_pending = {}  # (profile name, account index) -> (state, since)
         self.last_status = None
         state_path = os.path.join(state_dir, "ui_bridge_state.json") if state_dir else None
         self.log_tail = LogTail(logs_path, state_path)
@@ -466,6 +476,9 @@ class UiBridge:
             "logs.export_text": self._logs_export_text,
             "logs.clear": self._logs_clear,
         }
+        if self._per_account():
+            self.methods["runtime.start_account"] = self._runtime_start_account
+            self.methods["runtime.stop_account"] = self._runtime_stop_account
 
     # -------------------------------------------------------------- transport
 
@@ -715,6 +728,8 @@ class UiBridge:
         renamed_tokens = {(name if k == old else k): v for k, v in tokens.items()}
         self._save(renamed, renamed_tokens)
         self.pending.pop(old, None)
+        for key in [k for k in self.account_pending if k[0] == old]:
+            self.account_pending.pop(key, None)
         self._emit_profiles((renamed, renamed_tokens))
         result = self._public_profile(name, data, renamed_tokens)
         result["previous_id"] = old
@@ -953,6 +968,9 @@ class UiBridge:
 
     # -------------------------------------------------------------- runtime
 
+    def _per_account(self):
+        return self.runtime is not None and callable(getattr(self.runtime, "stop_accounts", None))
+
     def _snapshot(self):
         if self.runtime is None:
             return {"service": "STOPPED", "active": {}, "accounts": None}
@@ -995,12 +1013,22 @@ class UiBridge:
         return pending
 
     def _account_state(self, name, index, value, state, running_set, snap, now):
+        key = (name, index)
+        mine = self._fresh_pending(self.account_pending, key, now)
         if not value:
             return "no_token"
         if index in running_set and state != "starting":
-            return "stopping" if state == "stopping" else "running"
-        if state == "starting":
+            if mine and mine[0] == "starting":
+                self.account_pending.pop(key, None)
+                mine = None
+            return "stopping" if (state == "stopping" or (mine and mine[0] == "stopping")) else "running"
+        if mine and mine[0] == "starting" and (snap["service"] != "STOPPED" or now - mine[1] < 5.0):
+            # A first start on Android: the service is still STOPPED for a moment.
             return "starting"
+        if state == "starting" and (snap["accounts"] is None or name not in snap["active"]):
+            return "starting"
+        if mine and mine[0] == "stopping":
+            self.account_pending.pop(key, None)
         return "stopped"
 
     def _status(self):
@@ -1078,8 +1106,18 @@ class UiBridge:
         return {"accepted": accepted, "skipped": skipped}
 
     def _start_missing_accounts(self, name, clean, values, snap):
-        """A running profile: nothing to start (per-account runs are not offered by this runtime)."""
-        return None
+        """A profile that runs only some of its accounts: Start (or Start all) adds the others.
+
+        Returns the indexes put in ``clean["_run_accounts"]``, or None when nothing is missing
+        (or the runtime cannot run single accounts).
+        """
+        missing = sorted(set(range(1, len(values) + 1)) - self._running_indexes(name, snap, len(values)))
+        if not self._per_account() or snap.get("accounts") is None or not missing:
+            return None
+        clean["_run_accounts"] = missing
+        for index in missing:
+            self.account_pending[(name, index)] = ("starting", self.clock())
+        return missing
 
     def _runtime_stop(self, params):
         if self.runtime is None:
@@ -1113,6 +1151,56 @@ class UiBridge:
             for name in names:
                 self.pending[name] = ("stopping", self.clock())
         return {"accepted": names, "skipped": skipped}
+
+    def _account_params(self, params):
+        index = params.get("index")
+        if not isinstance(index, int) or isinstance(index, bool) or index < 1:
+            raise BridgeError("invalid", "index must be an account number (1 = the main).")
+        profiles, tokens = self._load()
+        name, data = self._find(profiles, params.get("id"))
+        values = all_tokens(name, data, tokens)
+        if index > max(len(values), 1):
+            raise BridgeError("not_found", "No such account.")
+        return name, data, values, index
+
+    def _runtime_start_account(self, params):
+        """Home: run ONE account of a profile (the main or one alt); the others keep their state.
+
+        Starts the runtime when nothing runs. A second tap while it starts or runs changes nothing.
+        """
+        name, data, values, index = self._account_params(params)
+        if not values or not values[index - 1]:
+            return {"accepted": False, "reason": "no_token", "id": name, "index": index}
+        snap = self._snapshot()
+        if index in self._running_indexes(name, snap, len(values)):
+            return {"accepted": False, "reason": "already_running", "id": name, "index": index}
+        clean = self._clean_for_runtime(data)
+        clean["_run_accounts"] = [index]
+        self.runtime.start(OrderedDict([(name, clean)]), OrderedDict([(name, json.dumps(values))]))
+        self.account_pending[(name, index)] = ("starting", self.clock())
+        if self.pending.get(name, ("",))[0] == "stopping":
+            self.pending.pop(name, None)
+        return {"accepted": True, "id": name, "index": index}
+
+    def _runtime_stop_account(self, params):
+        """Home: stop ONE account of a profile; the profile's other accounts keep running.
+
+        Stopping the last running account of the profile is the profile's Stop (and the last
+        running profile's Stop is the full stop, as ``runtime.stop``).
+        """
+        name, _data, values, index = self._account_params(params)
+        snap = self._snapshot()
+        running = self._running_indexes(name, snap, len(values))
+        if index not in running:
+            self.account_pending.pop((name, index), None)
+            return {"accepted": False, "reason": "not_running", "id": name, "index": index}
+        if running <= {index}:
+            self.runtime.stop(None if set(snap["active"]) <= {name} else [name])
+            self.pending[name] = ("stopping", self.clock())
+        else:
+            self.runtime.stop_accounts(name, [index])
+        self.account_pending[(name, index)] = ("stopping", self.clock())
+        return {"accepted": True, "id": name, "index": index}
 
     # -------------------------------------------------------------- logs
 

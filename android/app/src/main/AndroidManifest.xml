@@ -45,6 +45,13 @@
             </intent-filter>
         </activity>
 
+        <!-- The new interface (a WebView over the app's own assets); MainActivity opens it. -->
+        <activity
+            android:name=".WebUiActivity"
+            android:exported="false"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|uiMode"
+            android:windowSoftInputMode="adjustResize" />
+
         <!-- specialUse on Android 14+: dataSync is capped at 6 h a day on Android 15
              and may not be started after boot. Older versions use dataSync. -->
         <service

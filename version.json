@@ -8,7 +8,7 @@
     {
       "path": "mudae_bot.py",
       "url": "https://raw.githubusercontent.com/misutesu-desu/MudaRemote/v5.3.11/mudae_bot.py",
-      "sha256": "37ee83a8e2c7dd91daebc2f6c217282da98f6c488d7d2883c1db557694daa412"
+      "sha256": "2dc27cd028d0cb1ef465dcd415eec08b853d68e25cfc53adc5df6746dc494fb7"
     },
     {
       "path": "mudae_preset_editor.py",
@@ -128,7 +128,7 @@
     {
       "path": "requirements.txt",
       "url": "https://raw.githubusercontent.com/misutesu-desu/MudaRemote/v5.3.11/requirements.txt",
-      "sha256": "be9ba4d455b5095e5df39730f078b561ddb7bf18abc132dbe8ea47bc7cd61c4f"
+      "sha256": "b64b8da2c78571f9296e6946660c0577a76524e39fc402a4d88d715671271d9f"
     },
     {
       "path": "mudae_core/loot.py",
@@ -208,7 +208,7 @@
     {
       "path": "mudae_core/account_roles.py",
       "url": "https://raw.githubusercontent.com/misutesu-desu/MudaRemote/v5.3.11/mudae_core/account_roles.py",
-      "sha256": "6a68a1553d3d03f0c3aa714c74056ec850b79bad63fc2202123ac9cc53a4b250"
+      "sha256": "0d1794c43da3f8da1f83ecbc320876d7e872d1cfc175219477aef3a5d5c98f71"
     },
     {
       "path": "mudae_core/best_roll_claim.py",
@@ -224,6 +224,21 @@
       "path": "mudae_core/main_alt_coop.py",
       "url": "https://raw.githubusercontent.com/misutesu-desu/MudaRemote/v5.3.11/mudae_core/main_alt_coop.py",
       "sha256": "85f420a3088167e68a6437665eec04908e05e95da999dfe3f9fa46db274c1217"
+    },
+    {
+      "path": "mudae_core/ui_bridge.py",
+      "url": "https://raw.githubusercontent.com/misutesu-desu/MudaRemote/v5.3.11/mudae_core/ui_bridge.py",
+      "sha256": "a2fb915a5aefd33aff9a371d86de8bab643b176b48c56c7460ac346112795ffd"
+    },
+    {
+      "path": "mudae_core/pc_host.py",
+      "url": "https://raw.githubusercontent.com/misutesu-desu/MudaRemote/v5.3.11/mudae_core/pc_host.py",
+      "sha256": "34fa15989b96d3b87fb10fd178bf41f6f670e39811e878201e81c1ea0fb2dafb"
+    },
+    {
+      "path": "mudae_app.py",
+      "url": "https://raw.githubusercontent.com/misutesu-desu/MudaRemote/v5.3.11/mudae_app.py",
+      "sha256": "7374197be4f4564ab5d151eacb904e9fe5e1dd655d71cf45bab9f2ccb6d4d832"
     }
   ],
   "apk_version": "1.2.37",

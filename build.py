@@ -1,6 +1,7 @@
 """
 MudaRemote Build Script
-Compiles mudae_preset_editor.py into a standalone .exe using PyInstaller.
+Compiles MudaRemote (mudae_app.py: the web interface; --classic opens the
+classic editor, --preset/--all run headless) into a standalone .exe using PyInstaller.
 
 Usage:
     python build.py                   # Default: --onedir build
@@ -15,6 +16,9 @@ import hashlib
 import json
 import os
 import sys
+
+# The fake bridge and its generated fixture are for development and tests only; never packed.
+UI_DEV_ONLY_FILES = ("bridge.fake.js", "fixture.schema.js")
 
 
 def update_source_manifest(script_dir):
@@ -42,7 +46,7 @@ def build(onefile=False, console=False, update_manifest=False):
         sys.exit(1)
 
     script_dir = os.path.dirname(os.path.abspath(__file__))
-    entry_point = os.path.join(script_dir, "mudae_preset_editor.py")
+    entry_point = os.path.join(script_dir, "mudae_app.py")
     icon_path = os.path.join(script_dir, "icon.png")
     emoji_assets_path = os.path.join(script_dir, "mudae_emoji_assets")
     release_spec = os.path.join(script_dir, "MudaRemote.spec")
@@ -78,10 +82,23 @@ def build(onefile=False, console=False, update_manifest=False):
             "--hidden-import=inquirer",
             "--collect-submodules=mudae_core",
             "--hidden-import=keyring",
+            "--hidden-import=mudae_preset_editor",
+            "--hidden-import=webview",
             f"--version-file={version_file}",
         ]
         if os.path.isdir(emoji_assets_path):
             args.append(f"--add-data={emoji_assets_path}{os.pathsep}mudae_emoji_assets")
+        # The web interface (mudae_core.pc_host): page files and the settings schema.
+        schema_dir = os.path.join(script_dir, "build", "ui_schema")
+        import runpy
+        runpy.run_path(os.path.join(script_dir, "android", "generate_schema.py"))["main"](script_dir, schema_dir)
+        args.append(f"--add-data={schema_dir}{os.pathsep}ui_schema")
+        for folder in ("shared", "pc"):
+            for current, _dirs, files in os.walk(os.path.join(script_dir, "ui", folder)):
+                target = os.path.relpath(current, script_dir).replace(os.sep, "/")
+                for name in sorted(files):
+                    if name not in UI_DEV_ONLY_FILES:  # development only
+                        args.append(f"--add-data={os.path.join(current, name)}{os.pathsep}{target}")
         print("[BUILD] Mode: Directory (faster startup)")
 
     if onefile:

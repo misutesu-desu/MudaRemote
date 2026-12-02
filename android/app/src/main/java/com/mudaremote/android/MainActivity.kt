@@ -141,6 +141,15 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // The new interface (WebUiActivity) opens by default. This classic screen stays: it opens
+        // from the new interface (More > Classic screen), when chosen last time, or when the
+        // phone's WebView is too old for the new interface.
+        val classicAsked = intent?.getBooleanExtra(WebUiActivity.EXTRA_CLASSIC, false) == true
+        if (!classicAsked && !WebUiActivity.classicSelected(this) && WebUiActivity.isSupported()) {
+            startActivity(Intent(this, WebUiActivity::class.java).setAction(intent?.action))
+            finish()
+            return
+        }
         WindowCompat.setDecorFitsSystemWindows(window, false)
         vault = SecretVault(this)
         appUpdateUi = AppUpdateUi(this)
@@ -431,6 +440,18 @@ class MainActivity : ComponentActivity() {
         actionsRow.addView(btnCheckUpdates, LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = UiTheme.dp(this@MainActivity, 4) })
         actionsRow.addView(btnImportPresets, LinearLayout.LayoutParams(0, -2, 1f))
         card.addView(actionsRow)
+        if (WebUiActivity.isSupported()) {
+            // Back to the new interface (it becomes the default again).
+            val btnNewInterface = createGitHubButton("✨ New interface") {
+                saveCurrentProfile(showStatus = false)
+                WebUiActivity.setClassic(this@MainActivity, false)
+                startActivity(Intent(this@MainActivity, WebUiActivity::class.java))
+                finish()
+            }
+            card.addView(btnNewInterface, LinearLayout.LayoutParams(-1, -2).apply {
+                topMargin = UiTheme.dp(this@MainActivity, 8)
+            })
+        }
 
         return card.apply {
             layoutParams = LinearLayout.LayoutParams(-1, -2).apply {

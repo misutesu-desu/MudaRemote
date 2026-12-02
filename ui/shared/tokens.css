@@ -1,0 +1,136 @@
+/* MudaRemote interface design tokens: Material 3 Expressive, dark by default.
+   Derived from android/.../UiTheme.kt (primary #8fd0f0). No yellow, amber or orange.
+   Logical properties only in every stylesheet that uses these tokens (RTL-safe). */
+
+:root {
+  color-scheme: dark;
+  /* colour roles: dark */
+  --primary: #8fd0f0;
+  --on-primary: #003546;
+  --primary-container: #1f4b5e;
+  --on-primary-container: #c8ecff;
+  --secondary: #b4cad6;
+  --on-secondary: #1f333c;
+  --secondary-container: #2c3f49;
+  --on-secondary-container: #d2e6ef;
+  --tertiary: #a6d3c4;
+  --on-tertiary: #0c372e;
+  --tertiary-container: #2f4a3a;
+  --on-tertiary-container: #c7f0d7;
+  --error: #ffb4ab;
+  --on-error: #690005;
+  --error-container: #93000a;
+  --on-error-container: #ffdad6;
+  --violet: #cdbdff;
+  --violet-container: #3a2f5c;
+  --surface: #121314;
+  --surface-lowest: #0c0d0e;
+  --surface-low: #1a1b1d;
+  --surface-container: #1e2022;
+  --surface-high: #282a2d;
+  --surface-highest: #323437;
+  --on-surface: #e4e4e6;
+  --on-surface-variant: #c6c8cc;
+  --on-surface-dim: #9a9ca1;
+  --outline: #8e9196;
+  --outline-variant: #44474c;
+  --scrim: rgb(0 0 0 / 0.5);
+  --state-hover: rgb(228 228 230 / 0.08);
+  --state-press: rgb(228 228 230 / 0.12);
+  --focus-ring: #8fd0f0;
+
+  /* shape */
+  --shape-xs: 4px;
+  --shape-sm: 8px;
+  --shape-md: 12px;
+  --shape-lg: 16px;
+  --shape-xl: 28px;
+  --shape-full: 999px;
+
+  /* type: system UI fonts only (no web fonts, no CDN) */
+  --font: system-ui, "Segoe UI Variable Text", "Segoe UI", Roboto, "Noto Sans", sans-serif;
+  --font-mono: ui-monospace, "Cascadia Mono", "Roboto Mono", Consolas, monospace;
+  /* unitless line heights: lines keep their proportion when the phone's font size scales the text */
+  --type-display: 600 36px/1.2222 var(--font);
+  --type-headline: 600 24px/1.3334 var(--font);
+  --type-title-l: 600 20px/1.4 var(--font);
+  --type-title-m: 600 16px/1.5 var(--font);
+  --type-body-l: 400 16px/1.5 var(--font);
+  --type-body-m: 400 14px/1.4286 var(--font);
+  --type-label-l: 600 14px/1.4286 var(--font);
+  --type-label-m: 600 12px/1.3334 var(--font);
+  --type-mono: 400 13px/1.5385 var(--font-mono);
+
+  /* motion */
+  --ease-emph: cubic-bezier(.2, 0, 0, 1);
+  --ease-spring: cubic-bezier(.34, 1.36, .64, 1);
+  --ease-exit: cubic-bezier(.3, 0, .8, .15);
+  --dur-1: 100ms;
+  --dur-2: 200ms;
+  --dur-3: 320ms;
+  --dur-4: 480ms;
+
+  /* elevation */
+  --shadow-1: 0 1px 2px rgb(0 0 0 / .30), 0 1px 3px 1px rgb(0 0 0 / .15);
+  --shadow-2: 0 1px 2px rgb(0 0 0 / .30), 0 2px 6px 2px rgb(0 0 0 / .15);
+  --shadow-3: 0 4px 8px 3px rgb(0 0 0 / .15), 0 1px 3px rgb(0 0 0 / .30);
+
+  /* spacing (4-pt grid) */
+  --sp-1: 4px;
+  --sp-2: 8px;
+  --sp-3: 12px;
+  --sp-4: 16px;
+  --sp-5: 20px;
+  --sp-6: 24px;
+  --sp-8: 32px;
+}
+
+/* light scheme: only when the user picks it (dark stays the default whatever the system says) */
+:root[data-theme="light"] {
+  color-scheme: light;
+  --primary: #00677f;
+  --on-primary: #ffffff;
+  --primary-container: #b9eaff;
+  --on-primary-container: #001f28;
+  --secondary: #4c616b;
+  --on-secondary: #ffffff;
+  --secondary-container: #cfe6f1;
+  --on-secondary-container: #071e26;
+  --tertiary: #3b6658;
+  --on-tertiary: #ffffff;
+  --tertiary-container: #bdeedb;
+  --on-tertiary-container: #002117;
+  --error: #ba1a1a;
+  --on-error: #ffffff;
+  --error-container: #ffdad6;
+  --on-error-container: #410002;
+  --violet: #6750a4;
+  --violet-container: #e9ddff;
+  --surface: #f7f9fb;
+  --surface-lowest: #ffffff;
+  --surface-low: #f1f4f6;
+  --surface-container: #ebeef1;
+  --surface-high: #e5e8eb;
+  --surface-highest: #dfe2e5;
+  --on-surface: #191c1e;
+  --on-surface-variant: #40484c;
+  --on-surface-dim: #5f676b;
+  --outline: #72787c;
+  --outline-variant: #c2c7cb;
+  --scrim: rgb(0 0 0 / 0.32);
+  --state-hover: rgb(25 28 30 / 0.06);
+  --state-press: rgb(25 28 30 / 0.10);
+  --focus-ring: #00677f;
+  --shadow-1: 0 1px 2px rgb(0 0 0 / .14), 0 1px 3px 1px rgb(0 0 0 / .08);
+  --shadow-2: 0 1px 2px rgb(0 0 0 / .14), 0 2px 6px 2px rgb(0 0 0 / .08);
+  --shadow-3: 0 4px 8px 3px rgb(0 0 0 / .08), 0 1px 3px rgb(0 0 0 / .14);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --dur-1: 0ms;
+    --dur-2: 0ms;
+    --dur-3: 0ms;
+    --dur-4: 0ms;
+  }
+}
