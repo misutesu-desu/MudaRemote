@@ -32,6 +32,7 @@ try:
     from mudae_core.fast_setup import rearm, setup_round
     from mudae_core.filters import split_dollar_names
     from mudae_core.key_limit import normalize_scope
+    from mudae_core.alt_roll_claim import normalize_mode as normalize_alt_roll_claim_mode
     from mudae_core.secrets import SecretStoreError
     from mudae_core.versioning import (
         CURRENT_VERSION,
@@ -53,6 +54,7 @@ except (ModuleNotFoundError, ImportError) as core_error:
     from mudae_core.fast_setup import rearm, setup_round
     from mudae_core.filters import split_dollar_names
     from mudae_core.key_limit import normalize_scope
+    from mudae_core.alt_roll_claim import normalize_mode as normalize_alt_roll_claim_mode
     from mudae_core.secrets import SecretStoreError
     from mudae_core.versioning import (
         CURRENT_VERSION,
@@ -641,6 +643,7 @@ DEFAULTS = {
     "max_dk_power": 100,
     "randomized_claim_reactions": ["💖", "💗", "💘", "❤️", "👍", "🔥"],
     "main_account_id": "",
+    "main_claims_alt_rolls_mode": "smart",
     "scheduled_roll_times": [],
     "kakera_priority_order": ["kakeraP", "kakeraC", "kakeraL", "kakeraW", "kakeraR", "kakeraO", "kakeraD", "kakeraY", "kakeraG", "kakeraT", "kakera"],
     "enable_snipe_chat_reactions": False,
@@ -710,6 +713,8 @@ BOOL_SETTINGS = [
     ("use_slash_rolls", "Use /slash commands for rolls and $tu (Earn 10% more Kakera)", False),
     ("pause_on_key_limit", "Pause on Key Limit", True),
     ("fast_setup", "Fast setup (send a $ta message once so $tu shows what the bot reads)", False),
+    ("main_claims_alt_rolls", "Main claims good rolls made by its alts", False),
+    ("alts_claim_main_rolls", "Alts claim good rolls made by the main", False),
     ("snipe_mode", "Snipe Characters (Claim characters rolled by other people)", False),
     ("snipe_ignore_min_kakera_reset", "Panic Claim (Claim ANY character right before your timer resets)", False),
     ("series_snipe_mode", "Series Sniping (Auto-claim any character from specific shows/games)", False),
@@ -2720,6 +2725,32 @@ class PresetEditor:
         self.add_number_field(hybrid_sub, "hybrid_panic_instant_claim_min_kakera", "Hybrid Instant Claim Min Kakera (Minimum value to claim instantly in panic hour)", 300)
         self.add_number_field(hybrid_sub, "hybrid_panic_instant_claim_max_rank", "Hybrid Instant Claim Max Rank Limit (Rank <= this to claim instantly in panic hour)", 200)
 
+        # A profile with several tokens: the first token is the main, the others are its alts.
+        self.add_checkbox(
+            claim_frame.content, "main_claims_alt_rolls", "Main claims good rolls made by its alts",
+            description="Only for a profile with several Account Tokens. When an alt rolls a character the main would "
+                        "claim (its wishlist, ranks and min kakera), the main claims it after its snipe delay and the "
+                        "alt leaves it. Uses the main's normal claim only (never $rt). Off by default.",
+        )
+        self.add_checkbox(
+            claim_frame.content, "alts_claim_main_rolls", "Alts claim good rolls made by the main",
+            description="Only for a profile with several Account Tokens. When the main rolls a character it would want "
+                        "but will not or cannot claim (no claim now, key limit, its claim goes to a better roll), the "
+                        "first alt in Account Tokens order with a free claim claims it. Off by default.",
+        )
+        self.add_choice_field(
+            claim_frame.content, "main_claims_alt_rolls_mode", "Who takes a good roll of the main or an alt", {
+                "smart": "Smart (whoever can claim takes it, whoever rolled it)",
+                "when the alt would not claim": "Main only when the alt would not claim (the alt keeps its own good rolls)",
+                "prefer the main": "Prefer the main (the main takes anything good for it)",
+            },
+            description="Used while either switch above is on. Smart: a roll of any account of the profile that is good "
+                        "for any account's own rules is claimed by exactly one account with a claim: the one it is good "
+                        "for (the main first, then the roller, then the alts in order), else another account with a "
+                        "claim. A better roll of the same batch is always offered first. In smart mode both switches "
+                        "count as on when either is on.",
+        )
+
         # claim_rounds_thresholds
         self.rounds_frame = tk.LabelFrame(
             claim_frame.content,
@@ -3643,9 +3674,13 @@ class PresetEditor:
             self.widgets["loot_mode"].set(data.get("loot_mode", "off"))
         if "key_limit_pause_scope" in self.widgets:
             self.widgets["key_limit_pause_scope"].set(normalize_scope(data.get("key_limit_pause_scope")))
+        if "main_claims_alt_rolls_mode" in self.widgets:
+            self.widgets["main_claims_alt_rolls_mode"].set(
+                normalize_alt_roll_claim_mode(data.get("main_claims_alt_rolls_mode")))
 
         # Populate boolean fields
-        for key in ["rolling", "use_slash_rolls", "pause_on_key_limit", "fast_setup", "auto_perk10", "snipe_mode", "snipe_ignore_min_kakera_reset",
+        for key in ["rolling", "use_slash_rolls", "pause_on_key_limit", "fast_setup", "auto_perk10",
+                    "main_claims_alt_rolls", "alts_claim_main_rolls", "snipe_mode", "snipe_ignore_min_kakera_reset",
                     "series_snipe_mode", "series_snipe_only_self_rolls", "kakera_snipe_mode", "kakera_reaction_snipe_mode",
                     "reactive_snipe_on_own_rolls", "key_mode", "only_chaos", "perk_eight_only", "shop_perk_7_only",
                     "auto_free_claim",
@@ -3990,9 +4025,12 @@ class PresetEditor:
             data["loot_mode"] = self.widgets["loot_mode"].get()
         if "key_limit_pause_scope" in self.widgets:
             data["key_limit_pause_scope"] = self.widgets["key_limit_pause_scope"].get()
+        if "main_claims_alt_rolls_mode" in self.widgets:
+            data["main_claims_alt_rolls_mode"] = self.widgets["main_claims_alt_rolls_mode"].get()
 
         # Collect boolean fields
-        for key in ["rolling", "use_slash_rolls", "pause_on_key_limit", "fast_setup", "auto_perk10", "snipe_mode", "snipe_ignore_min_kakera_reset",
+        for key in ["rolling", "use_slash_rolls", "pause_on_key_limit", "fast_setup", "auto_perk10",
+                    "main_claims_alt_rolls", "alts_claim_main_rolls", "snipe_mode", "snipe_ignore_min_kakera_reset",
                     "series_snipe_mode", "series_snipe_only_self_rolls", "kakera_snipe_mode", "kakera_reaction_snipe_mode",
                     "reactive_snipe_on_own_rolls", "key_mode", "only_chaos", "perk_eight_only", "shop_perk_7_only",
                     "auto_free_claim",

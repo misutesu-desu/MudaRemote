@@ -10,6 +10,7 @@ import datetime
 from datetime import timezone
 from types import SimpleNamespace
 
+from mudae_core.alt_roll_claim import normalize_mode as normalize_alt_roll_claim_mode
 from mudae_core.claiming import expand_claim_emojis
 from mudae_core.fast_setup import setup_round
 from mudae_core.perk_upgrade import Perk10Settings
@@ -284,6 +285,10 @@ def configure_client(
         "randomized_claim_reactions"
     ) or ["💖", "💗", "💘", "❤️", "👍", "🔥"]
     client.main_account_id = str(preset_data.get("main_account_id") or "").strip()
+    # Main and alts of one profile claim each other's good rolls (mudae_core.alt_roll_claim), off by default.
+    client.main_claims_alt_rolls = bool(preset_data.get("main_claims_alt_rolls", False))
+    client.main_claims_alt_rolls_mode = normalize_alt_roll_claim_mode(preset_data.get("main_claims_alt_rolls_mode"))
+    client.alts_claim_main_rolls = bool(preset_data.get("alts_claim_main_rolls", False))
     client.scheduled_roll_times = preset_data.get("scheduled_roll_times") or []
     client.kakera_priority_order = preset_data.get("kakera_priority_order") or [
         "kakeraP",
@@ -694,6 +699,7 @@ LIVE_CONFIG_ATTRIBUTES = frozenset({
     "snipe_ignore_min_kakera_reset", "wishlist", "series_snipe_mode",
     "series_snipe_only_self_rolls", "series_snipe_delay", "series_wishlist",
     "snipe_channels", "kakera_snipe_channels", "main_account_id",
+    "main_claims_alt_rolls", "main_claims_alt_rolls_mode", "alts_claim_main_rolls",
     "avoid_list", "base_max_claim_rank", "base_max_like_rank",
     "kakera_snipe_mode_active", "kakera_snipe_threshold",
     "enable_reactive_self_snipe", "reactive_snipe_delay",
