@@ -10,7 +10,7 @@ import datetime
 from datetime import timezone
 from types import SimpleNamespace
 
-from mudae_core.claiming import expand_claim_emojis
+from mudae_core.claiming import expand_claim_emojis, valuable_rt_settings
 from mudae_core.fast_setup import setup_round
 from mudae_core.perk_upgrade import Perk10Settings
 from mudae_core.filters import CharacterNameSet, split_dollar_names
@@ -253,6 +253,7 @@ def configure_client(
     client.rt_only_self_rolls = preset_data.get("rt_only_self_rolls", False)
     client.rt_in_command_channel = bool(preset_data.get("rt_in_command_channel", False))
     client.rt_min_kakera = max(0, int(preset_data.get("rt_min_kakera", 0) or 0))
+    client.rt_valuable_roll_enabled, client.rt_valuable_roll_min_kakera = valuable_rt_settings(preset_data)
 
     reactive_kakera_delay_range = preset_data.get("reactive_kakera_delay_range")
     if (
@@ -714,6 +715,7 @@ LIVE_CONFIG_ATTRIBUTES = frozenset({
     "lurker_final_round_only",
     "auto_rt_enabled", "auto_rt_after_claim", "time_rolls_to_claim_reset",
     "rt_ignore_min_kakera_for_wishlist", "rt_only_self_rolls", "rt_in_command_channel", "rt_min_kakera",
+    "rt_valuable_roll_enabled", "rt_valuable_roll_min_kakera",
     "reactive_kakera_delay_range", "snipe_chat_delay_range", "auto_p_enabled",
     "enable_hybrid_panic_claim", "hybrid_panic_instant_claim_min_kakera",
     "hybrid_panic_instant_claim_max_rank", "claim_rounds_thresholds",
