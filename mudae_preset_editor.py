@@ -4,7 +4,7 @@ A graphical interface for managing mudae_bot.py presets.
 """
 
 import tkinter as tk
-from tkinter import ttk, messagebox, simpledialog
+from tkinter import ttk, messagebox, simpledialog, filedialog
 import copy
 import json
 import os
@@ -32,6 +32,7 @@ try:
     from mudae_core.fast_setup import rearm, setup_round
     from mudae_core.filters import split_dollar_names
     from mudae_core.key_limit import normalize_scope
+    from mudae_core import logs as bot_logs
     from mudae_core.secrets import SecretStoreError
     from mudae_core.versioning import (
         CURRENT_VERSION,
@@ -53,6 +54,7 @@ except (ModuleNotFoundError, ImportError) as core_error:
     from mudae_core.fast_setup import rearm, setup_round
     from mudae_core.filters import split_dollar_names
     from mudae_core.key_limit import normalize_scope
+    from mudae_core import logs as bot_logs
     from mudae_core.secrets import SecretStoreError
     from mudae_core.versioning import (
         CURRENT_VERSION,
@@ -1180,6 +1182,98 @@ class VersionSelectorDialog:
             return
         self._close()
         self.on_install(target, "beta" if self.beta_var.get() else "main")
+
+class LogViewerDialog:
+    """The saved bot logs with filters (level, feature, account) and «Save as TXT»."""
+
+    LEVEL_CHOICES = ("All", "INFO", "WARN", "ERROR", "DEBUG", "WARN,ERROR")
+
+    def __init__(self, parent, folder):
+        self.parent = parent
+        self.folder = folder
+        self.lines = []
+        self.shown = []
+        self.dialog = tk.Toplevel(parent)
+        self.dialog.title("MudaRemote - Logs")
+        self.dialog.geometry("900x560")
+        self.dialog.configure(bg=BG_DARK)
+        self.dialog.transient(parent)
+
+        bar = tk.Frame(self.dialog, bg=BG_DARK)
+        bar.pack(fill=tk.X, padx=12, pady=(12, 6))
+        self.level_var = tk.StringVar(value="All")
+        self.feature_var = tk.StringVar(value="All")
+        self.account_var = tk.StringVar(value="All")
+        self.search_var = tk.StringVar()
+        for label, variable, values, width in (
+            ("Level", self.level_var, self.LEVEL_CHOICES, 11),
+            ("Feature", self.feature_var, ("All",), 16),
+            ("Account", self.account_var, ("All",), 8),
+        ):
+            tk.Label(bar, text=label, bg=BG_DARK, fg=TEXT_MUTED, font=("Segoe UI", 9)).pack(side=tk.LEFT, padx=(0, 4))
+            box = ttk.Combobox(bar, textvariable=variable, values=values, width=width, state="readonly")
+            box.pack(side=tk.LEFT, padx=(0, 10))
+            box.bind("<<ComboboxSelected>>", lambda _event: self.apply_filters())
+            setattr(self, "{}_box".format(label.lower()), box)
+        tk.Label(bar, text="Search", bg=BG_DARK, fg=TEXT_MUTED, font=("Segoe UI", 9)).pack(side=tk.LEFT, padx=(0, 4))
+        search = tk.Entry(bar, textvariable=self.search_var, bg=BG_INPUT, fg=TEXT_MAIN, insertbackground=TEXT_MAIN,
+                          bd=0, highlightthickness=1, highlightbackground=BORDER_COLOR, highlightcolor=ACCENT,
+                          font=("Segoe UI", 9), width=20)
+        search.pack(side=tk.LEFT, ipady=3)
+        search.bind("<KeyRelease>", lambda _event: self.apply_filters())
+
+        actions = tk.Frame(self.dialog, bg=BG_DARK)
+        actions.pack(fill=tk.X, padx=12, pady=(0, 6))
+        for text, command in (("Reload", self.reload), ("Save as TXT", self.save_as_txt)):
+            tk.Button(actions, text=text, command=command, bg=BG_PANEL, fg=TEXT_MAIN, activebackground=BG_INPUT,
+                      activeforeground=TEXT_MAIN, font=("Segoe UI", 9, "bold"), bd=0, relief="flat",
+                      padx=12, pady=5, cursor="hand2").pack(side=tk.LEFT, padx=(0, 8))
+        self.count_label = tk.Label(actions, text="", bg=BG_DARK, fg=TEXT_MUTED, font=("Segoe UI", 9))
+        self.count_label.pack(side=tk.LEFT)
+
+        body = tk.Frame(self.dialog, bg=BORDER_COLOR, highlightbackground=BORDER_COLOR, highlightthickness=1)
+        body.pack(fill=tk.BOTH, expand=True, padx=12, pady=(0, 12))
+        self.text = tk.Text(body, bg=BG_PANEL, fg=TEXT_MAIN, font=("Consolas", 9), wrap=tk.NONE, bd=0,
+                            highlightthickness=0, state=tk.DISABLED)
+        vertical = ttk.Scrollbar(body, orient=tk.VERTICAL, command=self.text.yview)
+        horizontal = ttk.Scrollbar(self.dialog, orient=tk.HORIZONTAL, command=self.text.xview)
+        self.text.config(yscrollcommand=vertical.set, xscrollcommand=horizontal.set)
+        vertical.pack(side=tk.RIGHT, fill=tk.Y)
+        self.text.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
+        horizontal.pack(fill=tk.X, padx=12, pady=(0, 8))
+        self.reload()
+
+    def reload(self):
+        self.lines = bot_logs.read_log_lines(self.folder)
+        self.feature_box.config(values=["All"] + bot_logs.features_in(self.lines))
+        self.account_box.config(values=["All"] + [str(number) for number in bot_logs.accounts_in(self.lines)])
+        self.apply_filters()
+
+    def apply_filters(self):
+        self.shown = bot_logs.filter_lines(
+            self.lines, level=self.level_var.get(), feature=self.feature_var.get(),
+            account=self.account_var.get(), search=self.search_var.get())
+        self.text.config(state=tk.NORMAL)
+        self.text.delete("1.0", tk.END)
+        self.text.insert(tk.END, bot_logs.export_text(self.shown))
+        self.text.config(state=tk.DISABLED)
+        self.text.see(tk.END)
+        self.count_label.config(text="{} of {} lines".format(len(self.shown), len(self.lines)))
+
+    def save_as_txt(self):
+        if not self.shown:
+            messagebox.showinfo("Save as TXT", "There are no lines to save with these filters.", parent=self.dialog)
+            return
+        path = filedialog.asksaveasfilename(
+            parent=self.dialog, title="Save logs as TXT", defaultextension=".txt",
+            initialfile=bot_logs.export_file_name(), filetypes=[("Text files", "*.txt")])
+        if not path:
+            return
+        if bot_logs.save_export(path, self.shown):
+            messagebox.showinfo("Save as TXT", "Saved {} lines to:\n{}".format(len(self.shown), path), parent=self.dialog)
+        else:
+            messagebox.showerror("Save as TXT", "Could not write the file:\n{}".format(path), parent=self.dialog)
+
 
 class PresetEditor:
     """Local preset editor.
@@ -3132,6 +3226,11 @@ class PresetEditor:
             bg_color=BG_PANEL, fg_color=TEXT_MAIN, hover_bg=BG_INPUT
         ).pack(side=tk.LEFT, padx=(0, 10))
 
+        self.create_flat_button(
+            self.btn_frame, "📄 Logs", self.open_logs,
+            bg_color=BG_PANEL, fg_color=TEXT_MAIN, hover_bg=BG_INPUT
+        ).pack(side=tk.LEFT, padx=(0, 10))
+
         self.run_status_label = tk.Label(self.btn_frame, text="Not running", bg=BG_DARK, fg=TEXT_MUTED, font=("Segoe UI", 9))
         self.run_status_label.pack(side=tk.LEFT, padx=(0, 10))
 
@@ -4409,6 +4508,9 @@ class PresetEditor:
             self.run_status_label.configure(text=f"Stopped: {preset_name} (exit {exit_code})", fg=COLOR_DANGER)
         if exit_code != 0:
             messagebox.showerror("Bot Stopped", f"'{preset_name}' exited with code {exit_code}. Check the logs folder for details.")
+
+    def open_logs(self):
+        LogViewerDialog(self.root, os.path.join(get_base_path(), bot_logs.LOGS_FOLDER_NAME))
 
     def stop_bot(self):
         if not self.current_preset:

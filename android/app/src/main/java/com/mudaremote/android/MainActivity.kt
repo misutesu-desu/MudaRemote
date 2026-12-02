@@ -113,6 +113,12 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    // "" shows every line; "| ERROR |" or "| claim" shows the lines of one level or feature.
+    private var logFilter = ""
+    private val logSaver = registerForActivityResult(ActivityResultContracts.CreateDocument("text/plain")) { uri ->
+        uri?.let { saveLogsTo(it) }
+    }
+
     private val presetsPicker = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         uri?.let { importPresets(it) }
     }
@@ -812,6 +818,8 @@ class MainActivity : ComponentActivity() {
             setPadding(0, UiTheme.dp(this@MainActivity, 6), 0, 0)
         }
         toolRow.addView(createGitHubSmallBtn("📋 Raw logs") { _ -> copyLogsToClipboard() })
+        toolRow.addView(createGitHubSmallBtn("🔎 Filter") { _ -> showLogFilterDialog() })
+        toolRow.addView(createGitHubSmallBtn("💾 Save as TXT") { _ -> logSaver.launch("MudaRemote-logs.txt") })
         toolRow.addView(createGitHubSmallBtn("🗑️ Clear logs") { _ -> clearRuntimeLogs() })
         val scrollToggleBtn = createGitHubSmallBtn("📜 Auto-scroll: on") { btn ->
             isAutoScrollEnabled = !isAutoScrollEnabled
@@ -1765,8 +1773,7 @@ class MainActivity : ComponentActivity() {
         result
     }.getOrDefault("")
 
-    private fun formatSessionLogs(raw: String): String {
-        if (raw.isBlank()) return ""
+    private fun logEntries(raw: String): List<List<String>> {
         val entries = mutableListOf<MutableList<String>>()
         LOG_ANSI_REGEX.replace(raw, "").replace("\r", "").lineSequence().forEach { line ->
             if (line.isBlank()) return@forEach
@@ -1776,9 +1783,35 @@ class MainActivity : ComponentActivity() {
                 entries.last().add(line)
             }
         }
-        return entries.takeLast(200).asReversed().joinToString("\n\n") { entry ->
+        return if (logFilter.isEmpty()) entries else entries.filter { it.first().contains(logFilter) }
+    }
+
+    private fun formatSessionLogs(raw: String): String {
+        if (raw.isBlank()) return ""
+        return logEntries(raw).takeLast(200).asReversed().joinToString("\n\n") { entry ->
             entry.joinToString("\n")
         }
+    }
+
+    private fun showLogFilterDialog() {
+        val labels = arrayOf("All", "Errors", "Warnings", "Rolls", "Claims", "Kakera", "Spheres", "Perk 10", "Fast setup", "Key limit", "Manual", "Connection")
+        val filters = arrayOf("", "| ERROR |", "| WARN |", "| roll", "| claim", "| kakera", "| spheres", "| perk10", "| fast_setup", "| key_limit", "| manual", "| connection")
+        AlertDialog.Builder(this)
+            .setTitle("Show only")
+            .setItems(labels) { _, which ->
+                logFilter = filters[which]
+                displayedLogText = ""
+                refreshLogs()
+            }
+            .show()
+    }
+
+    // The lines the filter keeps, oldest first, as the files hold them.
+    private fun saveLogsTo(uri: Uri) {
+        val text = logEntries(readSessionLog()).joinToString("\n") { it.joinToString("\n") }
+        runCatching {
+            contentResolver.openOutputStream(uri)?.use { it.write((text + "\n").toByteArray(Charsets.UTF_8)) }
+        }.onSuccess { toast("Logs saved") }.onFailure { toast("Could not save the logs") }
     }
 
     // =========================================================================
@@ -2413,6 +2446,6 @@ class MainActivity : ComponentActivity() {
 
     private companion object {
         val LOG_ANSI_REGEX = Regex("\u001B\\[[;\\d]*m")
-        val LOG_ENTRY_START = Regex("^\\[(?:\\d{4}-\\d{2}-\\d{2}|INFO|ERROR|WARN|CHECK|RESET|CLAIM|KAKERA|UPDATER|ANDROID|DEBUG)")
+        val LOG_ENTRY_START = Regex("^(?:\\[(?:\\d{4}-\\d{2}-\\d{2}|INFO|ERROR|WARN|CHECK|RESET|CLAIM|KAKERA|UPDATER|ANDROID|DEBUG)|\\d{4}-\\d{2}-\\d{2} \\d{2}:\\d{2}:\\d{2} \\|)")
     }
 }

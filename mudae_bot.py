@@ -370,6 +370,7 @@ from mudae_core.perk_upgrade import Perk10Settings, PerkUpgrader, sphere_games_p
 from mudae_core import manual_commands as _manual
 from mudae_core.memory_diag import install_interaction_limit, memory_report, release_free_memory
 from mudae_core.key_limit import AREA_OTHER, key_limit_blocks, key_limit_pause_line
+from mudae_core.logs import action_summary, build_line as build_log_line
 from mudae_core.totals import KAKERA as TOTAL_KAKERA, SPHERES as TOTAL_SPHERES, SOURCE_MANUAL
 
 from discord.state import ConnectionState as _DiscordConnectionState
@@ -560,15 +561,12 @@ class BotLogger:
     # One file per preset for each run, kept whole: logs/<preset>-<start time>_log.txt
     _log_dir_name = "logs"
     _session_log_paths = {}
+    # The preset's own tokens: removed from every line next to the token pattern.
+    _known_secrets = set()
     COLORS = {
         "INFO": "\033[94m", "CLAIM": "\033[92m", "KAKERA": "\033[93m",
         "ERROR": "\033[91m", "CHECK": "\033[95m", "RESET": "\033[36m",
         "WARN": "\033[33m", "ENDC": "\033[0m"
-    }
-    PREFIXES = {
-        "INFO":   "ℹ️  [INFO]   ", "CLAIM":  "💖 [CLAIM]  ", "KAKERA": "💎 [KAKERA] ",
-        "ERROR":  "❌ [ERROR]  ", "CHECK":  "🔍 [CHECK]  ", "RESET":  "🔄 [RESET]  ",
-        "WARN":   "⚠️  [WARN]   "
     }
     DEBUG_CATEGORY_PATTERNS = {
         "claim": ("claim", "wishlist", "wish", "divorce", "$rt", "forcedivorce"),
@@ -606,6 +604,11 @@ class BotLogger:
         return path
 
     @classmethod
+    def register_secrets(cls, *values):
+        with cls._file_lock:
+            cls._known_secrets.update(str(value) for value in values if value and len(str(value)) >= 6)
+
+    @classmethod
     def log(cls, message, preset_name="MudaRemote", log_type="INFO", client=None):
         original_log_type = str(log_type or "INFO").upper()
         if original_log_type == "DEBUG" and not getattr(client, 'debug_mode', False):
@@ -618,13 +621,14 @@ class BotLogger:
         log_type_upper = original_log_type
         msg_clean = re.sub(r"^\[[^\]]+\]\s*", "", message)
         if log_type_upper == "DEBUG":
-            msg_clean = f"[DEBUG] {msg_clean}"
             log_type_upper = "INFO"
 
-        timestamp = datetime.datetime.now().strftime('%Y-%m-%d %H:%M:%S')
-        preset_aligned = f"[{preset_name[:12]:<12}]"
-        prefix = cls.PREFIXES.get(log_type_upper, "ℹ️  [INFO]   ")
-        formatted = f"[{timestamp}] {preset_aligned} {prefix} {msg_clean}"
+        # One line shape for the console, the preset's log file and the
+        # webhook: tokens and long ids removed, the feature worked out from
+        # the wording (mudae_core.logs).
+        with cls._file_lock:
+            secrets = tuple(cls._known_secrets)
+        formatted = build_log_line(datetime.datetime.now(), preset_name, original_log_type, msg_clean, secrets)
 
         color_code = cls.COLORS.get(log_type_upper, cls.COLORS["INFO"])
         console_line = console_text(f"{color_code}{formatted}{cls.COLORS['ENDC']}")
@@ -1289,6 +1293,7 @@ def run_bot(preset_name, preset_data, log_function=print_log):
     # uses BotLogger's console/file/webhook behavior; concurrent accounts cannot
     # change one another's logging policy.
     BotLogger = globals()["BotLogger"]
+    BotLogger.register_secrets(preset_data.get("token"), *(preset_data.get("tokens") or ()))
     if preset_data.get("_runtime_mode"):
         secret = str(preset_data.get("token") or "")
         other_secrets = [str(value) for value in (preset_data.get("tokens") or ()) if value]
@@ -2636,6 +2641,7 @@ def run_bot(preset_name, preset_data, log_function=print_log):
         ("accepted", None) when nothing objects in time.
         """
         message_id = getattr(sent, "id", None)
+        client._dk_last_reply = ""
         if message_id is None:
             return "accepted", None
         if message_id in client._recent_mudae_command_rejections:
@@ -2675,6 +2681,7 @@ def run_bot(preset_name, preset_data, log_function=print_log):
         if getattr(getattr(message, "channel", None), "id", None) != channel_id:
             return
         text = str(getattr(message, "content", "") or "").casefold()
+        client._dk_last_reply = text
         if "dky" in text:
             power = re.search(r"\((\d+)\s*%\)", text)
             waiter.set_result(("prompt", int(power.group(1)) if power else None))
@@ -5466,6 +5473,9 @@ def run_bot(preset_name, preset_data, log_function=print_log):
                             if not dk_message:
                                 return
                             dk_answer, reported_power = await dk_reply(dk_message, cmd_channel)
+                            BotLogger.log(
+                                action_summary(f"{client.mudae_prefix}dk", dk_answer, getattr(client, "_dk_last_reply", "")),
+                                preset_name, "INFO")
                             if dk_answer == "prompt" and scheduled_window is not None:
                                 # A scheduled $dk is wanted now whatever the power is.
                                 if not await guarded_send(cmd_channel, "y"):
