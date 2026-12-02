@@ -362,7 +362,7 @@ class SmartWiring(unittest.TestCase):
     def test_bot_hooks(self):
         source = (ROOT / "mudae_bot.py").read_text(encoding="utf-8")
         offer = source[source.index("async def offer_own_roll_to_main"):]
-        self.assertLess(offer.index("return await smart_share_own_roll(message)"),
+        self.assertLess(offer.index("return await smart_share_own_roll(message, background=background)"),
                         offer.index("_alt_claim.main_should_be_asked("))
         to_alts = source[source.index("async def offer_own_roll_to_alts"):source.index("async def offer_leftover_rolls_to_alts")]
         self.assertLess(to_alts.index("smart_share_own_roll(message)"), to_alts.index("main_roll_verdict_for_alts(message)"))
@@ -374,7 +374,7 @@ class SmartWiring(unittest.TestCase):
         self.assertIn("start_alt_roll_judge(", smart, "the existing judge and claim helper: no second system")
         self.assertIn("deadline=open_roll_deadline(message)", smart)
         self.assertNotIn("claim_character(", smart)
-        self.assertIn("client._alt_claim_link.roll_interest = roll_interest_here", source)
+        self.assertIn("client._account_link.roll_interest = roll_interest_here", source)
         self.assertIn("smart_mode_on()", source[source.index("def alt_handoff_on"):][:400])
 
 

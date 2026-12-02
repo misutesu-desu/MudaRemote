@@ -26,14 +26,14 @@ def links_for(profile, name="Farm"):
     links = []
     for account_name, data in prepare_active_presets([name], {name: profile}):
         client = SimpleNamespace(target_channel_id=data.get("channel_id"))
-        links.append(mudae_bot._ProfileAccountLink(client, account_name, data))
+        links.append(mudae_bot._AccountLink(client, account_name, data))
     return links
 
 
 class LinkTests(unittest.TestCase):
     def test_first_token_is_the_main_and_extra_tokens_are_alts_in_order(self):
         main, alt_a, alt_b = links_for(PROFILE)
-        self.assertEqual({main.profile, alt_a.profile, alt_b.profile}, {"Farm"})
+        self.assertEqual({main.group, alt_a.group, alt_b.group}, {"Farm"})
         self.assertEqual([link.account_index for link in (main, alt_a, alt_b)], [1, 2, 3])
         self.assertEqual([link.label for link in (main, alt_a, alt_b)], ["the main", "alt 1", "alt 2"])
         self.assertEqual(len({main.key, alt_a.key, alt_b.key}), 3)
@@ -165,7 +165,7 @@ class RuntimeHandOff(unittest.IsolatedAsyncioTestCase):
             bot.claim_right_available = claim
             bot.rt_available = False
             bot.command_pacer.minimum_delay = bot.command_pacer.maximum_delay = 0
-            mudae_bot._profile_accounts.register(bot._alt_claim_link)
+            mudae_bot._profile_accounts.register(bot._account_link)
         return main, alt
 
     def mudae_confirms(self, button, name, *bots):

@@ -514,13 +514,13 @@ class SettingsWiring(unittest.TestCase):
 
     def test_no_alts_profile_never_offers(self):
         accounts = arc.ProfileAccounts()
-        single = SimpleNamespace(profile="Solo", key="Solo#1", account_index=1)
+        single = SimpleNamespace(group="Solo", key="Solo#1", account_index=1)
         accounts.register(single)
         self.assertEqual(accounts.siblings(single), [], "a one-token profile has nobody to offer to")
         self.assertIsNone(accounts.main_of(single))
-        main = SimpleNamespace(profile="Farm", key="Farm#1", account_index=1)
-        alt2 = SimpleNamespace(profile="Farm", key="Farm#3", account_index=3)
-        alt1 = SimpleNamespace(profile="Farm", key="Farm#2", account_index=2)
+        main = SimpleNamespace(group="Farm", key="Farm#1", account_index=1)
+        alt2 = SimpleNamespace(group="Farm", key="Farm#3", account_index=3)
+        alt1 = SimpleNamespace(group="Farm", key="Farm#2", account_index=2)
         for link in (alt2, main, alt1):
             accounts.register(link)
         self.assertEqual(accounts.accounts("Farm"), [main, alt1, alt2], "the main first, then the alts in order")
@@ -532,7 +532,7 @@ class SettingsWiring(unittest.TestCase):
 
     def test_bot_wiring(self):
         source = (ROOT / "mudae_bot.py").read_text(encoding="utf-8")
-        hook = source.index("await offer_own_roll_to_main(message, character_roll_origin)")
+        hook = source.index("await offer_own_roll_to_main(message, character_roll_origin,")
         # Before Main Account Sync and every claim path of the roll.
         self.assertLess(hook, source.index("Main Account Sync (wished by Main)"))
         self.assertLess(hook, source.index("Free Claim: green claim button detected"))
@@ -545,14 +545,15 @@ class SettingsWiring(unittest.TestCase):
         self.assertIn("snipe_delay_wait(client.snipe_delay)", judge)
         self.assertIn("_claim_coordinator.mark_completed(message_id)", judge)
         self.assertNotIn("guarded_send", judge)
-        self.assertIn("_alt_roll_board.blocks_claim(msg.id, _alt_claim_key(client))", source)
+        self.assertIn("_alt_roll_board.blocks_claim(msg.id, _account_link_key(client))", source)
         # The mirror uses the same judge (roles swapped) and only the main's own rolls.
         self.assertLess(hook, source.index("await offer_own_roll_to_alts(message, character_roll_origin)"))
         self.assertIn("start_alt_roll_judge(\n                    m.id, m.channel.id, \"the main\", c, trusted_why=w)", source)
-        self.assertEqual(source.count("own_rolls=False"), 1, "a roll offered again is never offered on as a leftover")
+        # A roll offered again (and a key-mode roll handled after its offer) is never offered on as a leftover.
+        self.assertEqual(source.count("own_rolls=False"), 3)
         # Every running account is registered with its profile and leaves it when it stops.
-        self.assertIn("_profile_accounts.register(client._alt_claim_link)", source)
-        self.assertEqual(source.count("_profile_accounts.unregister(client._alt_claim_link)"), 2)
+        self.assertIn("_profile_accounts.register(client._account_link)", source)
+        self.assertEqual(source.count("_profile_accounts.unregister(client._account_link)"), 2)
 
     def test_editor_and_android_schema(self):
         editor = (ROOT / "mudae_preset_editor.py").read_text(encoding="utf-8")

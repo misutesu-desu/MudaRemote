@@ -216,7 +216,7 @@ def is_value_reason(why):
 
 def claim_blocker(*, ready=True, paused=False, key_limited=False, maintenance=False,
                   inactive_hour=False, claim_available=True, key_mode_kakera_only=False,
-                  claiming=False, rolling=False, lurking=False, why=""):
+                  claiming=False, rolling=False, judging_sides=False, lurking=False, why=""):
     """Why the main cannot take a wanted card now, or None.
 
     Never spends $rt (it would send a command): only the normal claim counts.
@@ -241,6 +241,8 @@ def claim_blocker(*, ready=True, paused=False, key_limited=False, maintenance=Fa
         return "is busy claiming"
     if rolling:
         return "is rolling its own batch"
+    if judging_sides:
+        return "is judging a side's rolls"
     if lurking and is_value_reason(why):
         return "waits for its claim hour (Lurker)"
     return None
@@ -630,7 +632,7 @@ def claim_deadline(appeared_at, window=CLAIM_WINDOW_SECONDS, margin=CLAIM_SAFETY
 class ProfileAccounts:
     """The running accounts of every profile in this process, by profile name.
 
-    Each running account registers one link object with ``profile`` (the
+    Each running account registers one link object with ``group`` (the
     profile name), ``key`` (unique per running account) and ``account_index``
     (1 = the main). Thread-safe: accounts run on their own event loops."""
 
@@ -651,12 +653,12 @@ class ProfileAccounts:
     def accounts(self, profile):
         """Every running account of ``profile``: the main first, then the alts in order."""
         with self._lock:
-            found = [link for link in self._links if link.profile == profile]
+            found = [link for link in self._links if link.group == profile]
         return sorted(found, key=lambda link: _int(getattr(link, "account_index", 1)) or 1)
 
     def siblings(self, link):
         """The other running accounts of ``link``'s profile, the main first."""
-        return [other for other in self.accounts(link.profile) if other is not link and other.key != link.key]
+        return [other for other in self.accounts(link.group) if other is not link and other.key != link.key]
 
     def main_of(self, link):
         """The running main of ``link``'s profile (never ``link`` itself), or None."""
