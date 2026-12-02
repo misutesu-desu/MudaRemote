@@ -606,6 +606,22 @@ DEFAULTS = {
     "perk10_daily_cap": 3,
     "perk10_amount": 0,
     "perk10_now_round": 0,
+    "auto_give_kakera": False,
+    "give_kakera_threshold": 45000,
+    "give_kakera_amount_mode": "everything",
+    "give_kakera_daily_cap": 3,
+    "auto_give_spheres": False,
+    "sphere_give_interval_min": 30,
+    "spheres_keep": 0,
+    "auto_give_harem": False,
+    "harem_give_trigger": "pages",
+    "harem_give_pages": 2,
+    "harem_give_characters": 150,
+    "harem_give_value": 100000,
+    "harem_give_pages_text": "",
+    "harem_keep_first_pages": 0,
+    "harem_check_hours": 6,
+    "harem_give_daily_cap": 1,
     "roll_speed": 0.4,
     "snipe_delay": 2,
     "series_snipe_delay": 3,
@@ -3056,6 +3072,83 @@ class PresetEditor:
             bg_color=BG_PANEL, fg_color=TEXT_MAIN, hover_bg=BG_INPUT,
         ).pack(anchor=tk.W)
         self._register_settings_widget(perk10_frame.content, perk10_button_row, "Upgrade perk 10 now", "perk10_now_round")
+        give_frame = CollapsibleLabelFrame(power_frame.content, text="Give to the main account", start_open=False)
+        give_frame.pack(fill=tk.X, pady=(5, 10))
+        self.add_checkbox(
+            give_frame.content, "auto_give_kakera",
+            "Give kakera to the main account automatically ($givek)",
+            description="Gives to the Main Account ID below once the kakera from $tu reaches the amount, "
+                        "and answers Y only when Mudae asks about that amount. Does nothing on the main account itself.",
+        )
+        self.add_number_field(
+            give_frame.content, "give_kakera_threshold", "Give kakera when it reaches", 45000,
+            description="Start a kakera give once this account has at least this much kakera.",
+        )
+        self.add_choice_field(
+            give_frame.content, "give_kakera_amount_mode", "Kakera to give", {
+                "everything": "All of it",
+                "amount": "Only the amount above",
+            },
+        )
+        self.add_number_field(
+            give_frame.content, "give_kakera_daily_cap", "Daily kakera give limit", 3,
+            description="Give kakera at most this many times per day.",
+        )
+        self.add_checkbox(
+            give_frame.content, "auto_give_spheres",
+            "Give spheres to the main account automatically ($givesp)",
+            description="After the sphere games are played, gives every sphere above the amount to keep, then answers Y. "
+                        "Off for an account that upgrades perk 10 itself.",
+        )
+        self.add_number_field(
+            give_frame.content, "sphere_give_interval_min", "Minutes between sphere gives", 30,
+            description="Give spheres at most once in this many minutes.",
+        )
+        self.add_number_field(
+            give_frame.content, "spheres_keep", "Spheres to keep", 0,
+            description="Keep this many spheres on this account and give the rest.",
+        )
+        self.add_checkbox(
+            give_frame.content, "auto_give_harem",
+            "Give the harem to the main account automatically ($give)",
+            description="Once the harem reaches the minimum, sends $give and every page to the Main Account ID; "
+                        "the main account answers Y itself, so it must run in this app too.",
+        )
+        self.add_choice_field(
+            give_frame.content, "harem_give_trigger", "Give the harem when it reaches", {
+                "pages": "A number of pages ($mm)",
+                "characters": "A number of characters ($mmi)",
+                "value": "A harem value ($mmrk)",
+            },
+        )
+        self.add_number_field(
+            give_frame.content, "harem_give_pages", "Minimum harem pages", 2,
+            description="Used when the harem give starts by pages.",
+        )
+        self.add_number_field(
+            give_frame.content, "harem_give_characters", "Minimum harem characters", 150,
+            description="Used when the harem give starts by characters.",
+        )
+        self.add_number_field(
+            give_frame.content, "harem_give_value", "Minimum harem value", 100000,
+            description="Used when the harem give starts by harem value.",
+        )
+        self.add_text_field(
+            give_frame.content, "harem_give_pages_text", "Pages to give (empty = all pages)",
+            description="Empty gives every page. 3 gives the first 3 pages; 1-3 or 2 4 5 gives those pages.",
+        )
+        self.add_number_field(
+            give_frame.content, "harem_keep_first_pages", "Keep the first pages", 0,
+            description="Never give the first N pages of the harem.",
+        )
+        self.add_number_field(
+            give_frame.content, "harem_check_hours", "Check the harem every N hours", 6,
+            description="The harem is also checked after each claim.",
+        )
+        self.add_number_field(
+            give_frame.content, "harem_give_daily_cap", "Daily harem give limit", 1,
+            description="Give the harem at most this many times per day.",
+        )
         self.add_checkbox(power_frame.content, "dk_power_management", "Smart Power Refill (Auto-use $dk when low on energy)")
         self.add_text_field(
             power_frame.content, "dk_schedule_time",
@@ -3085,7 +3178,13 @@ class PresetEditor:
         self.add_list_field(power_frame.content, "webhook_log_types", "Webhook Log Types (ERROR, WARN, CLAIM, KAKERA, INFO, CHECK, RESET, DEBUG or ALL)")
 
         # [NEW] Task 6: Main account ID for wishlist syncing
-        self.add_text_field(power_frame.content, "main_account_id", "Main Account ID (Alt accounts will auto-claim wishlist characters rolled by this account)")
+        self.add_text_field(
+            power_frame.content, "main_account_id",
+            "Main Account ID (Alt accounts will auto-claim wishlist characters rolled by this account)",
+            description="The Discord user ID of the main account. The other accounts of this profile also give "
+                        "kakera, spheres and harem pages to it when Give to the main account is on; "
+                        "the main account itself never gives.",
+        )
 
         # [NEW] Task 7: Scheduled roll times
         sched_row = tk.Frame(power_frame.content, bg=BG_DARK)
@@ -3622,6 +3721,9 @@ class PresetEditor:
                     "max_claim_rank", "max_like_rank", "hybrid_panic_instant_claim_min_kakera",
                     "hybrid_panic_instant_claim_max_rank", "oh_unknown_explore_clicks", "sphere_collect_any_last",
                     "perk10_min_spheres", "perk10_max_characters", "perk10_daily_cap", "perk10_amount",
+                    "give_kakera_threshold", "give_kakera_daily_cap", "sphere_give_interval_min", "spheres_keep",
+                    "harem_give_pages", "harem_give_characters", "harem_give_value", "harem_keep_first_pages",
+                    "harem_check_hours", "harem_give_daily_cap", "harem_give_pages_text",
                     "scrap_target_id", "slash_claim_target", "kl_amount", "kl_arlp_every", "scrap_amount",
                     "loot_min_cooldown", "loot_max_cooldown", "slash_claim_limit", "slash_claim_window_minutes"]:
             if key in self.widgets:
@@ -3643,9 +3745,13 @@ class PresetEditor:
             self.widgets["loot_mode"].set(data.get("loot_mode", "off"))
         if "key_limit_pause_scope" in self.widgets:
             self.widgets["key_limit_pause_scope"].set(normalize_scope(data.get("key_limit_pause_scope")))
+        for key in ("give_kakera_amount_mode", "harem_give_trigger"):
+            if key in self.widgets:
+                self.widgets[key].set(data.get(key, DEFAULTS[key]))
 
         # Populate boolean fields
-        for key in ["rolling", "use_slash_rolls", "pause_on_key_limit", "fast_setup", "auto_perk10", "snipe_mode", "snipe_ignore_min_kakera_reset",
+        for key in ["rolling", "use_slash_rolls", "pause_on_key_limit", "fast_setup", "auto_perk10",
+                    "auto_give_kakera", "auto_give_spheres", "auto_give_harem", "snipe_mode", "snipe_ignore_min_kakera_reset",
                     "series_snipe_mode", "series_snipe_only_self_rolls", "kakera_snipe_mode", "kakera_reaction_snipe_mode",
                     "reactive_snipe_on_own_rolls", "key_mode", "only_chaos", "perk_eight_only", "shop_perk_7_only",
                     "auto_free_claim",
@@ -3893,7 +3999,8 @@ class PresetEditor:
 
         # Collect text fields
         # [NEW] Include main_account_id and farm_character in text fields collection
-        for key in ["prefix", "mudae_prefix", "channel_id", "command_channel_id", "forcedivorce_channel_id", "roll_command", "main_account_id", "webhook_url", "scrap_target_id", "slash_claim_target", "dk_schedule_time"]:
+        for key in ["prefix", "mudae_prefix", "channel_id", "command_channel_id", "forcedivorce_channel_id", "roll_command", "main_account_id", "webhook_url", "scrap_target_id", "slash_claim_target", "dk_schedule_time",
+                    "harem_give_pages_text"]:
             if key in self.widgets:
                 value = self.widgets[key].get().strip()
                 # Special handling for channel_id
@@ -3917,13 +4024,19 @@ class PresetEditor:
                     "hybrid_panic_instant_claim_min_kakera", "hybrid_panic_instant_claim_max_rank",
                     "oh_unknown_explore_clicks", "sphere_collect_any_last", "kl_amount", "kl_arlp_every", "scrap_amount",
                     "perk10_min_spheres", "perk10_max_characters", "perk10_daily_cap", "perk10_amount",
+                    "give_kakera_threshold", "give_kakera_daily_cap", "sphere_give_interval_min", "spheres_keep",
+                    "harem_give_pages", "harem_give_characters", "harem_give_value", "harem_keep_first_pages",
+                    "harem_check_hours", "harem_give_daily_cap",
                     "loot_min_cooldown", "loot_max_cooldown", "slash_claim_limit", "slash_claim_window_minutes"]
         for key in numeric_keys:
             if key in self.widgets:
                 value = self.widgets[key].get().strip()
                 if value:
                     try:
-                        if key in {"perk10_min_spheres", "perk10_max_characters", "perk10_daily_cap", "perk10_amount"}:
+                        if key in {"perk10_min_spheres", "perk10_max_characters", "perk10_daily_cap", "perk10_amount",
+                                   "give_kakera_threshold", "give_kakera_daily_cap", "sphere_give_interval_min",
+                                   "spheres_keep", "harem_give_pages", "harem_give_characters", "harem_give_value",
+                                   "harem_keep_first_pages", "harem_check_hours", "harem_give_daily_cap"}:
                             data[key] = int(value.replace(",", ""))
                             continue
                         if key in {"kl_amount", "kl_arlp_every", "scrap_amount", "slash_claim_limit", "slash_claim_window_minutes"}:
@@ -3990,9 +4103,13 @@ class PresetEditor:
             data["loot_mode"] = self.widgets["loot_mode"].get()
         if "key_limit_pause_scope" in self.widgets:
             data["key_limit_pause_scope"] = self.widgets["key_limit_pause_scope"].get()
+        for key in ("give_kakera_amount_mode", "harem_give_trigger"):
+            if key in self.widgets:
+                data[key] = self.widgets[key].get()
 
         # Collect boolean fields
-        for key in ["rolling", "use_slash_rolls", "pause_on_key_limit", "fast_setup", "auto_perk10", "snipe_mode", "snipe_ignore_min_kakera_reset",
+        for key in ["rolling", "use_slash_rolls", "pause_on_key_limit", "fast_setup", "auto_perk10",
+                    "auto_give_kakera", "auto_give_spheres", "auto_give_harem", "snipe_mode", "snipe_ignore_min_kakera_reset",
                     "series_snipe_mode", "series_snipe_only_self_rolls", "kakera_snipe_mode", "kakera_reaction_snipe_mode",
                     "reactive_snipe_on_own_rolls", "key_mode", "only_chaos", "perk_eight_only", "shop_perk_7_only",
                     "auto_free_claim",

@@ -367,6 +367,8 @@ _install_discord_login_fallbacks()
 
 from mudae_core.fast_setup import FastSetup
 from mudae_core.perk_upgrade import Perk10Settings, PerkUpgrader, sphere_games_pending
+from mudae_core.auto_give import AutoGiveSettings, MainAccountGiver
+from mudae_core.harem_give import HaremGiveSettings, HaremGiver, MainPartner, main_receiving
 from mudae_core import manual_commands as _manual
 from mudae_core.memory_diag import install_interaction_limit, memory_report, release_free_memory
 from mudae_core.key_limit import AREA_OTHER, key_limit_blocks, key_limit_pause_line
@@ -1352,6 +1354,14 @@ def run_bot(preset_name, preset_data, log_function=print_log):
     client._perk10_task = None
     client._perk10_last_skip = None
     client._perk10_sphere_status_seen = False
+    client.kakera_giver = None
+    client.sphere_giver = None
+    client.harem_giver = None
+    client._gift_partner = None
+    client._auto_give_task = None
+    client._auto_give_last_skip = {}
+    client._harem_give_task = None
+    client._harem_give_last_skip = None
     client._runtime_mode = bool(preset_data.get("_runtime_mode", False))
     client._runtime_instance_id = preset_data.get("_runtime_instance_id")
 
@@ -1384,6 +1394,14 @@ def run_bot(preset_name, preset_data, log_function=print_log):
                 schedule_perk10("settings changed")
             if "perk10_now_round" in changed and client.perk10_now_round > previous_perk10_now_round:
                 client.loop.create_task(run_perk10_now())
+            if changed.intersection(("main_account_id", "auto_perk10", "auto_give_kakera", "give_kakera_threshold",
+                                     "give_kakera_amount_mode", "give_kakera_daily_cap", "auto_give_spheres",
+                                     "sphere_give_interval_min", "spheres_keep")):
+                schedule_auto_give("settings changed")
+            if changed.intersection(("main_account_id", "auto_give_harem", "harem_give_trigger", "harem_give_pages",
+                                     "harem_give_characters", "harem_give_value", "harem_check_hours",
+                                     "harem_give_daily_cap")):
+                schedule_harem_give("settings changed")
             wake_status_loop()
         return changed
 
@@ -3596,6 +3614,20 @@ def run_bot(preset_name, preset_data, log_function=print_log):
                 log=log_perk10,
             )
             client.loop.create_task(perk10_schedule_task())
+            client.kakera_giver, client.sphere_giver = (
+                MainAccountGiver(kind, key=str(user_id), store=_get_account_state_store(),
+                                 send=guarded_send, wait=active_delay, log=log_give)
+                for kind in (TOTAL_KAKERA, TOTAL_SPHERES)
+            )
+            client.harem_giver = HaremGiver(
+                key=str(user_id), store=_get_account_state_store(),
+                send=guarded_send, click=guarded_click, wait=active_delay, log=log_give,
+            )
+            client._gift_partner = MainPartner(
+                user_id=user_id, name=getattr(client.user, "name", ""), loop=client.loop,
+                answer=answer_as_main, busy_reason=lambda: give_busy_reason(receiving_ok=True),
+            )
+            client.loop.create_task(give_schedule_task())
 
         if client.rolling_enabled:
             if not client.skip_initial_commands:
@@ -4921,6 +4953,8 @@ def run_bot(preset_name, preset_data, log_function=print_log):
         parsed = totals.apply_tu(tu_content)
         if (parsed.kakera, parsed.spheres) != before:
             BotLogger.log(f"Totals: {totals.describe()} (from $tu)", preset_name, "INFO")
+        if client.auto_give_kakera and parsed.kakera is not None:
+            schedule_auto_give("$tu")
 
     async def check_status(client, channel, mudae_prefix, proceed_to_rolls: bool = True, scheduler_cycle_id=None):
         request_hourly_status_refresh()
@@ -5544,6 +5578,7 @@ def run_bot(preset_name, preset_data, log_function=print_log):
                 client._perk10_sphere_status_seen = True
                 await client.sphere_runtime.run_available_sphere_games(cmd_channel, sphere_status)
                 schedule_perk10("$tu")
+                schedule_auto_give("$tu")
             elif any_sphere_game_enabled(client):
                 BotLogger.log(
                     "Auto sphere games are enabled but sphere-game stocks are missing from $tu.",
@@ -6409,6 +6444,11 @@ def run_bot(preset_name, preset_data, log_function=print_log):
             BotLogger.log("Own roll batch deferred: a perk-10 upgrade is in progress.", preset_name, "DEBUG", client)
             mark_status_dirty(client, {"rolls"}, reason="perk10-busy")
             return
+        give_in_progress = give_flow_busy_reason()
+        if give_in_progress:
+            BotLogger.log(f"Own roll batch deferred: {give_in_progress}.", preset_name, "DEBUG", client)
+            mark_status_dirty(client, {"rolls"}, reason="give-busy")
+            return
         client.interrupt_rolling = False
         client._roll_interrupt_reason = None
         if channel.id != client.target_channel_id:
@@ -7037,6 +7077,7 @@ def run_bot(preset_name, preset_data, log_function=print_log):
         is_snipe_action = pending["is_snipe_action"]
         lbl = "Snipe Verification" if is_snipe_action else "Claim Verification"
         BotLogger.log(f"{lbl}: SUCCESS! We got {char_name}. ({verification_source})", preset_name, "CLAIM")
+        check_harem_after_claim()
 
         now = datetime.datetime.now(timezone.utc)
         if consumes_claim:
@@ -8492,7 +8533,8 @@ def run_bot(preset_name, preset_data, log_function=print_log):
                                     status_seen=client._perk10_sphere_status_seen)
 
     def perk10_busy_reason():
-        return manual_busy_reason() or ("rolling or claiming" if claim_critical_work_pending() else None)
+        return (manual_busy_reason() or ("rolling or claiming" if claim_critical_work_pending() else None)
+                or give_flow_busy_reason(skip=client.perk_upgrader))
 
     def auto_perk10_busy_reason():
         # Checked again between commands and right before Y: turning the switch off stops a running pass.
@@ -8588,6 +8630,182 @@ def run_bot(preset_name, preset_data, log_function=print_log):
                     return
                 await asyncio.sleep(60.0)
 
+    # ------------------------------------------------------------------
+    # Gives to the main account ($givek / $givesp / $give). The flows live in
+    # mudae_core.auto_give and mudae_core.harem_give; this only wires them.
+    # ------------------------------------------------------------------
+    def log_give(message, level):
+        detail = message.encode("ascii", "backslashreplace").decode("ascii")
+        BotLogger.log(detail, preset_name, level, client)
+
+    def auto_give_settings():
+        return AutoGiveSettings(
+            give_kakera=client.auto_give_kakera, kakera_threshold=client.give_kakera_threshold,
+            kakera_mode=client.give_kakera_amount_mode, kakera_daily_cap=client.give_kakera_daily_cap,
+            give_spheres=client.auto_give_spheres, sphere_interval_min=client.sphere_give_interval_min,
+            spheres_keep=client.spheres_keep, perk10_on=client.auto_perk10,
+        )
+
+    def harem_give_settings():
+        return HaremGiveSettings.from_preset({
+            "auto_give_harem": client.auto_give_harem,
+            "harem_give_trigger": client.harem_give_trigger,
+            "harem_give_pages": client.harem_give_pages,
+            "harem_give_characters": client.harem_give_characters,
+            "harem_give_value": client.harem_give_value,
+            "harem_give_pages_text": client.harem_give_pages_text,
+            "harem_keep_first_pages": client.harem_keep_first_pages,
+            "harem_check_hours": client.harem_check_hours,
+            "harem_give_daily_cap": client.harem_give_daily_cap,
+        })
+
+    def give_flow_busy_reason(skip=None, receiving_ok=False):
+        """Another question-and-answer flow of this account is running (one at a time)."""
+        flows = (
+            (client.perk_upgrader, "a perk-10 upgrade is in progress"),
+            (client.kakera_giver, "a kakera give is in progress"),
+            (client.sphere_giver, "a sphere give is in progress"),
+            (client.harem_giver, "a harem give is in progress"),
+        )
+        for flow, reason in flows:
+            if flow is not None and flow is not skip and flow.active:
+                return reason
+        user_id = getattr(client.user, "id", None)
+        if not receiving_ok and user_id is not None and main_receiving(user_id):
+            return "an alt account is giving harem pages to this account"
+        return None
+
+    def give_busy_reason(skip=None, receiving_ok=False):
+        if client.is_paused:
+            return "paused"
+        reason = manual_busy_reason() or ("rolling or claiming" if claim_critical_work_pending() else None)
+        if reason:
+            return reason
+        lock = client._sphere_game_lock
+        if getattr(client, "_sphere_games_running", False) or (lock is not None and lock.locked()):
+            return "a sphere game is being played"
+        if client.tu_lock is not None and client.tu_lock.locked():
+            return "reading $tu"
+        return give_flow_busy_reason(skip=skip, receiving_ok=receiving_ok)
+
+    def schedule_auto_give(reason):
+        if not (client.auto_give_kakera or client.auto_give_spheres):
+            return
+        if client.kakera_giver is None or client._auto_give_task is not None:
+            return
+        client._auto_give_task = client.loop.create_task(run_auto_give(reason))
+
+    async def run_auto_give(reason):
+        try:
+            waited = 0.0
+            while give_busy_reason() is not None and waited < 180.0:
+                if not await active_delay(3.0):
+                    return
+                waited += 3.0
+            if not await active_delay(2.0 + random.uniform(0.2, 1.0)):
+                return
+            channel = await _resolve_administrative_command_channel()
+            if channel is None:
+                return
+            # Kakera first, then spheres; one give at a time. Never sends $tu.
+            for giver in (client.kakera_giver, client.sphere_giver):
+                outcome = await giver.maybe_give(
+                    channel, auto_give_settings(), own_id=str(client.user.id), own_names=own_display_names(),
+                    main_id=client.main_account_id, totals=client.account_totals, prefix=client.mudae_prefix,
+                    games=perk10_games_reason, busy=lambda giver=giver: give_busy_reason(skip=giver),
+                )
+                if outcome.status == "skipped":
+                    if outcome.reason not in ("off", client._auto_give_last_skip.get(giver.kind)):
+                        log_give(f"{giver.label} waits: {outcome.reason} ({reason}).", "DEBUG")
+                    client._auto_give_last_skip[giver.kind] = outcome.reason
+                    continue
+                client._auto_give_last_skip.pop(giver.kind, None)
+                BotLogger.log(f"Totals: {client.account_totals.describe()} (after the give)", preset_name, "INFO")
+                wake_status_loop()
+        except asyncio.CancelledError:
+            raise
+        except Exception as error:
+            log_give(f"Give to the main account error: {error}", "ERROR")
+        finally:
+            client._auto_give_task = None
+
+    def find_main_partner():
+        """The running main account of this profile (Main Account ID), when it runs in this app."""
+        main_id = str(client.main_account_id or "").strip()
+        if not main_id:
+            return None
+        with _active_clients_lock:
+            running = list(_active_clients)
+        for other in running:
+            partner = getattr(other, "_gift_partner", None)
+            if other is not client and partner is not None and partner.user_id == main_id:
+                return partner if partner.ready() else None
+        return None
+
+    async def answer_as_main(channel_id, text):
+        """As the main account: answer an alt's $give question (runs on this account's own loop)."""
+        channel = client.get_channel(int(channel_id))
+        if channel is None:
+            try:
+                channel = await client.fetch_channel(int(channel_id))
+            except Exception:
+                return None
+        log_give(f"Harem give: the main account answers {text} to an alt account's $give.", "INFO")
+        return await guarded_send(channel, text)
+
+    def schedule_harem_give(reason):
+        giver = client.harem_giver
+        if not client.auto_give_harem or giver is None or giver.active or client._harem_give_task is not None:
+            return
+        client._harem_give_task = client.loop.create_task(run_harem_give(reason))
+
+    def check_harem_after_claim():
+        giver = client.harem_giver
+        if client.auto_give_harem and giver is not None and not giver.active:
+            giver.check_soon()
+            schedule_harem_give("after a claim")
+
+    async def run_harem_give(reason):
+        try:
+            waited = 0.0
+            while give_busy_reason() is not None and waited < 180.0:
+                if not await active_delay(3.0):
+                    return
+                waited += 3.0
+            if not await active_delay(2.0 + random.uniform(0.2, 1.0)):
+                return
+            channel = await _resolve_administrative_command_channel()
+            if channel is None:
+                return
+            outcome = await client.harem_giver.maybe_give(
+                channel, harem_give_settings(), own_id=str(client.user.id), own_names=own_display_names(),
+                main_id=client.main_account_id, partner=find_main_partner(), prefix=client.mudae_prefix,
+                busy=lambda: give_busy_reason(skip=client.harem_giver),
+            )
+            if outcome.status == "skipped":
+                if outcome.reason not in ("off", client._harem_give_last_skip):
+                    log_give(f"Harem give waits: {outcome.reason} ({reason}).", "DEBUG")
+                client._harem_give_last_skip = outcome.reason
+            else:
+                client._harem_give_last_skip = None
+                wake_status_loop()
+        except asyncio.CancelledError:
+            raise
+        except Exception as error:
+            log_give(f"Harem give error: {error}", "ERROR")
+        finally:
+            client._harem_give_task = None
+
+    async def give_schedule_task():
+        """Wake every few minutes so a deferred give runs once the account is free."""
+        while not client.is_closed():
+            schedule_auto_give("schedule")
+            schedule_harem_give("schedule")
+            if not await active_delay(600.0):
+                if client.is_closed() or getattr(client, "_runtime_stopping", False):
+                    return
+                await asyncio.sleep(60.0)
+
     def bot_message_text(message):
         parts = [str(getattr(message, "content", "") or "")]
         for embed in getattr(message, "embeds", ()) or ():
@@ -8635,6 +8853,7 @@ def run_bot(preset_name, preset_data, log_function=print_log):
         if totals.spheres != before:
             BotLogger.log(f"Totals: {totals.describe()} (from the sphere game)", preset_name, "INFO")
             schedule_perk10("sphere game result")
+            schedule_auto_give("sphere game result")
 
     @client.event
     async def on_message_edit(before, after):
@@ -8647,6 +8866,9 @@ def run_bot(preset_name, preset_data, log_function=print_log):
         upgrader = client.perk_upgrader
         if upgrader is not None and upgrader.reader.watching(getattr(after, 'id', None)):
             upgrader.on_edit(after)
+        harem_giver = client.harem_giver
+        if harem_giver is not None and harem_giver.reader.watching(getattr(after, 'id', None)):
+            harem_giver.on_edit(after)
         client.sphere_runtime.capture_sphere_game_bonus(after)
         observe_sphere_game_result(after)
         schedule_farm_release_after_other_claim(after, previous_message=before)
@@ -8661,6 +8883,9 @@ def run_bot(preset_name, preset_data, log_function=print_log):
         if mudae_command_rejection_matches(payload, message_id, TARGET_BOT_ID):
             if client.perk_upgrader is not None:
                 client.perk_upgrader.on_refused(message_id)
+            for giver in (client.kakera_giver, client.sphere_giver, client.harem_giver):
+                if giver is not None:
+                    giver.on_refused(message_id)
             client._recent_mudae_command_rejections[message_id] = time.monotonic()
             while len(client._recent_mudae_command_rejections) > 200:
                 client._recent_mudae_command_rejections.pop(next(iter(client._recent_mudae_command_rejections)))
@@ -8672,6 +8897,9 @@ def run_bot(preset_name, preset_data, log_function=print_log):
             return
         if client.perk_upgrader is not None:
             client.perk_upgrader.on_ack(message_id)
+        for giver in (client.kakera_giver, client.sphere_giver):
+            if giver is not None:
+                giver.on_ack(message_id)  # ack on its $givek / $givesp or its Y
         client._recent_mudae_command_acks[message_id] = time.monotonic()
         while len(client._recent_mudae_command_acks) > 500:
             client._recent_mudae_command_acks.pop(next(iter(client._recent_mudae_command_acks)))
@@ -8696,6 +8924,8 @@ def run_bot(preset_name, preset_data, log_function=print_log):
         channel_id = getattr(payload, 'channel_id', None)
         upgrader = client.perk_upgrader
         watches_page = upgrader is not None and upgrader.reader.watching(getattr(payload, 'message_id', None))
+        harem_giver = client.harem_giver
+        harem_page = harem_giver is not None and harem_giver.reader.watching(getattr(payload, 'message_id', None))
         data = getattr(payload, 'data', {})
         author_id = data.get('author', {}).get('id')
         check_wish = (
@@ -8703,7 +8933,7 @@ def run_bot(preset_name, preset_data, log_function=print_log):
             and any(key in data for key in ('content', 'embeds', 'components'))
             and (author_id is None or str(author_id) == str(TARGET_BOT_ID))
         )
-        if not watches_page and not check_wish:
+        if not watches_page and not harem_page and not check_wish:
             return
         try:
             channel = client.get_channel(channel_id) or await client.fetch_channel(channel_id)
@@ -8712,6 +8942,8 @@ def run_bot(preset_name, preset_data, log_function=print_log):
             return
         if watches_page:
             upgrader.on_edit(message)
+        if harem_page:
+            harem_giver.on_edit(message)
         if check_wish:
             await process_edited_wish(message)
 
@@ -8782,6 +9014,16 @@ def run_bot(preset_name, preset_data, log_function=print_log):
                     upgrader.on_message(message, bot_message_text(message))
                 except Exception as error:
                     log_perk10(f"Perk 10 message error: {error}", "WARN")
+            if message.author.id == TARGET_BOT_ID:
+                try:
+                    for giver in (client.kakera_giver, client.sphere_giver):
+                        if giver is not None and giver.active:
+                            giver.on_message(message, bot_message_text(message))
+                    harem_giver = client.harem_giver
+                    if harem_giver is not None and (harem_giver.active or harem_giver.reader.active):
+                        harem_giver.on_message(message, bot_message_text(message))
+                except Exception as error:
+                    log_give(f"Give message error: {error}", "WARN")
         try:
             observe_manual_activity(message)
         except Exception as error:
