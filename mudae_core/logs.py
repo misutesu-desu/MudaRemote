@@ -6,7 +6,10 @@ file and the webhook)::
     YYYY-MM-DD HH:MM:SS | preset[ #n] | LEVEL | feature | message
 
 ``#n`` is the account of a preset with several tokens (#2 is the second
-token); the first account has no number. LEVEL is INFO, WARN, ERROR or DEBUG.
+token); the first account has no number. When the message starts with the
+account label of ``mudae_core.account_roles`` («main: », «alt 1: »), the
+label moves into this column instead («preset (main)», «preset (alt 1)»), so
+the account is named once per line. LEVEL is INFO, WARN, ERROR or DEBUG.
 The feature says which part of the bot wrote the line and comes from
 ``classify_feature``, so no log call has to name it.
 
@@ -47,6 +50,10 @@ _OLD_LINE_RE = re.compile(
     r"^(?:\x1b\[[;\d]*m)?\[(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2})\] \[(.*?)\]\s+[^\[\]]*?\[([A-Z]+)\]\s*(.*?)(?:\x1b\[[;\d]*m)?$"
 )
 _ACCOUNT_RE = re.compile(r"^(.*?) #(\d{1,3})$")
+# «Garden (main)», «Garden (alt 1)»: the column after an account label moved into it.
+_ROLE_RE = re.compile(r"^(.*?) \((main|alt (\d{1,3}))\)$")
+# The label account_roles.labelled_message puts in front of a message.
+_LABEL_RE = re.compile(r"^(main|alt (\d{1,3})): ")
 
 # ------------------------------------------------------------------ redaction
 
@@ -139,7 +146,7 @@ _FEATURE_RULES = (
     ("kakera.power", re.compile(r"\$dk\b|insufficient power|\bpower \(|\bpower still\b|\bdk (?:refill|logic)\b")),
     ("schedule", re.compile(r"inactive hours|active period|maintenance|next scheduled roll|scheduled roll")),
     ("roll", re.compile(r"extra rolls|\$mk rolls|\bmk rolls\b")),
-    ("claim", re.compile(r"claim|\$rt\b|\brt\b|married|\bwish|reaction fallback|\bfree event card")),
+    ("claim", re.compile(r"claim|best roll|\$rt\b|\brt\b|married|\bwish|reaction fallback|\bfree event card")),
     ("kakera.react", re.compile(r"kakera")),
     ("status", re.compile(r"\$tu\b|\bstatus\b|cooldown|\breset\b|\bavailable\b")),
     ("daily", re.compile(r"\$daily\b|\$p\b|pokemon")),
@@ -186,12 +193,35 @@ class LogEntry(NamedTuple):
 
 
 def split_account(profile):
-    """«Garden #2» -> («Garden», 2); «Garden» -> («Garden», 1)."""
+    """«Garden #2» -> («Garden», 2); «Garden (alt 1)» -> («Garden», 2); «Garden» -> («Garden», 1)."""
     text = str(profile or "")
     match = _ACCOUNT_RE.match(text)
     if match:
         return match.group(1), int(match.group(2))
+    match = _ROLE_RE.match(text)
+    if match:
+        return match.group(1), (int(match.group(3)) + 1) if match.group(3) else 1
     return text, 1
+
+
+def place_account_label(profile, message):
+    """Move a leading «main: » / «alt N: » label into the account column.
+
+    Returns (column, message). The label moves only when it agrees with the
+    column's «#n» (main = no number, alt N = #N+1); otherwise both stay as
+    they are.
+    """
+    text = str(message if message is not None else "")
+    match = _LABEL_RE.match(text)
+    if not match:
+        return profile, text
+    name, account = split_account(profile)
+    if _ROLE_RE.match(str(profile or "")):
+        return profile, text
+    wanted = (int(match.group(2)) + 1) if match.group(2) else 1
+    if wanted != account:
+        return profile, text
+    return "{} ({})".format(name, match.group(1)), text[match.end():]
 
 
 def clean_profile(name) -> str:
@@ -217,6 +247,7 @@ def build_line(when, profile, log_type, message, secrets: Iterable[str] = (), fe
     """
     safe_message = redact_text(message, secrets)
     safe_profile = redact_text(profile, secrets)
+    safe_profile, safe_message = place_account_label(safe_profile, safe_message)
     tag = feature or classify_feature(safe_message, log_type, safe_profile)
     return format_line(when, safe_profile, log_type, tag, safe_message)
 

@@ -306,6 +306,32 @@ class ManualCommandsBotTests(unittest.IsolatedAsyncioTestCase):
         )
         self.assertFalse(any("claim marked used" in str(call) for call in self.log.call_args_list))
 
+    def best_roll_board(self):
+        cells = dict(zip(self.bot._runtime_note_best_roll.__code__.co_freevars,
+                         self.bot._runtime_note_best_roll.__closure__))
+        return cells["best_roll_board"].cell_contents
+
+    async def test_hand_claim_stands_an_open_best_roll_round_down(self):
+        # contrib-manual-claim x contrib-best-roll: a claim made by hand ends the round like a bot claim.
+        from mudae_core import best_roll_claim as brc
+        board = self.best_roll_board()
+        board.add(self.bot.preset_name, brc.Candidate(9301, "Rem", 170, self.roll_channel.id, 0.0))
+        self.assertTrue(board.is_open(self.bot.preset_name))
+        await self.claim_message(self.bot.user.name)
+        with board._lock:
+            self.assertEqual(board._rounds[self.bot.preset_name].qualified, "you claimed Satella by hand")
+        decision = board.step(self.bot.preset_name, 1.0, rolling=False, policy_allows=True)
+        self.assertNotEqual(decision.kind, "claim")
+        self.assertFalse(self.bot.claim_right_available)
+
+    async def test_hand_claim_of_someone_else_leaves_the_round(self):
+        from mudae_core import best_roll_claim as brc
+        board = self.best_roll_board()
+        board.add(self.bot.preset_name, brc.Candidate(9302, "Rem", 170, self.roll_channel.id, 0.0))
+        await self.claim_message("Someone Else")
+        with board._lock:
+            self.assertFalse(board._rounds[self.bot.preset_name].qualified)
+
 
 if __name__ == "__main__":
     unittest.main()

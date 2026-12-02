@@ -372,9 +372,11 @@ from mudae_core.auto_give import AutoGiveSettings, MainAccountGiver
 from mudae_core.harem_give import HaremGiveSettings, HaremGiver, MainPartner, main_receiving
 from mudae_core import manual_commands as _manual
 from mudae_core.claiming import CLAIM_WINDOW_SECONDS, hybrid_defers_roll, roll_age_seconds, window_closed_line
+from mudae_core.account_roles import account_label_for, labelled_message
 from mudae_core.memory_diag import install_interaction_limit, memory_report, release_free_memory
 from mudae_core.key_limit import AREA_OTHER, end_key_limit_pause, key_limit_blocks, start_key_limit_pause
 from mudae_core.logs import action_summary, build_line as build_log_line
+from mudae_core import best_roll_claim as _best_roll
 from mudae_core.totals import KAKERA as TOTAL_KAKERA, SPHERES as TOTAL_SPHERES, SOURCE_MANUAL
 
 from discord.state import ConnectionState as _DiscordConnectionState
@@ -1316,6 +1318,21 @@ def run_bot(preset_name, preset_data, log_function=print_log):
                 log_function(safe, safe_name, log_type)
 
         BotLogger = RuntimeLogger
+
+    # A profile with several tokens: every line says which account it is ("main", "alt 1"), never the token.
+    account_log_label = account_label_for(preset_data)
+    if account_log_label:
+        unlabelled_logger = BotLogger
+
+        class LabelledLogger:
+            @staticmethod
+            def log(message, *args, **kwargs):
+                return unlabelled_logger.log(labelled_message(account_log_label, message), *args, **kwargs)
+
+            def __getattr__(self, name):
+                return getattr(unlabelled_logger, name)
+
+        BotLogger = LabelledLogger()
 
     token = preset_data.get("token")
     prefix = preset_data.get("prefix", "/////////////")
@@ -6652,6 +6669,8 @@ def run_bot(preset_name, preset_data, log_function=print_log):
             )
 
         BotLogger.log(f"Rolling {rolls_left} times" + (" (Reactive)" if client.enable_reactive_self_snipe else ""), preset_name, "INFO")
+        # How long a batch takes (best roll claim, last-round check).
+        client._best_roll_batch_size = max(1, int(rolls_left or 0))
         client.is_actively_rolling = True
         client.interrupt_rolling = False
         client._rolls_sent = client._rolls_received = 0
@@ -8009,6 +8028,169 @@ def run_bot(preset_name, preset_data, log_function=print_log):
         )
         return False
 
+    # ------------------------------------------------------------------
+    # Claim the best roll when nothing meets the minimum (mudae_core.best_roll_claim).
+    # One round per batch of this account's own rolls.
+    # ------------------------------------------------------------------
+    best_roll_board = _best_roll.BestRollBoard()
+
+    def best_roll_message(message_id):
+        for cached in reversed(list(getattr(client, "cached_messages", None) or ())):
+            if getattr(cached, "id", None) == message_id:
+                return cached
+        return None
+
+    def note_best_roll(message, card, k_val, qualifies, avoided):
+        """An own roll of a running batch: a qualifying roll stands the round down, any other is a candidate."""
+        if qualifies:
+            start = best_roll_board.mark_qualified(preset_name, f"{card} met the claim rules")
+        else:
+            embed = message.embeds[0] if getattr(message, "embeds", None) else None
+            if (avoided or embed is None or is_free_event(embed) or get_character_owner(embed) is not None
+                    or not has_claim_option(message, embed, client.claim_emojis)):
+                return
+            # The claim window counts from when the roll appeared, not from when it reached us
+            # (the same roll_age_seconds the panic-window skip uses).
+            age = min(roll_age_seconds(getattr(message, "created_at", None)) or 0.0, 10.0)
+            candidate = _best_roll.Candidate(message.id, card, k_val, getattr(message.channel, "id", None),
+                                             time.monotonic() - age)
+            start = best_roll_board.add(preset_name, candidate, floor=client.claim_best_min_kakera)
+        if start:
+            client.loop.create_task(drive_best_roll_round())
+
+    def note_character_claimed():
+        """A character claim of this account went out: the open round stands down."""
+        best_roll_board.note_claimed(preset_name)
+
+    def best_roll_policy_allows():
+        """Every round, or the last round: no further batch finishes before the claim reset."""
+        if _best_roll.normalize_when(client.claim_best_when) == _best_roll.WHEN_EVERY_ROUND:
+            return True
+        batches = []
+        if client.rolling_enabled and not client.is_paused:
+            try:
+                speed = max(1.0, float(client.roll_speed or 1))
+            except (TypeError, ValueError):
+                speed = 1.0
+            size = getattr(client, "_best_roll_batch_size", 0) or 10
+            batches.append((getattr(client, "roll_reset_at_utc", None), datetime.timedelta(seconds=size * speed)))
+        return _best_roll.is_last_round(now=datetime.datetime.now(timezone.utc),
+                                        claim_reset_at=client.next_claim_reset_at_utc, next_batches=batches)
+
+    def best_roll_excluded(candidate):
+        """Why the round's roll may not be claimed now, or None."""
+        if _claim_coordinator.is_reserved(candidate.message_id):
+            return "someone is already claiming it"
+        message = best_roll_message(candidate.message_id)
+        if message is not None and getattr(message, "embeds", None):
+            embed = message.embeds[0]
+            if get_character_owner(embed) is not None:
+                return "it is already claimed"
+            if not has_claim_option(message, embed, client.claim_emojis):
+                return "it has no claim button any more"
+        return None
+
+    def best_roll_restore_possible():
+        """Could $rt take a best roll now (value aside)? Only for the round's timing.
+
+        Uses the same $rt rule as every other claim (restore_rule_now), so
+        "Use $rt for a valuable roll" counts here too."""
+        automatic, minimum = restore_rule_now()
+        return bool(not client.claim_right_available and automatic and minimum > 0 and client.rt_available)
+
+    async def drive_best_roll_round():
+        """One driver per round: expiry while rolling, then the end of the batch."""
+        number = best_roll_board.round_number(preset_name)
+        try:
+            while not client.is_closed():
+                if best_roll_board.round_number(preset_name) != number or not best_roll_board.is_open(preset_name):
+                    return
+                rolling = bool(client.is_actively_rolling or getattr(client, "is_timing_mode_active", False))
+                lead = _best_roll.expiry_lead(claim_available=client.claim_right_available,
+                                              restore_possible=best_roll_restore_possible())
+                decision = best_roll_board.step(
+                    preset_name, time.monotonic(), rolling=rolling,
+                    policy_allows=best_roll_policy_allows(), exclude=best_roll_excluded, lead=lead,
+                )
+                kind, candidate = decision.kind, decision.candidate
+                if kind == "wait":
+                    await asyncio.sleep(_best_roll.DRIVER_STEP_SECONDS)
+                    continue
+                if kind == "let_go":
+                    BotLogger.log(_best_roll.let_go_line(candidate.card, candidate.kakera), preset_name, "INFO", client)
+                    continue
+                if kind == "below_floor":
+                    BotLogger.log(_best_roll.below_floor_line(candidate.card, candidate.kakera, client.claim_best_min_kakera),
+                                  preset_name, "INFO", client)
+                elif kind == "not_now":
+                    BotLogger.log(_best_roll.not_now_line(candidate.card, candidate.kakera), preset_name, "DEBUG", client)
+                elif kind == "claim":
+                    try:
+                        await asyncio.wait_for(claim_best_roll(
+                            candidate.message_id, candidate.channel_id, candidate.card, candidate.kakera,
+                            candidate.deadline,
+                        ), timeout=40.0)
+                    finally:
+                        best_roll_board.finish(preset_name)
+                return
+        except asyncio.CancelledError:
+            best_roll_board.close(preset_name)
+            raise
+        except Exception as e:
+            best_roll_board.close(preset_name)
+            BotLogger.log(f"Best roll claim error: {e}", preset_name, "ERROR", client)
+
+    async def claim_best_roll(message_id, channel_id, card, kakera, deadline):
+        """Claim the round's best roll: with the claim if there is one, else with $rt by the $rt settings."""
+        def give_up(why):
+            BotLogger.log(_best_roll.not_claiming_line(card, kakera, why), preset_name, "INFO", client)
+            return False
+
+        message = best_roll_message(message_id)
+        if message is None or not getattr(message, "embeds", None):
+            return give_up("the roll is no longer cached")
+        if getattr(getattr(message, "channel", None), "id", None) != channel_id:
+            return give_up("it is not in this account's roll channel")
+        embed = message.embeds[0]
+        if (not is_character_embed(embed) or is_free_event(embed) or get_character_owner(embed) is not None
+                or not has_claim_option(message, embed, client.claim_emojis)):
+            return give_up("it is no longer claimable")
+        if str(card or "").strip().lower() in client.avoid_list:
+            return give_up("it is on the avoid list")
+        if is_key_mode_kakera_only():
+            return give_up("key mode without a claim or $rt")
+        refresh_predicted_claim_and_rt()
+        if client.is_paused or key_limit_blocks(client, AREA_OTHER) or is_maintenance_active() or is_inactive_hour():
+            return give_up("the bot is paused or resting")
+        if getattr(client, "is_claiming", False) or getattr(client, "pending_claim", None) is not None:
+            return give_up("another claim is being sent")
+        if _claim_coordinator.is_reserved(message_id) or message_id in client.processed_claim_messages:
+            return give_up("someone is already claiming it")
+        restore = not client.claim_right_available
+        if restore:
+            # One $rt decision for every claim: restore_rule_now() ("Use $rt for a valuable roll" or the older pair).
+            rt_automatic, rt_minimum = restore_rule_now()
+            why = _best_roll.restore_blocker(
+                rt_min_kakera=rt_minimum, kakera=kakera, auto_rt_enabled=rt_automatic,
+                rt_available=client.rt_available, rt_only_self_rolls=client.rt_only_self_rolls,
+                own_roll=True, rt_in_flight=rt_command_in_flight(),
+                valuable_rt=getattr(client, "rt_valuable_roll_enabled", False),
+            )
+            if why == _best_roll.RT_MIN_UNSET:
+                return give_up("the claim is used")
+            if why is None and not _best_roll.restore_in_time(time.monotonic(), deadline):
+                why = _best_roll.RT_TOO_LATE
+            if why is not None:
+                BotLogger.log(_best_roll.restore_not_used_line(card, kakera, why), preset_name, "INFO", client)
+                return False
+            BotLogger.log(_best_roll.restore_claiming_line(card, kakera), preset_name, "CLAIM", client)
+        else:
+            if time.monotonic() >= deadline:
+                return give_up("its claim window closed")
+            BotLogger.log(_best_roll.claiming_line(card, kakera), preset_name, "CLAIM", client)
+        # The usual claim path; with no claim it sends $rt, waits for Mudae's check mark, then clicks.
+        return bool(await claim_character(client, message.channel, message, kakera_value=kakera, allow_rt=restore))
+
     async def claim_character(client, channel, msg, is_kakera=False, is_rt_claim=False, is_snipe=False, is_free_claim=False, kakera_value=None, is_mk_roll=False, is_purple_only=False, allow_special_purple=False, allow_rt=True):
         if client.is_paused or not msg or not msg.embeds: return False
 
@@ -8339,6 +8521,7 @@ def run_bot(preset_name, preset_data, log_function=print_log):
                                 claim_outcome = await verify_snipe_outcome(client, channel, msg, pending)
                                 if claim_outcome == ClaimOutcome.SUCCESS:
                                     await collect_refreshed_purple_after_claim(channel, msg, is_snipe=is_snipe)
+                                note_character_claimed()
                                 return True
                             release_failed_claim(getattr(msg, "id", None), pending)
 
@@ -8360,6 +8543,7 @@ def run_bot(preset_name, preset_data, log_function=print_log):
                     claim_outcome = await verify_snipe_outcome(client, channel, msg, pending)
                     if claim_outcome == ClaimOutcome.SUCCESS:
                         await collect_refreshed_purple_after_claim(channel, msg, is_snipe=is_snipe)
+                    note_character_claimed()
                     return True
                 except Exception as e:
                     release_failed_claim(getattr(msg, "id", None), locals().get('pending'))
@@ -9031,13 +9215,18 @@ def run_bot(preset_name, preset_data, log_function=print_log):
     def observe_manual_claim(message):
         """A claim made by hand: Mudae announces it, so the claim right is known to be used."""
         found = _manual.parse_marriage(getattr(message, "content", ""))
-        if found is None or not client.claim_right_available:
+        if found is None:
             return
         if getattr(client, "pending_claim", None) is not None or getattr(client, "is_claiming", False):
             return
         owner, character = found
         identities = {str(name).casefold() for name in claim_identities(getattr(message, "guild", None)) if name}
         if owner.casefold() not in identities:
+            return
+        # A hand claim (with the claim or a hand-sent $rt) stands an open best-roll round down,
+        # as a claim of the bot does (note_character_claimed).
+        best_roll_board.note_claimed(preset_name, f"you claimed {character} by hand")
+        if not client.claim_right_available:
             return
         client.claim_right_available = False
         BotLogger.log(f"saw your claim of {character} - claim marked used", preset_name, "INFO", client)
@@ -9517,6 +9706,22 @@ def run_bot(preset_name, preset_data, log_function=print_log):
             use_hybrid = hybrid_defers_roll(hybrid_window, meets_own_minimum)
             basic_panic_fallback = basic_panic_claim_fallback_active()
 
+            if getattr(client, "claim_best_when_nothing_qualifies", False):
+                # Claim the best roll when nothing meets the minimum: the same tests
+                # as the claim paths below decide whether this roll qualified.
+                hybrid_rank = getattr(client, 'hybrid_panic_instant_claim_max_rank', 200)
+                qualifies = not is_avoided and (
+                    is_wl
+                    or k_val >= client.current_min_kakera_for_roll_claim
+                    or (use_hybrid and basic_panic_fallback)
+                    or (use_hybrid and k_val >= getattr(client, 'hybrid_panic_instant_claim_min_kakera', 300))
+                    or (use_hybrid and hybrid_rank > 0 and ((0 < claims_r <= hybrid_rank) or (0 < likes_r <= hybrid_rank)))
+                )
+                try:
+                    note_best_roll(message, embed.author.name.strip(), k_val, qualifies, is_avoided)
+                except Exception as e:
+                    BotLogger.log(f"Best roll tracking error: {e}", preset_name, "WARN", client)
+
             if use_hybrid:
                 is_instant_kakera = (k_val >= getattr(client, 'hybrid_panic_instant_claim_min_kakera', 300))
                 is_instant_rank = False
@@ -9828,6 +10033,8 @@ def run_bot(preset_name, preset_data, log_function=print_log):
     client._runtime_send_claim_click = send_claim_click
     client._runtime_verify_snipe_outcome = verify_snipe_outcome
     client._runtime_claim_character = claim_character
+    client._runtime_claim_best_roll = claim_best_roll
+    client._runtime_note_best_roll = note_best_roll
     client._runtime_record_claim_text_evidence = record_claim_text_evidence
     client._runtime_prepare_pending_claim = prepare_pending_claim
     client._runtime_remember_claim_fallbacks = remember_claim_fallbacks

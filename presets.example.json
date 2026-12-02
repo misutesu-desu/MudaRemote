@@ -65,6 +65,9 @@
     "rt_min_kakera": 0,
     "rt_valuable_roll_enabled": false,
     "rt_valuable_roll_min_kakera": 300,
+    "claim_best_when_nothing_qualifies": false,
+    "claim_best_when": "last round",
+    "claim_best_min_kakera": 0,
     "auto_rt_enabled": true,
     "auto_rt_after_claim": false,
 
