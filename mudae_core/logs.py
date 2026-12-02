@@ -136,6 +136,10 @@ def action_summary(command, reply=None, outcome=None) -> str:
 # writes decides the feature, so no call site has to pass it. Order matters,
 # the specific features come first.
 _FEATURE_RULES = (
+    # The one line of a roll nobody of the profile could take quotes every account's
+    # reason (a key limit, ...): it stays with the hand-off.
+    ("main_alt", re.compile(r"nobody of this profile can claim it now|no hand-off of .+ to the main"
+                            r"|^took .+ rolled by .+ with \$rt")),
     ("fast_setup", re.compile(r"fast setup")),
     # Kakera, sphere and harem gives to the main account (auto give).
     ("give", re.compile(r"^(?:kakera|sphere|harem) give\b|^harem check\b")),

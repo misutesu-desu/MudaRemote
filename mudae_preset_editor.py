@@ -2881,25 +2881,31 @@ class PresetEditor:
             claim_frame.content, "main_claims_alt_rolls", "Main claims good rolls made by its alts",
             description="Only for a profile with several Account Tokens. When an alt rolls a character the main would "
                         "claim (its wishlist, ranks and min kakera), the main claims it after its snipe delay and the "
-                        "alt leaves it. Uses the main's normal claim only (never $rt). Off by default.",
+                        "alt leaves it. A free claim of the profile is always used before any $rt; an account without a "
+                        "claim uses its own $rt only if its own $rt settings allow it (\"$rt only on own rolls\" off "
+                        "for another account's roll). Off by default.",
         )
         self.add_checkbox(
             claim_frame.content, "alts_claim_main_rolls", "Alts claim good rolls made by the main",
             description="Only for a profile with several Account Tokens. When the main rolls a character it would want "
                         "but will not or cannot claim (no claim now, key limit, its claim goes to a better roll), the "
-                        "first alt in Account Tokens order with a free claim claims it. Off by default.",
+                        "first alt in Account Tokens order with a free claim claims it; when no alt has a free claim, one "
+                        "alt whose own $rt settings allow it uses its $rt. The main spends its own $rt on its roll only "
+                        "when no alt has a free claim. Off by default.",
         )
         self.add_choice_field(
             claim_frame.content, "main_claims_alt_rolls_mode", "Who takes a good roll of the main or an alt", {
                 "smart": "Smart (whoever can claim takes it, whoever rolled it)",
-                "when the alt would not claim": "Main only when the alt would not claim (the alt keeps its own good rolls)",
-                "prefer the main": "Prefer the main (the main takes anything good for it)",
+                "when the alt would not claim": "Main only when the alt would not claim (the alt keeps its own good rolls; another alt takes what nobody else can)",
+                "prefer the main": "Prefer the main (the main takes anything good for it; another alt takes what nobody else can)",
             },
             description="Used while either switch above is on. Smart: a roll of any account of the profile that is good "
                         "for any account's own rules is claimed by exactly one account with a claim: the one it is good "
                         "for (the main first, then the roller, then the alts in order), else another account with a "
                         "claim. A better roll of the same batch is always offered first. In smart mode both switches "
-                        "count as on when either is on.",
+                        "count as on when either is on. The other two choices decide between the roller and the main; "
+                        "in every mode a good roll that neither of them takes goes to another alt with a claim (alt to "
+                        "alt), so it is not lost. Exactly one account claims or uses $rt for one roll.",
         )
         self.add_checkbox(
             claim_frame.content, "main_rolls_while_alt_can_claim", "Main keeps rolling while an alt can claim",
