@@ -105,6 +105,23 @@ class AndroidRuntimeContractTests(unittest.TestCase):
         # A watchdog or boot resume never disturbs a runtime that is still active.
         self.assertIn("if (isResume && wasActive) {", self.service)
 
+    def test_app_updater_trusts_only_this_repository_and_release_signer(self):
+        gradle = read_project_file("android", "app", "build.gradle.kts")
+        workflow = read_project_file(".github", "workflows", "android-release.yml")
+        versioning = read_project_file("mudae_core", "versioning.py")
+        manifest = read_project_file("android", "app", "src", "main", "AndroidManifest.xml")
+        updater = read_project_file(
+            "android", "app", "src", "main", "java", "com", "mudaremote", "android", "AppUpdater.kt"
+        )
+        signer = workflow.split('EXPECTED_SIGNER_SHA256="', 1)[1].split('"', 1)[0]
+        self.assertRegex(signer, r"^[0-9a-f]{64}$")
+        self.assertIn('"RELEASE_SIGNER_SHA256",\n            "\\"{}\\""'.format(signer), gradle)
+        self.assertIn('"UPDATE_REPO", "\\"misutesu-desu/MudaRemote\\""', gradle)
+        self.assertIn("https://api.github.com/repos/misutesu-desu/MudaRemote/releases", versioning)
+        self.assertIn('android:authorities="${applicationId}.updates"', manifest)
+        self.assertIn('app.packageName + ".updates"', updater)
+        self.assertIn("android.permission.REQUEST_INSTALL_PACKAGES", manifest)
+
 
 if __name__ == "__main__":
     unittest.main()

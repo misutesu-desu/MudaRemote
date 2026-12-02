@@ -75,6 +75,7 @@ class MainActivity : ComponentActivity() {
     private lateinit var logScroll: ScrollView
     private lateinit var logStatusDot: TextView
     private lateinit var vault: SecretVault
+    private lateinit var appUpdateUi: AppUpdateUi
 
     private var schemaFields = JSONObject()
     private val profiles = linkedMapOf<String, JSONObject>()
@@ -142,6 +143,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         WindowCompat.setDecorFitsSystemWindows(window, false)
         vault = SecretVault(this)
+        appUpdateUi = AppUpdateUi(this)
         if (Build.VERSION.SDK_INT >= 33 && ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
             requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 100)
         }
@@ -153,10 +155,12 @@ class MainActivity : ComponentActivity() {
             intent?.action = null
             pendingNoticeResume = true  // started from onResume, when the app is in the foreground
         }
+        AppUpdater.cleanup(applicationContext)
     }
 
     override fun onResume() {
         super.onResume()
+        appUpdateUi.onResume()
         logHandler.post(logRefresh)
         if (lastEngineLabel.isNotEmpty()) {
             // Instant paint from cache; refresh in background afterwards.
@@ -208,6 +212,7 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onPause() {
+        appUpdateUi.onPause()
         logHandler.removeCallbacks(logRefresh)
         searchHandler.removeCallbacks(searchDebounce)
         if (storageHealthy) {
@@ -2140,12 +2145,7 @@ class MainActivity : ComponentActivity() {
                             val (selectedTag, _, apkUrl) = items[which]
                             if (selectedTag.startsWith("android-")) {
                                 if (apkUrl.isNotBlank()) {
-                                    toast("Opening APK download for $selectedTag...")
-                                    try {
-                                        startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(apkUrl)))
-                                    } catch (e: Exception) {
-                                        toast("Could not open browser: ${e.message}")
-                                    }
+                                    appUpdateUi.offer(apkUrl, selectedTag)
                                 } else {
                                     toast("No APK file was published for $selectedTag.")
                                 }
@@ -2180,11 +2180,7 @@ class MainActivity : ComponentActivity() {
             .setNegativeButton("Cancel", null)
         if (apkUrl.isNotBlank()) {
             dialog.setNeutralButton("Download APK") { _, _ ->
-                try {
-                    startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(apkUrl)))
-                } catch (e: Exception) {
-                    toast("Could not open browser: ${e.message}")
-                }
+                appUpdateUi.offer(apkUrl, tag)
             }
         }
         dialog.show()
