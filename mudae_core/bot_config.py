@@ -58,6 +58,7 @@ def configure_client(
     client.app_sends = AppSendLedger()
     client.manual_watch = ManualCommandWatch()
     client._manual_tu_snapshot = None
+    client._own_slash_tu_sent = None
     client._forced_tu_requested = False
     client.muda_name = bot_name
     client.claim_right_available = False
