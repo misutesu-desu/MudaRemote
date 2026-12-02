@@ -410,6 +410,8 @@ _global_paused = False
 _active_clients = []
 # A $tu the player sent by hand stands in for the bot's own for this long.
 MANUAL_TU_MAX_AGE_SECONDS = 30.0
+# A /tu reply this soon after the bot's own /tu in that channel is the bot's.
+OWN_SLASH_TU_REPLY_SECONDS = 30.0
 _active_clients_lock = threading.Lock()
 _mobile_runtime_stop_event = threading.Event()
 _mobile_client_close_futures = {}
@@ -1670,6 +1672,15 @@ def run_bot(preset_name, preset_data, log_function=print_log):
         # Mudae's status is per server: a $tu used anywhere else says nothing
         # about the server this bot plays in.
         if not is_bot_command_channel(channel_id):
+            return False
+        # The bot sends /tu itself too, and Mudae's reply to it carries our own
+        # user id. Reading that as the player's started a new status pass after
+        # every $tu, which spammed $tu and rolls.
+        own_slash = getattr(client, '_own_slash_tu_sent', None)
+        if (
+            slash_tu and not typed_tu and own_slash is not None and own_slash[0] == channel_id
+            and time.monotonic() - own_slash[1] <= OWN_SLASH_TU_REPLY_SECONDS
+        ):
             return False
         if not is_tu_status_snapshot_for_self(message):
             return False
@@ -3300,6 +3311,8 @@ def run_bot(preset_name, preset_data, log_function=print_log):
                     )
                     if getattr(client, "_tu_last_sent_at_utc", None) is None:
                         client._tu_last_sent_at_utc = datetime.datetime.now(timezone.utc)
+                    # Before the send: Mudae can answer before it returns.
+                    client._own_slash_tu_sent = (getattr(channel, "id", None), time.monotonic())
                     if await _trigger_mudae_slash(channel, "tu"): return True
                     if client.slash_fallback_active: break
                     if attempt < 3 and not await active_delay(5.0): return False
@@ -8779,8 +8792,8 @@ def run_bot(preset_name, preset_data, log_function=print_log):
             observe_roll_command_message(message)
             observe_manual_rt_command(message)
             observe_shared_tu_resets(message)
-            capture_tu_response(message)
-            capture_manual_tu_response(message)
+            if not capture_tu_response(message):
+                capture_manual_tu_response(message)
             observe_dk_reply(message)
             if client.sphere_runtime.capture_sphere_game_response(message):
                 remember_own_sphere_board(message)
