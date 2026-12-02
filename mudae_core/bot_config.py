@@ -10,6 +10,7 @@ import datetime
 from datetime import timezone
 from types import SimpleNamespace
 
+from mudae_core.best_roll_claim import normalize_floor as normalize_best_roll_floor, normalize_when as normalize_best_roll_when
 from mudae_core.claiming import expand_claim_emojis
 from mudae_core.fast_setup import setup_round
 from mudae_core.perk_upgrade import Perk10Settings
@@ -254,6 +255,10 @@ def configure_client(
     client.rt_only_self_rolls = preset_data.get("rt_only_self_rolls", False)
     client.rt_in_command_channel = bool(preset_data.get("rt_in_command_channel", False))
     client.rt_min_kakera = max(0, int(preset_data.get("rt_min_kakera", 0) or 0))
+    # Claim the best roll when nothing meets the minimum (mudae_core.best_roll_claim).
+    client.claim_best_when_nothing_qualifies = bool(preset_data.get("claim_best_when_nothing_qualifies", False))
+    client.claim_best_when = normalize_best_roll_when(preset_data.get("claim_best_when"))
+    client.claim_best_min_kakera = normalize_best_roll_floor(preset_data.get("claim_best_min_kakera", 0))
 
     reactive_kakera_delay_range = preset_data.get("reactive_kakera_delay_range")
     if (
@@ -713,6 +718,7 @@ LIVE_CONFIG_ATTRIBUTES = frozenset({
     "lurker_final_round_only",
     "auto_rt_enabled", "auto_rt_after_claim", "time_rolls_to_claim_reset",
     "rt_ignore_min_kakera_for_wishlist", "rt_only_self_rolls", "rt_in_command_channel", "rt_min_kakera",
+    "claim_best_when_nothing_qualifies", "claim_best_when", "claim_best_min_kakera",
     "reactive_kakera_delay_range", "snipe_chat_delay_range", "auto_p_enabled",
     "enable_hybrid_panic_claim", "hybrid_panic_instant_claim_min_kakera",
     "hybrid_panic_instant_claim_max_rank", "claim_rounds_thresholds",

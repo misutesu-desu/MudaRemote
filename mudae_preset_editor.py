@@ -669,6 +669,9 @@ DEFAULTS = {
     "max_claim_rank": 0,
     "max_like_rank": 0,
     "rt_min_kakera": 0,
+    "claim_best_when_nothing_qualifies": False,
+    "claim_best_when": "last round",
+    "claim_best_min_kakera": 0,
     "enable_hybrid_panic_claim": False,
     "hybrid_panic_instant_claim_min_kakera": 300,
     "hybrid_panic_instant_claim_max_rank": 200,
@@ -744,6 +747,7 @@ BOOL_SETTINGS = [
     ("auto_mk_full_power_only", "Use $mk Only at Full Power (Wait for power regeneration/reset checks)", False),
     ("lurker_mode", "Lurker Strategy (Wait for others to roll while sniping - Panic dump at the end)", False),
     ("lurker_final_round_only", "Lurk Only In The Last Round (Roll normally in earlier rounds)", False),
+    ("claim_best_when_nothing_qualifies", "Claim the Best Roll When Nothing Meets the Minimum", False),
     ("auto_rt_after_claim", "Auto $rt After Claim (Also controls $rt for Kakera farm claims)", False),
     ("enable_snipe_chat_reactions", "Snipe Chat Reactions (Send a random message after a successful external snipe)", False),
     ("enable_kakera_snipe_chat_reactions", "Kakera Snipe Chat Message (Send after collecting Kakera from another roll)", False),
@@ -791,6 +795,7 @@ NUMERIC_SETTINGS = [
     ("snipe_chat_delay_min", "Snipe Chat Delay Min (Seconds to wait before the chat message)", 2.0, float),
     ("snipe_chat_delay_max", "Snipe Chat Delay Max (Seconds, a random wait between min and max is used)", 5.0, float),
     ("rt_min_kakera", "Minimum Value for $rt (Only use $rt on characters worth this much, 0 = same as Minimum Value to Claim)", 0, int),
+    ("claim_best_min_kakera", "Best Roll Minimum (Never take a best roll worth less than this, 0 = any value)", 0, int),
     ("max_claim_rank", "Maximum Claims Rank Limit (e.g. 500 to claim any character ranked #1-#500. 0 = disabled)", 0, int),
     ("max_like_rank", "Maximum Likes Rank Limit (e.g. 300 to claim any character ranked #1-#300. 0 = disabled)", 0, int),
     ("hybrid_panic_instant_claim_min_kakera", "Hybrid Instant Claim Min Kakera (Minimum value to claim instantly in panic hour)", 300, int),
@@ -2700,6 +2705,18 @@ class PresetEditor:
         self.add_checkbox(lurker_sub, "lurker_final_round_only", "Lurk Only In The Last Round (Roll normally in earlier rounds)",
                           description="Rolls as usual until the last roll round before your claim resets, then holds rolls for snipes and dumps them at Panic Roll Start. Pair with Dynamic Cooldown Rounds to keep early rounds picky.")
         self.add_number_field(claim_frame.content, "panic_roll_minutes", "Panic Roll When No Claim In Snipe Mode (Minutes before reset)", 5)
+        best_roll_var = self.add_checkbox(
+            claim_frame.content, "claim_best_when_nothing_qualifies", "Claim the Best Roll When Nothing Meets the Minimum",
+            description="When a batch of your rolls ends and none was claimed by the rules above, claim the highest-value roll still in its claim window.\nWith no claim left it uses $rt only if Minimum Value for $rt is above 0 and the roll is worth at least that.",
+        )
+        best_roll_sub = self.create_subframe(claim_frame.content, best_roll_var, "claim_best_when_nothing_qualifies")
+        self.add_choice_field(
+            best_roll_sub, "claim_best_when", "When to claim the best roll", {
+                "last round": "Only in the last roll round before the claim reset",
+                "every round": "Every round",
+            },
+        )
+        self.add_number_field(best_roll_sub, "claim_best_min_kakera", "Best Roll Minimum (Never take a best roll worth less than this, 0 = any value)", 0)
         self.add_checkbox(claim_frame.content, "key_mode", "Key Farming Mode (Keep rolling to earn keys even if you can't claim)")
         self.add_checkbox(
             claim_frame.content,
@@ -3618,7 +3635,7 @@ class PresetEditor:
                     "humanization_inactivity_seconds", "reactive_snipe_delay",
                     "claim_interval", "roll_interval", "server_reset_minute", "auto_us_limit",
                     "auto_rolls_limit", "panic_roll_minutes", "max_dk_power", "auto_dk_min_power",
-                    "main_account_id", "webhook_url", "dk_schedule_time", "auto_divorce_max_kakera", "rt_min_kakera", "snipe_chat_delay_min", "snipe_chat_delay_max",
+                    "main_account_id", "webhook_url", "dk_schedule_time", "auto_divorce_max_kakera", "rt_min_kakera", "claim_best_min_kakera", "snipe_chat_delay_min", "snipe_chat_delay_max",
                     "max_claim_rank", "max_like_rank", "hybrid_panic_instant_claim_min_kakera",
                     "hybrid_panic_instant_claim_max_rank", "oh_unknown_explore_clicks", "sphere_collect_any_last",
                     "perk10_min_spheres", "perk10_max_characters", "perk10_daily_cap", "perk10_amount",
@@ -3643,6 +3660,9 @@ class PresetEditor:
             self.widgets["loot_mode"].set(data.get("loot_mode", "off"))
         if "key_limit_pause_scope" in self.widgets:
             self.widgets["key_limit_pause_scope"].set(normalize_scope(data.get("key_limit_pause_scope")))
+        if "claim_best_when" in self.widgets:
+            best_when = data.get("claim_best_when")
+            self.widgets["claim_best_when"].set(best_when if best_when in ("last round", "every round") else DEFAULTS["claim_best_when"])
 
         # Populate boolean fields
         for key in ["rolling", "use_slash_rolls", "pause_on_key_limit", "fast_setup", "auto_perk10", "snipe_mode", "snipe_ignore_min_kakera_reset",
@@ -3655,6 +3675,7 @@ class PresetEditor:
                     "bulk_us_enabled",
                     "auto_rolls_enabled", "auto_rolls_in_key_mode", "auto_rolls_only_claim_hour",
                     "autostart", "debug_mode", "auto_mk_enabled", "auto_mk_full_power_only", "lurker_mode", "lurker_final_round_only",
+                    "claim_best_when_nothing_qualifies",
                     "auto_rt_enabled", "auto_rt_after_claim", "mk_only", "auto_dk_enabled",
                     "enable_snipe_chat_reactions", "enable_kakera_snipe_chat_reactions", "op_perk_5_only", "farm_character_enabled", "farm_forcedivorce_before_roll", "farm_forcedivorce_after_claim", "farm_forcedivorce_after_other_claim",
                     "auto_divorce_enabled", "auto_divorce_protect_wishes", "mk_bypass_power_check", "auto_p_enabled", "auto_oh_enabled", "oh_use_individually", "hourly_tu_refresh", "auto_oc_enabled", "oc_collect_after_red", "auto_oq_enabled", "auto_ot_enabled", "sphere_games_daily_only",
@@ -3913,7 +3934,7 @@ class PresetEditor:
                     "humanization_inactivity_seconds", "reactive_snipe_delay",
                     "claim_interval", "roll_interval", "auto_us_limit",
                     "auto_rolls_limit", "panic_roll_minutes", "max_dk_power", "auto_dk_min_power",
-                    "auto_divorce_max_kakera", "rt_min_kakera", "snipe_chat_delay_min", "snipe_chat_delay_max", "max_claim_rank", "max_like_rank",
+                    "auto_divorce_max_kakera", "rt_min_kakera", "claim_best_min_kakera", "snipe_chat_delay_min", "snipe_chat_delay_max", "max_claim_rank", "max_like_rank",
                     "hybrid_panic_instant_claim_min_kakera", "hybrid_panic_instant_claim_max_rank",
                     "oh_unknown_explore_clicks", "sphere_collect_any_last", "kl_amount", "kl_arlp_every", "scrap_amount",
                     "perk10_min_spheres", "perk10_max_characters", "perk10_daily_cap", "perk10_amount",
@@ -3934,7 +3955,7 @@ class PresetEditor:
                                    "humanization_window_minutes", "humanization_inactivity_seconds",
                                    "claim_interval", "roll_interval", "auto_us_limit",
                                    "auto_rolls_limit", "panic_roll_minutes", "max_dk_power", "auto_dk_min_power",
-                                   "auto_divorce_max_kakera", "rt_min_kakera", "max_claim_rank", "max_like_rank",
+                                   "auto_divorce_max_kakera", "rt_min_kakera", "claim_best_min_kakera", "max_claim_rank", "max_like_rank",
                                    "hybrid_panic_instant_claim_min_kakera", "hybrid_panic_instant_claim_max_rank",
                                    "oh_unknown_explore_clicks", "sphere_collect_any_last"]:
                             data[key] = int(float(value))
@@ -3990,6 +4011,8 @@ class PresetEditor:
             data["loot_mode"] = self.widgets["loot_mode"].get()
         if "key_limit_pause_scope" in self.widgets:
             data["key_limit_pause_scope"] = self.widgets["key_limit_pause_scope"].get()
+        if "claim_best_when" in self.widgets:
+            data["claim_best_when"] = self.widgets["claim_best_when"].get()
 
         # Collect boolean fields
         for key in ["rolling", "use_slash_rolls", "pause_on_key_limit", "fast_setup", "auto_perk10", "snipe_mode", "snipe_ignore_min_kakera_reset",
@@ -4002,6 +4025,7 @@ class PresetEditor:
                     "bulk_us_enabled",
                     "auto_rolls_enabled", "auto_rolls_in_key_mode", "auto_rolls_only_claim_hour",
                     "autostart", "debug_mode", "auto_mk_enabled", "auto_mk_full_power_only", "lurker_mode", "lurker_final_round_only",
+                    "claim_best_when_nothing_qualifies",
                     "auto_rt_enabled", "auto_rt_after_claim", "mk_only", "auto_dk_enabled",
                     "enable_snipe_chat_reactions", "enable_kakera_snipe_chat_reactions", "op_perk_5_only", "farm_character_enabled", "farm_forcedivorce_before_roll", "farm_forcedivorce_after_claim", "farm_forcedivorce_after_other_claim",
                     "auto_divorce_enabled", "auto_divorce_protect_wishes", "mk_bypass_power_check", "auto_p_enabled", "auto_oh_enabled", "oh_use_individually", "hourly_tu_refresh", "auto_oc_enabled", "oc_collect_after_red", "auto_oq_enabled", "auto_ot_enabled", "sphere_games_daily_only",
