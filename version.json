@@ -8,12 +8,12 @@
     {
       "path": "mudae_bot.py",
       "url": "https://raw.githubusercontent.com/misutesu-desu/MudaRemote/v5.3.11/mudae_bot.py",
-      "sha256": "8a362cba26663ae4d87a9bb2c20b8bc43a2000bb694deafff2cc96e99bb31ca5"
+      "sha256": "c754d9cafbe4da3bb2e153ed44b64f93515bfb447e5e9d5e99dc1fca4e4aeb1a"
     },
     {
       "path": "mudae_preset_editor.py",
       "url": "https://raw.githubusercontent.com/misutesu-desu/MudaRemote/v5.3.11/mudae_preset_editor.py",
-      "sha256": "06a5eeb691adb60e12b3d6ff45fdde80d0d0406592a37121f9fe52183bff695b"
+      "sha256": "8689ba5139b4d937367ef5b8ba782d728d80dcaa4c18ccea0b23c86582cd35b8"
     },
     {
       "path": "mudae_core/__init__.py",
@@ -28,7 +28,7 @@
     {
       "path": "mudae_core/config.py",
       "url": "https://raw.githubusercontent.com/misutesu-desu/MudaRemote/v5.3.11/mudae_core/config.py",
-      "sha256": "3f57b302451c5836cf556926d5be65bfbdf7209e212ac6367f3f55d6444bc19a"
+      "sha256": "bfd21ad5fdc84d2317aa71cf7e872634b8a2d52506dac696996b0a522e90b6ff"
     },
     {
       "path": "mudae_core/kakera.py",
@@ -83,7 +83,7 @@
     {
       "path": "mudae_core/bot_config.py",
       "url": "https://raw.githubusercontent.com/misutesu-desu/MudaRemote/v5.3.11/mudae_core/bot_config.py",
-      "sha256": "db5bed61461692701dbc404a0afc27cb33d2a295c56e1e9dece934f3fcb15c07"
+      "sha256": "1ecf31e1aca93de9695ca8416617bbedfa79233e3067d58905493cb0fcea6b77"
     },
     {
       "path": "mudae_core/activity_events.py",
@@ -179,6 +179,11 @@
       "path": "mudae_core/account_roles.py",
       "url": "https://raw.githubusercontent.com/misutesu-desu/MudaRemote/v5.3.11/mudae_core/account_roles.py",
       "sha256": "6a68a1553d3d03f0c3aa714c74056ec850b79bad63fc2202123ac9cc53a4b250"
+    },
+    {
+      "path": "mudae_core/best_roll_claim.py",
+      "url": "https://raw.githubusercontent.com/misutesu-desu/MudaRemote/v5.3.11/mudae_core/best_roll_claim.py",
+      "sha256": "6d2f3dd57264279122377f11fe62e9c1c6ea2d95a84b55a16f600cb8ce69664e"
     },
     {
       "path": "mudae_core/bot_reply.py",

@@ -63,6 +63,9 @@
     "rt_only_self_rolls": false,
     "rt_in_command_channel": false,
     "rt_min_kakera": 0,
+    "claim_best_when_nothing_qualifies": false,
+    "claim_best_when": "last round",
+    "claim_best_min_kakera": 0,
     "auto_rt_enabled": true,
     "auto_rt_after_claim": false,
 
