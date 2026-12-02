@@ -284,3 +284,31 @@ def snipe_owner_allowed(owner_id, owner_name, only_from, never_from) -> bool:
     if only_from and not owner & set(only_from):
         return False
     return True
+
+
+# A roll's claim button stays usable for about this long after the roll appears.
+CLAIM_WINDOW_SECONDS = 45
+
+
+def roll_age_seconds(created_at: object, now: Optional[datetime.datetime] = None) -> Optional[float]:
+    """Seconds since a roll appeared, or None when its time is unknown."""
+    if not isinstance(created_at, datetime.datetime) or created_at.tzinfo is None:
+        return None
+    now = now or datetime.datetime.now(datetime.timezone.utc)
+    return max(0.0, (now - created_at).total_seconds())
+
+
+def hybrid_defers_roll(hybrid_window: bool, meets_own_minimum: bool) -> bool:
+    """Whether Hybrid Smart Panic Claim may hold a roll until the batch ends.
+
+    A roll that meets the account's own claim rules is claimed at once, as it
+    is outside the panic window: waiting for the end of a batch outlives the
+    roll's claim window or lets a worse roll be taken first. Only what the
+    account would not claim on its own rules (the panic fallback below the
+    minimum) waits.
+    """
+    return bool(hybrid_window and not meets_own_minimum)
+
+
+def window_closed_line(card: str, age: float) -> str:
+    return f"Not claiming {card}: its claim window closed {float(age):.0f}s after it was rolled."

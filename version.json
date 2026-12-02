@@ -8,7 +8,7 @@
     {
       "path": "mudae_bot.py",
       "url": "https://raw.githubusercontent.com/misutesu-desu/MudaRemote/v5.3.11/mudae_bot.py",
-      "sha256": "f3a2f5ec2558c2ee11e58d52a2fb691e338d4709a6ed492acb4ef49afc99ffb6"
+      "sha256": "76ff3f522b0ec85144a740d03a7c4a9292e4664c837f9d353606b2b011e54413"
     },
     {
       "path": "mudae_preset_editor.py",
@@ -23,7 +23,7 @@
     {
       "path": "mudae_core/claiming.py",
       "url": "https://raw.githubusercontent.com/misutesu-desu/MudaRemote/v5.3.11/mudae_core/claiming.py",
-      "sha256": "7a3af3402178292d5ccae9fc0ea4fb17fbf752f3031229074724d9ecf0a1224c"
+      "sha256": "391b0e83afb6ff57158e9b99e94eaea95c0bc0ae672597220e0c9308b2996996"
     },
     {
       "path": "mudae_core/config.py",
