@@ -368,6 +368,7 @@ _install_discord_login_fallbacks()
 from mudae_core.fast_setup import FastSetup
 from mudae_core.perk_upgrade import Perk10Settings, PerkUpgrader, sphere_games_pending
 from mudae_core import manual_commands as _manual
+from mudae_core.claiming import CLAIM_WINDOW_SECONDS, hybrid_defers_roll, roll_age_seconds, window_closed_line
 from mudae_core.memory_diag import install_interaction_limit, memory_report, release_free_memory
 from mudae_core.key_limit import AREA_OTHER, key_limit_blocks, key_limit_pause_line
 from mudae_core.totals import KAKERA as TOTAL_KAKERA, SPHERES as TOTAL_SPHERES, SOURCE_MANUAL
@@ -7488,6 +7489,10 @@ def run_bot(preset_name, preset_data, log_function=print_log):
                 continue
 
             c_name = embed.author.name.lower()
+            roll_age = roll_age_seconds(getattr(msg, "created_at", None))
+            if roll_age is not None and roll_age > CLAIM_WINDOW_SECONDS:
+                BotLogger.log(window_closed_line(embed.author.name.strip(), roll_age), preset_name, "CLAIM", client)
+                continue
             if is_free_event(embed):
                 if client.auto_free_claim_enabled:
                     BotLogger.log(f"Detected free event card: {c_name}", preset_name, "CLAIM")
@@ -7915,11 +7920,23 @@ def run_bot(preset_name, preset_data, log_function=print_log):
 
     async def claim_character(client, channel, msg, is_kakera=False, is_rt_claim=False, is_snipe=False, is_free_claim=False, kakera_value=None, is_mk_roll=False, is_purple_only=False, allow_special_purple=False, allow_rt=True):
         if client.is_paused or not msg or not msg.embeds: return False
-        if not is_kakera and getattr(client, 'is_claiming', False): return False
+
+        def skip_line(reason, level="CLAIM"):
+            try:
+                card = (msg.embeds[0].author.name or "a roll").strip()
+            except Exception:
+                card = "a roll"
+            BotLogger.log(f"Not claiming {card}: {reason}.", preset_name, level, client)
+
+        if not is_kakera and getattr(client, 'is_claiming', False):
+            skip_line("another claim of this account is still being sent")
+            return False
 
         rt_registered = False
         claim_registered = False
-        if not is_kakera and msg.id in client.processed_claim_messages: return False
+        if not is_kakera and msg.id in client.processed_claim_messages:
+            skip_line("this account already handled this roll", "DEBUG")
+            return False
 
         embed = msg.embeds[0]
         char_name = (embed.author.name if embed.author else "Unknown").strip()
@@ -7934,6 +7951,7 @@ def run_bot(preset_name, preset_data, log_function=print_log):
             if val is not None: kakera_str = f" ({val} ka)"
 
         if not is_kakera and not is_rt_claim and not is_free_claim and not is_character_snipe_allowed(is_external_snipe=is_snipe):
+            skip_line("no claim and no usable $rt now")
             return False
 
         if not is_kakera and not is_free_claim and not is_rt_claim and not client.claim_right_available:
@@ -9179,7 +9197,11 @@ def run_bot(preset_name, preset_data, log_function=print_log):
                     in_panic_hour = True
 
             process = True
-            use_hybrid = getattr(client, 'enable_hybrid_panic_claim', False) and in_panic_hour
+            hybrid_window = getattr(client, 'enable_hybrid_panic_claim', False) and in_panic_hour
+            # A roll that meets this account's own rules is claimed at once, as
+            # outside the panic window; only the rest waits for the batch end.
+            meets_own_minimum = not is_avoided and (is_wl or k_val >= client.current_min_kakera_for_roll_claim)
+            use_hybrid = hybrid_defers_roll(hybrid_window, meets_own_minimum)
             basic_panic_fallback = basic_panic_claim_fallback_active()
 
             if use_hybrid:
