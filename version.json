@@ -186,6 +186,11 @@
       "sha256": "78f87aef7f8077da42f4d6ae98149aef229541266d2f4a6a0a48c89bf4a5d5b4"
     },
     {
+      "path": "mudae_core/main_alt_coop.py",
+      "url": "https://raw.githubusercontent.com/misutesu-desu/MudaRemote/v5.3.12/mudae_core/main_alt_coop.py",
+      "sha256": "c1cc8c753da97b8bd57ff18154f66692e2316db307b3942e45b49e4f7acb0c8f"
+    },
+    {
       "path": "mudae_core/bot_reply.py",
       "url": "https://raw.githubusercontent.com/misutesu-desu/MudaRemote/v5.3.12/mudae_core/bot_reply.py",
       "sha256": "f539a01360c7a2c82a5315fd4a7d4fa282b56e991a75e90065eeee07b11fea3b"
