@@ -252,7 +252,8 @@ class RuntimeHandOff(unittest.IsolatedAsyncioTestCase):
         await on_message_helper(main, "offer_own_roll_to_alts")(message, (main.user.id, main.user.name))
         await self.drain()
         button.click.assert_not_awaited()
-        self.assertTrue(any("nobody of this profile can claim Rem now" in line for line in self.logs), self.logs)
+        self.assertTrue(any("Not claiming Rem (rolled by the main, 300 ka): nobody of this profile can claim it now" in line
+                            for line in self.logs), self.logs)
 
     async def test_a_roll_below_everyones_minimum_is_left_alone(self):
         main, alt = self.accounts(main_claim=False, alt_claim=True, alts_claim_main_rolls=True)

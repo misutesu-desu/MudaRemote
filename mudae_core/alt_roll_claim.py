@@ -32,6 +32,15 @@ reason (busy, no answer in time) is offered again while its claim window is
 open, and a better roll of the same batch is always offered before a worse
 one (``OpenRolls``).
 
+Every mode, either switch on: a good roll that neither the roller nor the
+main takes goes to another alt with a claim (alt to alt), so it is not lost;
+the two older modes keep their meaning for the roller and the main. Every
+free claim of the profile comes before any $rt; an account without a claim
+may spend its OWN $rt on a roll of the profile only by its own $rt settings
+("Use $rt Automatically", the $rt minimum, and "$rt only on own rolls" off
+for another account's roll). One account acts per roll (the board), and a
+good roll nobody can take logs one line.
+
 ``ClaimCoordinator`` still owns every click; this board only
 decides which account of the profile may try. Pure logic (no Discord);
 ``mudae_bot.py`` wires it.
@@ -54,8 +63,8 @@ MODE_SMART = "smart"
 MODES = (MODE_WHEN_ALT_PASSES, MODE_PREFER_MAIN, MODE_SMART)
 DEFAULT_MODE = MODE_SMART
 MODE_CHOICES = {
-    MODE_WHEN_ALT_PASSES: "When the alt would not claim (the alt keeps its own good rolls)",
-    MODE_PREFER_MAIN: "Prefer the main (the main takes anything good for it; alts keep their claims)",
+    MODE_WHEN_ALT_PASSES: "When the alt would not claim (the alt keeps its own good rolls; another alt takes what nobody else can)",
+    MODE_PREFER_MAIN: "Prefer the main (the main takes anything good for it; alts keep their claims; another alt takes what nobody else can)",
     MODE_SMART: "Smart (whoever can claim takes it, whoever rolled it)",
 }
 
@@ -113,24 +122,29 @@ def main_should_be_asked(mode, alt_would_claim):
     return not alt_would_claim
 
 
-def smart_ranking(*, roller, order, good, can_claim, main_key=None):
+def smart_ranking(*, roller, order, good, can_claim, main_key=None, restore_only=()):
     """Smart mode: the accounts that may claim one roll, best first ([] = nobody).
 
     ``roller`` rolled it; ``order`` = every account of the profile, the main
     first then the alts in Account Tokens order; ``good[key]`` = the roll is
     good under that account's OWN rules; ``can_claim[key]`` = that account has
-    a claim now (or its existing rules would use $rt). Only one account ever
-    claims: the first that commits on the board, asked in this order.
+    a claim now (or its own $rt rules would use $rt); ``restore_only`` = the
+    accounts of ``can_claim`` that could take it only with $rt. Only one
+    account ever claims: the first that commits on the board, asked in this
+    order.
 
-    1. an account without a claim is never chosen; nothing when the roll is
-       good for nobody;
-    2. the accounts it is good for come first, then the other accounts with a
-       claim (so a good roll is not lost);
-    3. inside each group: the main, then the roller, then the alts in order.
+    1. an account without a claim (or usable $rt) is never chosen; nothing
+       when the roll is good for nobody;
+    2. every account with a free claim comes before every account that would
+       need $rt (no $rt is spent while a claim of the profile is free);
+    3. inside each of those: the accounts it is good for first, then the
+       others (so a good roll is not lost);
+    4. inside each group: the main, then the roller, then the alts in order.
     """
     keys = list(dict.fromkeys(list(order or ()) + ([roller] if roller is not None else [])))
     good = good or {}
     can_claim = can_claim or {}
+    restore_only = set(restore_only or ())
     if not any(good.get(key) for key in keys):
         return []
     main = main_key if main_key is not None else (keys[0] if keys else None)
@@ -138,10 +152,136 @@ def smart_ranking(*, roller, order, good, can_claim, main_key=None):
     def rank(key):
         return (0 if key == main else 1 if key == roller else 2, keys.index(key))
 
-    candidates = [key for key in keys if can_claim.get(key)]
-    first = sorted((key for key in candidates if good.get(key)), key=rank)
-    second = sorted((key for key in candidates if not good.get(key)), key=rank)
-    return first + second
+    ranked = []
+    for needs_rt in (False, True):
+        candidates = [key for key in keys if can_claim.get(key) and (key in restore_only) == needs_rt]
+        ranked += sorted((key for key in candidates if good.get(key)), key=rank)
+        ranked += sorted((key for key in candidates if not good.get(key)), key=rank)
+    return ranked
+
+
+# ---------------------------------------------------------------------------
+# Any account of the profile claims any good roll; one $rt at most
+# ---------------------------------------------------------------------------
+CLAIM = "claim"
+RESTORE = "rt"
+
+
+def handoff_restore_blocker(*, rt_available, auto_rt_enabled, rt_only_self_rolls, own_roll=False,
+                            kakera=None, restore_min_kakera=0, own_wish=False, restore_for_wishlist=False,
+                            rt_in_flight=False):
+    """Why an account without a claim may NOT spend its own $rt on a roll of
+    the profile handed to it, or None when it may.
+
+    Only that account's own $rt settings decide: "Use $rt Automatically"
+    (``auto_rt_enabled``), "$rt only on own rolls" (``rt_only_self_rolls``:
+    never for another account's roll), the $rt minimum
+    (``restore_min_kakera``) and "$rt ignores the minimum for wishes".
+    ``kakera=None``: value not known yet (a quick look before the roll is
+    judged): the value is not checked.
+    """
+    if not rt_available:
+        return "has no claim and no $rt now"
+    if not auto_rt_enabled:
+        return "has no claim; Use $rt Automatically is off"
+    if rt_only_self_rolls and not own_roll:
+        return "has no claim; $rt only on own rolls keeps its $rt for its own rolls"
+    if rt_in_flight:
+        return "has no claim; its $rt is already being sent"
+    if kakera is not None and not (own_wish and restore_for_wishlist):
+        minimum = max(0, _int(restore_min_kakera))
+        if _int(kakera) < minimum:
+            return "has no claim; {} ka is below its $rt minimum ({} ka)".format(_int(kakera), minimum)
+    return None
+
+
+def claim_kind(*, claim_available, restore_blocker=None):
+    """``(kind, reason)`` of one account for one roll: ``CLAIM`` (a free
+    claim), ``RESTORE`` (only its $rt, allowed by its own rules) or None."""
+    if claim_available:
+        return CLAIM, None
+    if restore_blocker is None:
+        return RESTORE, None
+    return None, restore_blocker
+
+
+def claims_first(keys, kinds):
+    """``keys`` (already in asking order) with every free claim before every $rt (stable)."""
+    keys = list(keys or ())
+    kinds = kinds or {}
+    return [key for key in keys if kinds.get(key) == CLAIM] + [key for key in keys if kinds.get(key) != CLAIM]
+
+
+def roller_keeps(*, good, kind, other_has_claim):
+    """Does the roller claim its own roll by its own rules (nobody else asked first)?
+
+    A free claim: yes. Only $rt: only when no other account of the profile
+    has a free claim (a claim is used before any $rt)."""
+    if not good:
+        return False
+    if kind == CLAIM:
+        return True
+    return kind == RESTORE and not other_has_claim
+
+
+def main_kind_for_alt_roll(main_kind, main_reason, *, others_have_claim):
+    """Older modes, an alt's roll: ``None`` when the main may be asked, else why not.
+
+    The main is asked with a free claim; with only its $rt, only when no other
+    account (the roller included) has a free claim."""
+    if main_kind == CLAIM:
+        return None
+    if main_kind == RESTORE:
+        return "only has its $rt and another account has a claim" if others_have_claim else None
+    return main_reason or "has no claim now"
+
+
+def fallback_to_alts(state, *, roller_keeps_it):
+    """Older modes, an alt's roll the main did not take: may the other alts be asked?
+
+    Not when the roller claims it itself, nor when the main committed (a
+    click or $rt went out, or is still going: exactly one account acts)."""
+    if roller_keeps_it:
+        return False
+    return state in (None, PASSED, GAVE_UP)
+
+
+def collected_rolls_block(key_mode, collected_values, offered_value):
+    """Do a taker's own kept rolls (claimed at the end of its batch) stop it taking a handed roll?
+
+    Outside key mode: any kept roll does (as before). In key mode every
+    account rolls on its own, and the rolls it keeps for the end of its batch
+    block only when one is worth at least the handed roll, so a 272 ka roll
+    of another account is not lost to a 90 ka fallback."""
+    values = [_int(value) for value in (collected_values or ())]
+    if not values:
+        return False
+    if not key_mode:
+        return True
+    return max(values) >= _int(offered_value)
+
+
+def rt_taken_line(card, roller_label):
+    """Log line: 'took X rolled by alt 1 with $rt' (the logger adds the account)."""
+    return "took {} rolled by {} with $rt".format(card, roller_label or "another account")
+
+
+def nobody_line(card, roller_label, reasons, kakera=None):
+    """Log line: 'Not claiming X (rolled by alt 1, 272 ka): nobody of this profile can
+    claim it now - the main has no claim now; ...'.
+
+    ``reasons`` = ``(label, reason)``; a reason of "" means ``label`` is
+    already the whole text ("alt 1 is paused")."""
+    value = ", {} ka".format(_int(kakera)) if kakera is not None else ""
+    parts = []
+    for label, reason in (reasons or ()):
+        if reason:
+            parts.append("{} {}".format(label, reason))
+        elif reason == "" and label:
+            parts.append(str(label))
+    text = "; ".join(parts)
+    return "Not claiming {} (rolled by {}{}): nobody of this profile can claim it now{}".format(
+        card, roller_label or "an account", value, " - " + text if text else "")
 
 
 def smart_reason(chosen, *, roller, good, can_claim, labels=None):
@@ -254,7 +394,7 @@ class Offer:
     may be asked for this roll; none of them claims it outside the hand-off."""
 
     __slots__ = ("message_id", "taker_key", "offerer_key", "offerer_label", "card", "state", "reason",
-                 "opened", "candidates", "asked")
+                 "opened", "candidates", "asked", "passes")
 
     def __init__(self, message_id, taker_key, offerer_key, offerer_label, card, candidates):
         self.message_id = message_id
@@ -267,6 +407,7 @@ class Offer:
         self.opened = time.monotonic()
         self.candidates = frozenset(candidates or ()) | {taker_key}
         self.asked = [taker_key]
+        self.passes = []  # (taker_key, reason) of every taker that passed, in order (for the one line)
 
     # Old names (alt → main direction), kept for readability of the alt path.
     @property
@@ -320,6 +461,12 @@ class AltRollBoard:
         with self._lock:
             return self._offers.get(message_id)
 
+    def passes(self, message_id):
+        """``[(taker_key, reason)]`` of the takers that passed on this roll, in order."""
+        with self._lock:
+            offer = self._offers.get(message_id)
+            return list(offer.passes) if offer is not None else []
+
     def state(self, message_id):
         with self._lock:
             offer = self._offers.get(message_id)
@@ -357,6 +504,7 @@ class AltRollBoard:
                 return False
             offer.state = PASSED
             offer.reason = str(reason or "")
+            offer.passes.append((main_key, offer.reason))
             return True
 
     def reopen(self, message_id, offerer_key):

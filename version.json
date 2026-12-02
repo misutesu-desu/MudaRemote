@@ -8,12 +8,12 @@
     {
       "path": "mudae_bot.py",
       "url": "https://raw.githubusercontent.com/misutesu-desu/MudaRemote/v5.3.12/mudae_bot.py",
-      "sha256": "5a170e38a8456b333d29adaecc635b97c7b58a6dc9a81508cf7664744df61b85"
+      "sha256": "ba2ec830e07de04b13b595045161542046f1cb09e5f546d9536bffeaf134caca"
     },
     {
       "path": "mudae_preset_editor.py",
       "url": "https://raw.githubusercontent.com/misutesu-desu/MudaRemote/v5.3.12/mudae_preset_editor.py",
-      "sha256": "a21a9473e1562c06157022469e50eaf205d95fdf22f7837c0590f1d3fd2d3782"
+      "sha256": "43731ea0d829af7bc6536a655ee339b828d67acf2b26e14044e367716ec7de03"
     },
     {
       "path": "mudae_core/__init__.py",
@@ -183,7 +183,7 @@
     {
       "path": "mudae_core/alt_roll_claim.py",
       "url": "https://raw.githubusercontent.com/misutesu-desu/MudaRemote/v5.3.12/mudae_core/alt_roll_claim.py",
-      "sha256": "78f87aef7f8077da42f4d6ae98149aef229541266d2f4a6a0a48c89bf4a5d5b4"
+      "sha256": "510888249fec5af06898fe2ad8640e2778d4b94fbe9150ba0fecaaa141dd73e0"
     },
     {
       "path": "mudae_core/main_alt_coop.py",
