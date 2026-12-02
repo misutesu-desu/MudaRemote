@@ -11,6 +11,7 @@ from datetime import timezone
 from types import SimpleNamespace
 
 from mudae_core.claiming import expand_claim_emojis
+from mudae_core.coordinator import normalize_max_sides
 from mudae_core.fast_setup import setup_round
 from mudae_core.perk_upgrade import Perk10Settings
 from mudae_core.filters import CharacterNameSet, split_dollar_names
@@ -284,6 +285,10 @@ def configure_client(
         "randomized_claim_reactions"
     ) or ["💖", "💗", "💘", "❤️", "👍", "🔥"]
     client.main_account_id = str(preset_data.get("main_account_id") or "").strip()
+    # Side rolls: alts roll for the main when it found nothing (mudae_core.coordinator).
+    client.side_rolls_for_main = bool(preset_data.get("side_rolls_for_main", False))
+    client.side_rolls_max_per_reset = normalize_max_sides(preset_data.get("side_rolls_max_per_reset", 1))
+    client.side_claim_leftovers = bool(preset_data.get("side_claim_leftovers", False))
     client.scheduled_roll_times = preset_data.get("scheduled_roll_times") or []
     client.kakera_priority_order = preset_data.get("kakera_priority_order") or [
         "kakeraP",
@@ -694,6 +699,7 @@ LIVE_CONFIG_ATTRIBUTES = frozenset({
     "snipe_ignore_min_kakera_reset", "wishlist", "series_snipe_mode",
     "series_snipe_only_self_rolls", "series_snipe_delay", "series_wishlist",
     "snipe_channels", "kakera_snipe_channels", "main_account_id",
+    "side_rolls_for_main", "side_rolls_max_per_reset", "side_claim_leftovers",
     "avoid_list", "base_max_claim_rank", "base_max_like_rank",
     "kakera_snipe_mode_active", "kakera_snipe_threshold",
     "enable_reactive_self_snipe", "reactive_snipe_delay",

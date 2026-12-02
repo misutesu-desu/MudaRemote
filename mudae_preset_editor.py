@@ -702,6 +702,9 @@ DEFAULTS = {
     "slash_claim_target": "",
     "slash_claim_limit": 0,
     "slash_claim_window_minutes": 180,
+    "side_rolls_for_main": False,
+    "side_rolls_max_per_reset": 1,
+    "side_claim_leftovers": False,
 }
 
 # Boolean settings with their display names and defaults
@@ -710,6 +713,8 @@ BOOL_SETTINGS = [
     ("use_slash_rolls", "Use /slash commands for rolls and $tu (Earn 10% more Kakera)", False),
     ("pause_on_key_limit", "Pause on Key Limit", True),
     ("fast_setup", "Fast setup (send a $ta message once so $tu shows what the bot reads)", False),
+    ("side_rolls_for_main", "Alts Roll for the Main When It Finds Nothing", False),
+    ("side_claim_leftovers", "Alts May Claim Leftovers for Themselves", False),
     ("snipe_mode", "Snipe Characters (Claim characters rolled by other people)", False),
     ("snipe_ignore_min_kakera_reset", "Panic Claim (Claim ANY character right before your timer resets)", False),
     ("series_snipe_mode", "Series Sniping (Auto-claim any character from specific shows/games)", False),
@@ -804,6 +809,7 @@ NUMERIC_SETTINGS = [
     ("loot_max_cooldown", "Maximum Loot Cooldown (seconds)", 40.0, float),
     ("slash_claim_limit", "Shared Slash Claim Limit (0 = disabled)", 0, int),
     ("slash_claim_window_minutes", "Shared Slash Claim Window (minutes)", 180, int),
+    ("side_rolls_max_per_reset", "Max Alts per Claim Reset (1-10)", 1, int),
 ]
 
 # Text/list settings
@@ -2713,6 +2719,16 @@ class PresetEditor:
             "Auto $rt After Claim (Also controls $rt for Kakera farm claims)",
             description="When disabled, forcedivorce farming will never use $rt by itself.",
         )
+        side_rolls_var = self.add_checkbox(
+            claim_frame.content, "side_rolls_for_main", "Alts Roll for the Main When It Finds Nothing",
+            description="With several Account Tokens: when the first token (the main) ends its rolls with its claim unused and nothing to claim, its alts roll one at a time and the main claims from their rolls with its own rules.\nOff in Key Farming Mode.",
+        )
+        side_rolls_sub = self.create_subframe(claim_frame.content, side_rolls_var, "side_rolls_for_main")
+        self.add_number_field(side_rolls_sub, "side_rolls_max_per_reset", "Max Alts per Claim Reset (1-10)", 1)
+        self.add_checkbox(
+            side_rolls_sub, "side_claim_leftovers", "Alts May Claim Leftovers for Themselves",
+            description="An alt claims a card it rolled for the main only after the main passed on it, with the alt's own rules.",
+        )
 
         # Hybrid Smart Panic Claim
         hybrid_var = self.add_checkbox(claim_frame.content, "enable_hybrid_panic_claim", "Hybrid Smart Panic Claim (Instantly claim high-value characters in the last claim hour, collect others)")
@@ -3623,7 +3639,8 @@ class PresetEditor:
                     "hybrid_panic_instant_claim_max_rank", "oh_unknown_explore_clicks", "sphere_collect_any_last",
                     "perk10_min_spheres", "perk10_max_characters", "perk10_daily_cap", "perk10_amount",
                     "scrap_target_id", "slash_claim_target", "kl_amount", "kl_arlp_every", "scrap_amount",
-                    "loot_min_cooldown", "loot_max_cooldown", "slash_claim_limit", "slash_claim_window_minutes"]:
+                    "loot_min_cooldown", "loot_max_cooldown", "slash_claim_limit", "slash_claim_window_minutes",
+                    "side_rolls_max_per_reset"]:
             if key in self.widgets:
                 widget = self.widgets[key]
                 if isinstance(widget, (ttk.Entry, tk.Entry)):
@@ -3658,7 +3675,8 @@ class PresetEditor:
                     "auto_rt_enabled", "auto_rt_after_claim", "mk_only", "auto_dk_enabled",
                     "enable_snipe_chat_reactions", "enable_kakera_snipe_chat_reactions", "op_perk_5_only", "farm_character_enabled", "farm_forcedivorce_before_roll", "farm_forcedivorce_after_claim", "farm_forcedivorce_after_other_claim",
                     "auto_divorce_enabled", "auto_divorce_protect_wishes", "mk_bypass_power_check", "auto_p_enabled", "auto_oh_enabled", "oh_use_individually", "hourly_tu_refresh", "auto_oc_enabled", "oc_collect_after_red", "auto_oq_enabled", "auto_ot_enabled", "sphere_games_daily_only",
-                    "enable_hybrid_panic_claim", "immediate_kakera_click", "collect_purple_kakera", "wish_starwish_kakera_only"]:
+                    "enable_hybrid_panic_claim", "immediate_kakera_click", "collect_purple_kakera", "wish_starwish_kakera_only",
+                    "side_rolls_for_main", "side_claim_leftovers"]:
             if key in self.widgets:
                 var = self.widgets[key]
                 if isinstance(var, tk.BooleanVar):
@@ -3917,7 +3935,8 @@ class PresetEditor:
                     "hybrid_panic_instant_claim_min_kakera", "hybrid_panic_instant_claim_max_rank",
                     "oh_unknown_explore_clicks", "sphere_collect_any_last", "kl_amount", "kl_arlp_every", "scrap_amount",
                     "perk10_min_spheres", "perk10_max_characters", "perk10_daily_cap", "perk10_amount",
-                    "loot_min_cooldown", "loot_max_cooldown", "slash_claim_limit", "slash_claim_window_minutes"]
+                    "loot_min_cooldown", "loot_max_cooldown", "slash_claim_limit", "slash_claim_window_minutes",
+                    "side_rolls_max_per_reset"]
         for key in numeric_keys:
             if key in self.widgets:
                 value = self.widgets[key].get().strip()
@@ -3936,7 +3955,7 @@ class PresetEditor:
                                    "auto_rolls_limit", "panic_roll_minutes", "max_dk_power", "auto_dk_min_power",
                                    "auto_divorce_max_kakera", "rt_min_kakera", "max_claim_rank", "max_like_rank",
                                    "hybrid_panic_instant_claim_min_kakera", "hybrid_panic_instant_claim_max_rank",
-                                   "oh_unknown_explore_clicks", "sphere_collect_any_last"]:
+                                   "oh_unknown_explore_clicks", "sphere_collect_any_last", "side_rolls_max_per_reset"]:
                             data[key] = int(float(value))
                         else:
                             data[key] = float(value)
@@ -4005,7 +4024,8 @@ class PresetEditor:
                     "auto_rt_enabled", "auto_rt_after_claim", "mk_only", "auto_dk_enabled",
                     "enable_snipe_chat_reactions", "enable_kakera_snipe_chat_reactions", "op_perk_5_only", "farm_character_enabled", "farm_forcedivorce_before_roll", "farm_forcedivorce_after_claim", "farm_forcedivorce_after_other_claim",
                     "auto_divorce_enabled", "auto_divorce_protect_wishes", "mk_bypass_power_check", "auto_p_enabled", "auto_oh_enabled", "oh_use_individually", "hourly_tu_refresh", "auto_oc_enabled", "oc_collect_after_red", "auto_oq_enabled", "auto_ot_enabled", "sphere_games_daily_only",
-                    "enable_hybrid_panic_claim", "immediate_kakera_click", "collect_purple_kakera", "wish_starwish_kakera_only"]:
+                    "enable_hybrid_panic_claim", "immediate_kakera_click", "collect_purple_kakera", "wish_starwish_kakera_only",
+                    "side_rolls_for_main", "side_claim_leftovers"]:
             if key in self.widgets:
                 data[key] = self.widgets[key].get()
 
