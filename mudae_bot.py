@@ -378,7 +378,7 @@ from mudae_core import main_alt_coop as _coop
 from mudae_core.coordinator import SideRollCoordinator
 from mudae_core.memory_diag import install_interaction_limit, memory_report, release_free_memory
 from mudae_core.key_limit import AREA_OTHER, end_key_limit_pause, key_limit_blocks, start_key_limit_pause
-from mudae_core.logs import action_summary, build_line as build_log_line
+from mudae_core.logs import action_summary, build_line as build_log_line, is_secret_like
 from mudae_core import best_roll_claim as _best_roll
 from mudae_core.totals import KAKERA as TOTAL_KAKERA, SPHERES as TOTAL_SPHERES, SOURCE_MANUAL
 
@@ -887,7 +887,13 @@ class BotLogger:
     @classmethod
     def register_secrets(cls, *values):
         with cls._file_lock:
-            cls._known_secrets.update(str(value) for value in values if value and len(str(value)) >= 6)
+            cls._known_secrets.update(str(value) for value in values if value and is_secret_like(value))
+
+    @classmethod
+    def reset_secrets(cls):
+        """Forget every registered value (runtime reset, tests): none leaks into the next run."""
+        with cls._file_lock:
+            cls._known_secrets.clear()
 
     @classmethod
     def log(cls, message, preset_name="MudaRemote", log_type="INFO", client=None):
@@ -11781,6 +11787,7 @@ def reset_mobile_runtime():
     _profile_accounts = _alt_claim.ProfileAccounts()
     _kakera_share_board = _alt_claim.AltRollBoard()
     _side_roll_coordinator = SideRollCoordinator()
+    BotLogger.reset_secrets()
 
 def parse_args(argv=None):
     import argparse

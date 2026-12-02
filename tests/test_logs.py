@@ -81,8 +81,10 @@ class RedactionTests(unittest.TestCase):
         self.assertNotIn(FAKE_TOKEN, logs.redact_text("login with " + FAKE_TOKEN))
 
     def test_known_secret(self):
-        out = logs.redact_text("value hunter2-secret here", secrets=["hunter2-secret"])
-        self.assertNotIn("hunter2-secret", out)
+        known = "-".join(("hunter2", "secret", "value", "abcdefgh"))  # assembled at run time, >= 24 chars
+        out = logs.redact_text("value " + known + " here", secrets=[known])
+        self.assertNotIn(known, out)
+        self.assertIn("[token removed]", out)
 
     def test_authorization_header(self):
         for text in ("Authorization: abcdef123456", "authorization=Bot abcdef123456", "Bearer " + "a" * 30):
@@ -106,9 +108,24 @@ class RedactionTests(unittest.TestCase):
         self.assertEqual(logs.redact_text(once), once)
 
     def test_build_line_redacts_message_and_profile(self):
-        line = logs.build_line(WHEN, "p", "ERROR", "bad " + FAKE_TOKEN + " mine-secret-1", secrets=["mine-secret-1"])
+        mine = "-".join(("mine", "secret", "number", "one", "xyz1"))  # assembled at run time
+        line = logs.build_line(WHEN, "p", "ERROR", "bad " + FAKE_TOKEN + " " + mine, secrets=[mine])
         self.assertNotIn(FAKE_TOKEN, line)
-        self.assertNotIn("mine-secret-1", line)
+        self.assertNotIn(mine, line)
+
+    def test_short_or_word_like_secrets_are_never_removed(self):
+        for word in ("second", "first", "token-1", "two words", "x" * 23):
+            self.assertFalse(logs.is_secret_like(word))
+            out = logs.redact_text("the " + word + " line", secrets=[word])
+            self.assertEqual(out, "the " + word + " line")
+        self.assertEqual(logs.build_line(WHEN, "p", "INFO", "second line", secrets=["second"]).split(" | ")[-1], "second line")
+
+    def test_long_credential_like_secret_is_removed_everywhere(self):
+        secret = "".join(("zq", "7")) * 12  # assembled at run time, 36 characters, no spaces
+        self.assertTrue(logs.is_secret_like(secret))
+        self.assertNotIn(secret, logs.redact_text("a " + secret + " b", secrets=[secret]))
+        self.assertNotIn(secret, logs.build_line(WHEN, secret, "INFO", "login " + secret, secrets=[secret]))
+        self.assertNotIn(secret, logs.export_text(["x " + secret], secrets=[secret]))
 
     def test_export_redacts_old_files(self):
         text = logs.export_text(["[2026-01-02 03:04:05] [p] [INFO] token " + FAKE_TOKEN])
