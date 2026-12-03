@@ -1,8 +1,11 @@
 import json
 import os
+import sys
 import tempfile
 import unittest
+from unittest import mock
 
+from mudae_core import config as config_module
 from mudae_core.config import atomic_write_json, parse_dk_schedule_time, seconds_until_window_end, parse_inactive_hours, parse_scheduled_times, validate_preset
 
 
@@ -219,6 +222,58 @@ class ConfigTests(unittest.TestCase):
         self.assertTrue(any("server_reset_minute" in err for err in validate_preset(invalid_too_high)))
         invalid_string = dict(base, server_reset_minute="abc")
         self.assertTrue(any("server_reset_minute" in err for err in validate_preset(invalid_string)))
+
+
+class AtomicWriteRetryTests(unittest.TestCase):
+    """A save must survive the moment another process holds presets.json open."""
+
+    def setUp(self):
+        self.directory = tempfile.TemporaryDirectory()
+        self.addCleanup(self.directory.cleanup)
+        self.path = os.path.join(self.directory.name, "presets.json")
+        atomic_write_json(self.path, {"old": True})
+        sleep = mock.patch.object(config_module.time, "sleep")
+        self.sleep = sleep.start()
+        self.addCleanup(sleep.stop)
+
+    def leftover_temp_files(self):
+        return [name for name in os.listdir(self.directory.name) if name.endswith(".tmp")]
+
+    def test_short_lock_is_waited_out(self):
+        real_replace = os.replace
+        refusals = [PermissionError(5, "Access is denied")] * 2
+
+        def replace(source, destination):
+            if refusals:
+                raise refusals.pop()
+            real_replace(source, destination)
+
+        with mock.patch.object(config_module.os, "replace", side_effect=replace):
+            atomic_write_json(self.path, {"new": True})
+        with open(self.path, encoding="utf-8") as handle:
+            self.assertEqual(json.load(handle), {"new": True})
+        self.assertEqual(self.sleep.call_count, 2)
+        self.assertEqual(self.leftover_temp_files(), [])
+
+    def test_lasting_lock_still_fails_and_keeps_the_old_file(self):
+        with mock.patch.object(config_module.os, "replace", side_effect=PermissionError(5, "Access is denied")):
+            with self.assertRaises(PermissionError):
+                atomic_write_json(self.path, {"new": True})
+        with open(self.path, encoding="utf-8") as handle:
+            self.assertEqual(json.load(handle), {"old": True})
+        self.assertEqual(self.sleep.call_count, config_module._REPLACE_ATTEMPTS - 1)
+        self.assertEqual(self.leftover_temp_files(), [])
+
+    @unittest.skipUnless(sys.platform == "win32", "Windows sharing lock")
+    def test_reader_closing_mid_save_lets_the_save_through(self):
+        reader = open(self.path, encoding="utf-8")
+        self.sleep.side_effect = lambda _seconds: reader.close()
+        try:
+            atomic_write_json(self.path, {"new": True})
+        finally:
+            reader.close()
+        with open(self.path, encoding="utf-8") as handle:
+            self.assertEqual(json.load(handle), {"new": True})
 
 
 if __name__ == "__main__":

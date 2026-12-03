@@ -4,6 +4,7 @@ import json
 import math
 import os
 import re
+import time
 import datetime
 import uuid
 
@@ -87,6 +88,26 @@ def _create_temp_file(directory):
     raise FileExistsError("Could not find a free temporary file name in {}".format(directory))
 
 
+_REPLACE_ATTEMPTS = 10
+_REPLACE_RETRY_SECONDS = 0.1
+
+
+def _replace_with_retry(source, destination):
+    """``os.replace`` that waits out a short sharing lock on Windows.
+
+    A running bot reading presets.json, an antivirus scan or the search indexer keeps the file open
+    without delete sharing for a moment, and the rename fails with WinError 5. Try again for about a
+    second before giving up."""
+    for attempt in range(_REPLACE_ATTEMPTS):
+        try:
+            os.replace(source, destination)
+            return
+        except PermissionError:
+            if attempt == _REPLACE_ATTEMPTS - 1:
+                raise
+            time.sleep(_REPLACE_RETRY_SECONDS)
+
+
 def atomic_write_json(path, data, indent=4):
     """Write JSON beside its destination, fsync it, then atomically replace."""
     directory = os.path.dirname(os.path.abspath(path))
@@ -98,7 +119,7 @@ def atomic_write_json(path, data, indent=4):
             handle.write("\n")
             handle.flush()
             os.fsync(handle.fileno())
-        os.replace(temp_path, path)
+        _replace_with_retry(temp_path, path)
     except Exception:
         try:
             os.remove(temp_path)
