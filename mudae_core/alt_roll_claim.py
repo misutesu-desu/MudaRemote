@@ -41,6 +41,13 @@ may spend its OWN $rt on a roll of the profile only by its own $rt settings
 for another account's roll). One account acts per roll (the board), and a
 good roll nobody can take logs one line.
 
+A card wished by any account of the profile, whoever rolled it, is decided
+the same way (``wish_ranking``): the wisher with a free claim, the wisher
+with its own $rt, any other account with a free claim, then any other
+account whose $rt rules allow; a click that does not land lets the next
+account try inside the claim window. Another player's roll that two or more
+accounts may snipe is shared the same way (``snipe_ranking``).
+
 ``ClaimCoordinator`` still owns every click; this board only
 decides which account of the profile may try. Pure logic (no Discord);
 ``mudae_bot.py`` wires it.
@@ -266,13 +273,16 @@ def rt_taken_line(card, roller_label):
     return "took {} rolled by {} with $rt".format(card, roller_label or "another account")
 
 
-def nobody_line(card, roller_label, reasons, kakera=None):
+def nobody_line(card, roller_label, reasons, kakera=None, wished_by=None):
     """Log line: 'Not claiming X (rolled by alt 1, 272 ka): nobody of this profile can
     claim it now - the main has no claim now; ...'.
 
     ``reasons`` = ``(label, reason)``; a reason of "" means ``label`` is
-    already the whole text ("alt 1 is paused")."""
+    already the whole text ("alt 1 is paused"). ``wished_by`` adds
+    "wished by the main" inside the brackets."""
     value = ", {} ka".format(_int(kakera)) if kakera is not None else ""
+    if wished_by:
+        value = ", wished by {}{}".format(wished_by, value)
     parts = []
     for label, reason in (reasons or ()):
         if reason:
@@ -388,15 +398,62 @@ def claim_blocker(*, ready=True, paused=False, key_limited=False, maintenance=Fa
     return None
 
 
+# ---------------------------------------------------------------------------
+# A card wished by an account of the profile, whoever rolled it
+# ---------------------------------------------------------------------------
+ROLL_OFFER = "roll"
+WISH_OFFER = "wish"
+SNIPE_OFFER = "snipe"
+OFFER_KINDS = (ROLL_OFFER, WISH_OFFER, SNIPE_OFFER)
+
+
+def wish_ranking(order, wishers, kinds):
+    """The accounts asked, in turn, to claim a card wished by an account of the profile.
+
+    ``order`` = the running accounts of the profile in this channel (the main
+    first, then the alts in order); ``wishers`` = the accounts whose wish it
+    is; ``kinds[key]`` = ``CLAIM`` (a free claim), ``RESTORE`` (only its own
+    $rt, allowed by its own $rt settings) or None (cannot claim now).
+
+    1. the wisher(s) with a free claim; 2. the wisher(s) with only their $rt;
+    3. every other account with a free claim; 4. every other account whose own
+    $rt rules allow it. No minimum kakera value: a wish is wanted at any value.
+    """
+    order = list(dict.fromkeys(order or ()))
+    wishers = set(wishers or ())
+    kinds = kinds or {}
+    if not wishers.intersection(order):
+        return []
+    ranked = []
+    for wished in (True, False):
+        for wanted_kind in (CLAIM, RESTORE):
+            ranked += [key for key in order if (key in wishers) == wished and kinds.get(key) == wanted_kind]
+    return ranked
+
+
+def snipe_ranking(order, eligible, kinds):
+    """Another player's roll that meets the snipe settings of ``eligible`` accounts:
+    one of them claims it, free claims first, then $rt (each by its own $rt rules)."""
+    eligible = set(eligible or ())
+    keys = [key for key in dict.fromkeys(order or ()) if key in eligible and kinds.get(key) in (CLAIM, RESTORE)]
+    return claims_first(keys, kinds)
+
+
+def wish_taken_line(card, roller_label, wished_by, taker_label):
+    """Log line: 'X (wished by the main, rolled by another player) - claimed by alt 2'."""
+    return "{} (wished by {}, rolled by {}) - claimed by {}".format(
+        card, wished_by or "an account", roller_label or "another player", taker_label or "an account")
+
+
 class Offer:
     """One roll offered by the account that rolled it (offerer) to one other
     account of the same profile (taker). ``candidates`` are every account that
     may be asked for this roll; none of them claims it outside the hand-off."""
 
     __slots__ = ("message_id", "taker_key", "offerer_key", "offerer_label", "card", "state", "reason",
-                 "opened", "candidates", "asked", "passes")
+                 "opened", "candidates", "asked", "passes", "kind", "queue")
 
-    def __init__(self, message_id, taker_key, offerer_key, offerer_label, card, candidates):
+    def __init__(self, message_id, taker_key, offerer_key, offerer_label, card, candidates, kind=ROLL_OFFER):
         self.message_id = message_id
         self.taker_key = taker_key
         self.offerer_key = offerer_key
@@ -408,6 +465,10 @@ class Offer:
         self.candidates = frozenset(candidates or ()) | {taker_key}
         self.asked = [taker_key]
         self.passes = []  # (taker_key, reason) of every taker that passed, in order (for the one line)
+        # "roll" (a roll of the profile), "wish" (a card wished by an account of the
+        # profile, whoever rolled it) or "snipe" (another player's roll worth a snipe).
+        self.kind = kind if kind in OFFER_KINDS else ROLL_OFFER
+        self.queue = []  # the takers still to be asked after this one (wish/snipe fail-over)
 
     # Old names (alt → main direction), kept for readability of the alt path.
     @property
@@ -430,7 +491,7 @@ class AltRollBoard:
         self._limit = max(10, int(limit))
 
     def open(self, message_id, *, main_key=None, alt_key=None, alt_label="", card="",
-             taker_key=None, offerer_key=None, offerer_label=None, candidates=()):
+             taker_key=None, offerer_key=None, offerer_label=None, candidates=(), kind=None):
         """A new offer, or None when this roll was already offered (by anyone)."""
         taker = taker_key if taker_key is not None else main_key
         offerer = offerer_key if offerer_key is not None else alt_key
@@ -438,7 +499,7 @@ class AltRollBoard:
         with self._lock:
             if message_id in self._offers:
                 return None
-            offer = Offer(message_id, taker, offerer, label, card, candidates)
+            offer = Offer(message_id, taker, offerer, label, card, candidates, kind or ROLL_OFFER)
             self._offers[message_id] = offer
             while len(self._offers) > self._limit:
                 self._offers.popitem(last=False)
@@ -453,6 +514,8 @@ class AltRollBoard:
                 return False
             offer.taker_key = next_taker_key
             offer.asked.append(next_taker_key)
+            if next_taker_key in offer.queue:
+                offer.queue.remove(next_taker_key)
             offer.state = PENDING
             offer.reason = ""
             return True
@@ -460,6 +523,45 @@ class AltRollBoard:
     def get(self, message_id):
         with self._lock:
             return self._offers.get(message_id)
+
+    def kind(self, message_id):
+        """"roll", "wish", "snipe", or None when this card has no offer."""
+        with self._lock:
+            offer = self._offers.get(message_id)
+            return offer.kind if offer is not None else None
+
+    def another_taker_waits(self, message_id, account_key):
+        """After ``account_key``'s attempt on a wish/snipe offer, is another account
+        still to try? (Then that account does not retry the card on its own.)"""
+        with self._lock:
+            offer = self._offers.get(message_id)
+            return bool(offer is not None and offer.kind != ROLL_OFFER and offer.taker_key == account_key
+                        and offer.queue)
+
+    def fail_over(self, message_id, offerer_key, next_taker_key, reason=""):
+        """The taker's click did not land (FAILED); offer the same card to the next taker.
+
+        Only for wish/snipe offers, only from FAILED, once per account."""
+        with self._lock:
+            offer = self._offers.get(message_id)
+            if (offer is None or offer.kind == ROLL_OFFER or offer.offerer_key != offerer_key
+                    or offer.state != FAILED or next_taker_key in offer.asked
+                    or next_taker_key not in offer.candidates):
+                return False
+            offer.passes.append((offer.taker_key, str(reason or offer.reason or "its claim did not land")))
+            offer.taker_key = next_taker_key
+            offer.asked.append(next_taker_key)
+            if next_taker_key in offer.queue:
+                offer.queue.remove(next_taker_key)
+            offer.state = PENDING
+            offer.reason = ""
+            return True
+
+    def set_queue(self, message_id, keys):
+        with self._lock:
+            offer = self._offers.get(message_id)
+            if offer is not None:
+                offer.queue = [key for key in keys if key not in offer.asked]
 
     def passes(self, message_id):
         """``[(taker_key, reason)]`` of the takers that passed on this roll, in order."""
@@ -587,7 +689,7 @@ class AltRollBoard:
 
     async def offer_in_turn(self, message_id, *, offerer_key, offerer_label, card, takers, start, sleep,
                             decision_timeout=DECISION_WAIT_SECONDS, result_timeout=RESULT_WAIT_EXTRA_SECONDS,
-                            step=0.1, candidates=None, deadline=None, clock=time.monotonic):
+                            step=0.1, candidates=None, deadline=None, clock=time.monotonic, kind=None):
         """Offer one roll to ``takers`` in order until one claims it.
 
         ``start(taker_key)`` schedules that taker's judge (False = it could not
@@ -598,17 +700,21 @@ class AltRollBoard:
         (``clock()`` time): no further taker is asked after it (claim window).
         The offerer may be one of the takers (it then claims its own roll
         through the same judge). Returns ``(state, taker_key)``.
+        ``kind``: "wish" / "snipe" offers also move on after a FAILED attempt
+        (the click did not land), still one account at a time.
         """
         takers = list(takers)
         if not takers:
             return None, None
         if self.open(message_id, taker_key=takers[0], offerer_key=offerer_key, offerer_label=offerer_label,
-                     card=card, candidates=list(takers) + list(candidates or ())) is None:
+                     card=card, candidates=list(takers) + list(candidates or ()), kind=kind) is None:
             return None, None
+        self.set_queue(message_id, takers[1:])
         for index, taker in enumerate(takers):
             if index and deadline is not None and clock() >= deadline:
                 break
-            if index and not self.pass_on(message_id, offerer_key, taker):
+            if index and not (self.pass_on(message_id, offerer_key, taker)
+                              or self.fail_over(message_id, offerer_key, taker)):
                 break
             try:
                 started = bool(start(taker))
@@ -619,6 +725,8 @@ class AltRollBoard:
                 continue
             state = await self.wait_for_main(message_id, offerer_key, sleep=sleep, decision_timeout=decision_timeout,
                                              result_timeout=result_timeout, step=step, clock=clock)
+            if state == FAILED and (kind or ROLL_OFFER) != ROLL_OFFER:
+                continue  # a wish or a snipe: the next account tries (fail_over above)
             if state != PASSED:
                 return state, taker
         return self.state(message_id), None
