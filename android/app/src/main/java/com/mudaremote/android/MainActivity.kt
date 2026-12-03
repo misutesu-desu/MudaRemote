@@ -1,6 +1,7 @@
 package com.mudaremote.android
 
 import android.Manifest
+import android.app.ActivityManager
 import android.app.AlertDialog
 import android.content.ClipData
 import android.content.ClipboardManager
@@ -43,6 +44,7 @@ import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
@@ -73,6 +75,7 @@ class MainActivity : ComponentActivity() {
     private lateinit var logScroll: ScrollView
     private lateinit var logStatusDot: TextView
     private lateinit var vault: SecretVault
+    private lateinit var appUpdateUi: AppUpdateUi
 
     private var schemaFields = JSONObject()
     private val profiles = linkedMapOf<String, JSONObject>()
@@ -90,6 +93,7 @@ class MainActivity : ComponentActivity() {
     private var activeCategoryFilter = "All"
     private var activeSearchQuery = ""
     private var logsVisibleForSession = false
+    private var pendingNoticeResume = false
     private var logSessionStartBytes = 0L
     private var displayedLogText = ""
     private var isAutoScrollEnabled = true
@@ -113,6 +117,21 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    // The log file is read, formatted and highlighted on this one background thread; the main
+    // thread only checks the file's size and time and sets the finished text.
+    private val logExecutor = java.util.concurrent.Executors.newSingleThreadExecutor { runnable ->
+        Thread(runnable, "mudaremote-log").apply { isDaemon = true }
+    }
+    private var logJobInFlight = false
+    private var logGeneration = 0
+    private var lastLogSignature = ""
+
+    // "" shows every line; "| ERROR |" or "| claim" shows the lines of one level or feature.
+    private var logFilter = ""
+    private val logSaver = registerForActivityResult(ActivityResultContracts.CreateDocument("text/plain")) { uri ->
+        uri?.let { saveLogsTo(it) }
+    }
+
     private val presetsPicker = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         uri?.let { importPresets(it) }
     }
@@ -124,6 +143,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         WindowCompat.setDecorFitsSystemWindows(window, false)
         vault = SecretVault(this)
+        appUpdateUi = AppUpdateUi(this)
         if (Build.VERSION.SDK_INT >= 33 && ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
             requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 100)
         }
@@ -131,10 +151,16 @@ class MainActivity : ComponentActivity() {
         loadSchema()
         restore()
         loadEngineVersion()
+        if (savedInstanceState == null && intent?.action == KeepAlive.ACTION_RESUME_FROM_NOTICE) {
+            intent?.action = null
+            pendingNoticeResume = true  // started from onResume, when the app is in the foreground
+        }
+        AppUpdater.cleanup(applicationContext)
     }
 
     override fun onResume() {
         super.onResume()
+        appUpdateUi.onResume()
         logHandler.post(logRefresh)
         if (lastEngineLabel.isNotEmpty()) {
             // Instant paint from cache; refresh in background afterwards.
@@ -143,6 +169,28 @@ class MainActivity : ComponentActivity() {
         loadEngineVersion()
         syncRuntimeStatusBadge()
         adoptLiveLogsIfRunning()
+        if (pendingNoticeResume) {
+            pendingNoticeResume = false
+            resumeFromNotice()
+        }
+    }
+
+    /** "Tap to resume": the app is in the foreground now, so Android allows the start. */
+    private fun resumeFromNotice() {
+        KeepAlive.clearTapToResume(this)
+        if (MudaRemoteService.runtimeState != MudaRemoteService.RuntimeState.STOPPED) return
+        if (!KeepAlive.shouldBeRunning(this)) {
+            toast("Nothing to resume: the runtime was stopped.")
+            return
+        }
+        runCatching { MudaRemoteService.resume(this, KeepAlive.REASON_NOTICE) }
+            .onSuccess {
+                beginLogSession()
+                updateStatusBadge("● Resuming...", UiTheme.ACCENT_YELLOW)
+                logStatusDot.text = "🟡 "
+                toast("Resuming the runtime...")
+            }
+            .onFailure { error -> toast("Could not resume: ${error.message}") }
     }
 
     /**
@@ -158,7 +206,13 @@ class MainActivity : ComponentActivity() {
         refreshLogs()
     }
 
+    override fun onDestroy() {
+        logExecutor.shutdownNow()
+        super.onDestroy()
+    }
+
     override fun onPause() {
+        appUpdateUi.onPause()
         logHandler.removeCallbacks(logRefresh)
         searchHandler.removeCallbacks(searchDebounce)
         if (storageHealthy) {
@@ -812,6 +866,8 @@ class MainActivity : ComponentActivity() {
             setPadding(0, UiTheme.dp(this@MainActivity, 6), 0, 0)
         }
         toolRow.addView(createGitHubSmallBtn("📋 Raw logs") { _ -> copyLogsToClipboard() })
+        toolRow.addView(createGitHubSmallBtn("🔎 Filter") { _ -> showLogFilterDialog() })
+        toolRow.addView(createGitHubSmallBtn("💾 Save as TXT") { _ -> logSaver.launch("MudaRemote-logs.txt") })
         toolRow.addView(createGitHubSmallBtn("🗑️ Clear logs") { _ -> clearRuntimeLogs() })
         val scrollToggleBtn = createGitHubSmallBtn("📜 Auto-scroll: on") { btn ->
             isAutoScrollEnabled = !isAutoScrollEnabled
@@ -1710,19 +1766,52 @@ class MainActivity : ComponentActivity() {
     private fun refreshLogs() {
         if (!::logView.isInitialized) return
         if (!logsVisibleForSession) return
+        if (logJobInFlight) return  // one read at a time; the next tick catches up
 
-        val rawText = formatSessionLogs(readSessionLog()).ifBlank { "Waiting for workflow output..." }
-        if (rawText != displayedLogText) {
-            displayedLogText = rawText
+        val logFile = File(filesDir, "mudaremote_android.log")
+        val startBytes = logSessionStartBytes
+        // Two cheap stats instead of reading 512 KB every second: nothing changed, nothing to do.
+        val signature = "${logFile.length()}|${logFile.lastModified()}|$startBytes"
+        if (signature == lastLogSignature) return
+        lastLogSignature = signature
+
+        val generation = ++logGeneration
+        logJobInFlight = true
+        val filter = logFilter  // read on the main thread; the job only sees this copy
+        val job = Runnable {
+            val read = readSessionLog(startBytes)
+            val rawText = formatSessionLogs(read.first, filter).ifBlank { "Waiting for workflow output..." }
             val highlighted = UiTheme.highlightLogs(rawText)
-            logView.text = highlighted
-            if (::logScroll.isInitialized && isAutoScrollEnabled) {
-                logScroll.post { logScroll.scrollTo(0, 0) }
+            runOnUiThread {
+                logJobInFlight = false
+                if (generation != logGeneration || isFinishing || isDestroyed || !logsVisibleForSession) return@runOnUiThread
+                // The file was truncated or rotated: read from its start from now on.
+                if (read.second && logSessionStartBytes == startBytes) logSessionStartBytes = 0L
+                if (rawText != displayedLogText) {
+                    displayedLogText = rawText
+                    logView.text = highlighted
+                    if (::logScroll.isInitialized && isAutoScrollEnabled) {
+                        logScroll.post { logScroll.scrollTo(0, 0) }
+                    }
+                }
             }
+        }
+        try {
+            logExecutor.execute(job)
+        } catch (_: java.util.concurrent.RejectedExecutionException) {
+            logJobInFlight = false  // the Activity is being destroyed
         }
     }
 
+    /** Drops any result still being computed (the console was cleared or a new session began). */
+    private fun cancelPendingLogResult() {
+        logGeneration++
+        logJobInFlight = false
+        lastLogSignature = ""
+    }
+
     private fun clearRuntimeLogs() {
+        cancelPendingLogResult()
         logsVisibleForSession = false
         displayedLogText = "No logs for this launch yet."
         if (::logView.isInitialized) logView.text = displayedLogText
@@ -1738,6 +1827,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun beginLogSession() {
+        cancelPendingLogResult()
         val logFile = File(filesDir, "mudaremote_android.log")
         logSessionStartBytes = if (logFile.exists()) logFile.length() else 0L
         logsVisibleForSession = true
@@ -1746,27 +1836,38 @@ class MainActivity : ComponentActivity() {
         if (::logScroll.isInitialized) logScroll.scrollTo(0, 0)
     }
 
-    private fun readSessionLog(): String = runCatching {
-        val logFile = File(filesDir, "mudaremote_android.log")
-        if (!logFile.exists()) return@runCatching ""
-        val fileLength = logFile.length()
-        if (fileLength < logSessionStartBytes) logSessionStartBytes = 0L
-        if (fileLength <= logSessionStartBytes) return@runCatching ""
+    /**
+     * Thread-safe read from [startBytes]: returns the text and whether the file was shorter than
+     * [startBytes] (truncated or rotated), in which case it is read from its start.
+     */
+    private fun readSessionLog(startBytes: Long): Pair<String, Boolean> {
+        var reset = false
+        val text = runCatching {
+            val logFile = File(filesDir, "mudaremote_android.log")
+            if (!logFile.exists()) return@runCatching ""
+            val fileLength = logFile.length()
+            var start = startBytes
+            if (fileLength < start) {
+                start = 0L
+                reset = true
+            }
+            if (fileLength <= start) return@runCatching ""
 
-        val maximumBytes = 512L * 1024L
-        val readFrom = maxOf(logSessionStartBytes, fileLength - maximumBytes)
-        val bytes = ByteArray((fileLength - readFrom).toInt())
-        RandomAccessFile(logFile, "r").use { file ->
-            file.seek(readFrom)
-            file.readFully(bytes)
-        }
-        var result = String(bytes, Charsets.UTF_8)
-        if (readFrom > logSessionStartBytes) result = result.substringAfter('\n', "")
-        result
-    }.getOrDefault("")
+            val maximumBytes = 512L * 1024L
+            val readFrom = maxOf(start, fileLength - maximumBytes)
+            val bytes = ByteArray((fileLength - readFrom).toInt())
+            RandomAccessFile(logFile, "r").use { file ->
+                file.seek(readFrom)
+                file.readFully(bytes)
+            }
+            var result = String(bytes, Charsets.UTF_8)
+            if (readFrom > start) result = result.substringAfter('\n', "")
+            result
+        }.getOrDefault("")
+        return text to reset
+    }
 
-    private fun formatSessionLogs(raw: String): String {
-        if (raw.isBlank()) return ""
+    private fun logEntries(raw: String, filter: String): List<List<String>> {
         val entries = mutableListOf<MutableList<String>>()
         LOG_ANSI_REGEX.replace(raw, "").replace("\r", "").lineSequence().forEach { line ->
             if (line.isBlank()) return@forEach
@@ -1776,8 +1877,48 @@ class MainActivity : ComponentActivity() {
                 entries.last().add(line)
             }
         }
-        return entries.takeLast(200).asReversed().joinToString("\n\n") { entry ->
+        return if (filter.isEmpty()) entries else entries.filter { it.first().contains(filter) }
+    }
+
+    private fun formatSessionLogs(raw: String, filter: String): String {
+        if (raw.isBlank()) return ""
+        return logEntries(raw, filter).takeLast(200).asReversed().joinToString("\n\n") { entry ->
             entry.joinToString("\n")
+        }
+    }
+
+    private fun showLogFilterDialog() {
+        val labels = arrayOf("All", "Errors", "Warnings", "Rolls", "Claims", "Kakera", "Spheres", "Perk 10", "Fast setup", "Key limit", "Manual", "Gives", "Main/alt", "Connection")
+        val filters = arrayOf("", "| ERROR |", "| WARN |", "| roll", "| claim", "| kakera", "| spheres", "| perk10", "| fast_setup", "| key_limit", "| manual", "| give", "| main_alt", "| connection")
+        AlertDialog.Builder(this)
+            .setTitle("Show only")
+            .setItems(labels) { _, which ->
+                logFilter = filters[which]
+                displayedLogText = ""
+                cancelPendingLogResult()  // also clears the size/time signature so the read runs now
+                refreshLogs()
+            }
+            .show()
+    }
+
+    // The lines the filter keeps, oldest first, as the files hold them. Read and written on the
+    // log thread like every other log read; only the toast comes back to the main thread.
+    private fun saveLogsTo(uri: Uri) {
+        val startBytes = logSessionStartBytes
+        val filter = logFilter
+        val job = Runnable {
+            val text = logEntries(readSessionLog(startBytes).first, filter).joinToString("\n") { it.joinToString("\n") }
+            val saved = runCatching {
+                contentResolver.openOutputStream(uri)?.use { it.write((text + "\n").toByteArray(Charsets.UTF_8)) }
+            }.isSuccess
+            runOnUiThread {
+                if (!isFinishing && !isDestroyed) toast(if (saved) "Logs saved" else "Could not save the logs")
+            }
+        }
+        try {
+            logExecutor.execute(job)
+        } catch (_: java.util.concurrent.RejectedExecutionException) {
+            // The Activity is being destroyed.
         }
     }
 
@@ -2004,12 +2145,7 @@ class MainActivity : ComponentActivity() {
                             val (selectedTag, _, apkUrl) = items[which]
                             if (selectedTag.startsWith("android-")) {
                                 if (apkUrl.isNotBlank()) {
-                                    toast("Opening APK download for $selectedTag...")
-                                    try {
-                                        startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(apkUrl)))
-                                    } catch (e: Exception) {
-                                        toast("Could not open browser: ${e.message}")
-                                    }
+                                    appUpdateUi.offer(apkUrl, selectedTag)
                                 } else {
                                     toast("No APK file was published for $selectedTag.")
                                 }
@@ -2044,11 +2180,7 @@ class MainActivity : ComponentActivity() {
             .setNegativeButton("Cancel", null)
         if (apkUrl.isNotBlank()) {
             dialog.setNeutralButton("Download APK") { _, _ ->
-                try {
-                    startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(apkUrl)))
-                } catch (e: Exception) {
-                    toast("Could not open browser: ${e.message}")
-                }
+                appUpdateUi.offer(apkUrl, tag)
             }
         }
         dialog.show()
@@ -2166,10 +2298,8 @@ class MainActivity : ComponentActivity() {
             !pm.isIgnoringBatteryOptimizations(packageName)
         AlertDialog.Builder(this)
             .setTitle("Background Execution")
-            .setMessage(
-                "To keep MudaRemote active when your screen is off or another app is open, " +
-                    "please disable battery optimizations for this application."
-            )
+            .setView(buildKeepRunningView())
+            .setNeutralButton("Auto-start") { _, _ -> openAutoStartSettings() }
             .setPositiveButton("Allow") { _, _ ->
                 if (directlyExemptable) {
                     runCatching {
@@ -2188,6 +2318,95 @@ class MainActivity : ComponentActivity() {
             }
             .setNegativeButton("Close", null)
             .show()
+    }
+
+    /** Battery Guide body: what may stop the runtime, the reboot switch and steps for this phone maker. */
+    private fun buildKeepRunningView(): View {
+        val pad = UiTheme.dp(this, 20)
+        val body = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(pad, UiTheme.dp(this@MainActivity, 8), pad, 0)
+        }
+        fun line(text: String, color: Int = UiTheme.TEXT_SECONDARY, size: Float = 12f, bold: Boolean = false) {
+            body.addView(TextView(this).apply {
+                this.text = text
+                textSize = size
+                setTextColor(color)
+                if (bold) setTypeface(null, Typeface.BOLD)
+                setPadding(0, UiTheme.dp(this@MainActivity, 3), 0, UiTheme.dp(this@MainActivity, 3))
+            })
+        }
+        line(
+            "To keep MudaRemote active when your screen is off or another app is open, " +
+                "please disable battery optimizations for this application. Some phones also close " +
+                "background apps on their own; follow the steps for your phone below."
+        )
+
+        val batteryExempt = runCatching {
+            getSystemService(PowerManager::class.java).isIgnoringBatteryOptimizations(packageName)
+        }.getOrDefault(false)
+        val notificationsOn = runCatching {
+            NotificationManagerCompat.from(this).areNotificationsEnabled()
+        }.getOrDefault(true)
+        val backgroundRestricted = Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && runCatching {
+            getSystemService(ActivityManager::class.java).isBackgroundRestricted
+        }.getOrDefault(false)
+        fun status(ok: Boolean, text: String) =
+            line((if (ok) "✓ " else "! ") + text, if (ok) UiTheme.ACCENT_GREEN_BRIGHT else UiTheme.ACCENT_YELLOW)
+        status(batteryExempt, if (batteryExempt) "Battery optimization is off (good)" else "Battery optimization is on: Android may stop the runtime")
+        status(notificationsOn, if (notificationsOn) "Notifications allowed (good)" else "Notifications blocked: you will not see stop or resume notices")
+        status(!backgroundRestricted, if (backgroundRestricted) "Background activity is restricted for this app" else "Background activity allowed (good)")
+
+        val bootRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, UiTheme.dp(this@MainActivity, 8), 0, UiTheme.dp(this@MainActivity, 8))
+        }
+        bootRow.addView(TextView(this).apply {
+            text = "Start again after reboot\nIf the runtime was running when the phone turned off, start it again after the phone starts."
+            textSize = 12f
+            setTextColor(UiTheme.TEXT_PRIMARY)
+        }, LinearLayout.LayoutParams(0, -2, 1f))
+        val initialBoot = KeepAlive.resumeAfterBoot(this)
+        val bootSwitch = Switch(this).apply {
+            isChecked = initialBoot
+            contentDescription = "Start again after reboot"
+            thumbTintList = ColorStateList.valueOf(if (initialBoot) UiTheme.ACCENT_GREEN_BRIGHT else UiTheme.TEXT_MUTED)
+            trackTintList = ColorStateList.valueOf(if (initialBoot) UiTheme.ACCENT_GREEN else UiTheme.BORDER_DEFAULT)
+            setOnCheckedChangeListener { _, isChecked ->
+                KeepAlive.setResumeAfterBoot(this@MainActivity, isChecked)
+                thumbTintList = ColorStateList.valueOf(if (isChecked) UiTheme.ACCENT_GREEN_BRIGHT else UiTheme.TEXT_MUTED)
+                trackTintList = ColorStateList.valueOf(if (isChecked) UiTheme.ACCENT_GREEN else UiTheme.BORDER_DEFAULT)
+            }
+        }
+        bootRow.addView(bootSwitch)
+        bootRow.setOnClickListener { bootSwitch.isChecked = !bootSwitch.isChecked }
+        body.addView(bootRow)
+
+        val maker = KeepAlive.maker()
+        line("Steps for ${KeepAlive.makerTitle(maker)}", UiTheme.TEXT_PRIMARY, bold = true)
+        KeepAlive.makerSteps(maker).forEachIndexed { index, step -> line("${index + 1}. $step") }
+
+        return ScrollView(this).apply { addView(body) }
+    }
+
+    /** Tries the maker's known auto-start pages; falls back to this app's details page. */
+    private fun openAutoStartSettings() {
+        for (component in KeepAlive.autoStartComponents(KeepAlive.maker())) {
+            val candidate = Intent().setComponent(component)
+            val resolvable = runCatching { candidate.resolveActivity(packageManager) != null }.getOrDefault(false)
+            if (!resolvable) continue
+            if (runCatching { startActivity(candidate) }.isSuccess) return
+        }
+        toast("No auto-start page found on this phone. Opening app info instead.")
+        runCatching {
+            startActivity(
+                Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS)
+                    .setData(Uri.parse("package:$packageName"))
+            )
+        }.onFailure {
+            runCatching { startActivity(Intent(Settings.ACTION_SETTINGS)) }
+        }
     }
 
     // =========================================================================
@@ -2413,6 +2632,6 @@ class MainActivity : ComponentActivity() {
 
     private companion object {
         val LOG_ANSI_REGEX = Regex("\u001B\\[[;\\d]*m")
-        val LOG_ENTRY_START = Regex("^\\[(?:\\d{4}-\\d{2}-\\d{2}|INFO|ERROR|WARN|CHECK|RESET|CLAIM|KAKERA|UPDATER|ANDROID|DEBUG)")
+        val LOG_ENTRY_START = Regex("^(?:\\[(?:\\d{4}-\\d{2}-\\d{2}|INFO|ERROR|WARN|CHECK|RESET|CLAIM|KAKERA|UPDATER|ANDROID|DEBUG)|\\d{4}-\\d{2}-\\d{2} \\d{2}:\\d{2}:\\d{2} \\|)")
     }
 }

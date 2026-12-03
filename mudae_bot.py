@@ -365,11 +365,21 @@ def _install_discord_login_fallbacks():
 
 _install_discord_login_fallbacks()
 
+from mudae_core.claiming import restore_rule, restore_skip_reason, rt_not_used_line, valuable_rt_line
 from mudae_core.fast_setup import FastSetup
 from mudae_core.perk_upgrade import Perk10Settings, PerkUpgrader, sphere_games_pending
+from mudae_core.auto_give import AutoGiveSettings, MainAccountGiver
+from mudae_core.harem_give import HaremGiveSettings, HaremGiver, MainPartner, main_confirming, main_receiving
 from mudae_core import manual_commands as _manual
+from mudae_core.claiming import CLAIM_WINDOW_SECONDS, hybrid_defers_roll, roll_age_seconds, window_closed_line
+from mudae_core.account_roles import account_label_for, labelled_message
+from mudae_core import alt_roll_claim as _alt_claim
+from mudae_core import main_alt_coop as _coop
+from mudae_core.coordinator import SideRollCoordinator
 from mudae_core.memory_diag import install_interaction_limit, memory_report, release_free_memory
-from mudae_core.key_limit import AREA_OTHER, key_limit_blocks, key_limit_pause_line
+from mudae_core.key_limit import AREA_OTHER, end_key_limit_pause, key_limit_blocks, start_key_limit_pause
+from mudae_core.logs import action_summary, build_line as build_log_line, is_secret_like
+from mudae_core import best_roll_claim as _best_roll
 from mudae_core.totals import KAKERA as TOTAL_KAKERA, SPHERES as TOTAL_SPHERES, SOURCE_MANUAL
 
 from discord.state import ConnectionState as _DiscordConnectionState
@@ -421,11 +431,320 @@ _original_terminal_settings = None
 _claim_coordinator = ClaimCoordinator()
 _server_reset_coordinator = ServerResetCoordinator()
 _tu_interval_coordinator = GlobalIntervalCoordinator()
+# Main and alts of one profile claim each other's good rolls (mudae_core.alt_roll_claim).
+# The board decides which account may try; _claim_coordinator still owns the click.
+_alt_roll_board = _alt_claim.AltRollBoard()
+_profile_accounts = _alt_claim.ProfileAccounts()
+# The one "nobody of this profile can claim it" line per wished card, whichever
+# account of the profile writes it first.
+_profile_card_lines = {}
+_profile_card_lines_lock = threading.Lock()
+# Main and alts take each other's kakera (mudae_core.main_alt_coop): one decision per button.
+_kakera_share_board = _alt_claim.AltRollBoard()
+# Side rolls: an alt (an extra token of a preset) rolls for the main (the first token).
+_side_roll_coordinator = SideRollCoordinator()
+SIDE_HANDOFF_TIMEOUT_SECONDS = 600.0
+SIDE_LEFTOVER_DECISION_WAIT_SECONDS = 8.0
+
+
+def _account_link_key(client):
+    link = getattr(client, "_account_link", None)
+    return getattr(link, "key", None)
+
+
+def _first_profile_card_line(message_id) -> bool:
+    with _profile_card_lines_lock:
+        if message_id in _profile_card_lines:
+            return False
+        _profile_card_lines[message_id] = True
+        while len(_profile_card_lines) > 300:
+            del _profile_card_lines[next(iter(_profile_card_lines))]
+        return True
+
+
+class _AccountLink:
+    """How the other accounts of a preset see one running account.
+
+    Used by the side-roll coordinator and the alt-claims board. Settings are
+    read from the client each time, so a live preset reload applies without a
+    restart. The judge, the roll-interest check and the side-roll runner are
+    set by ``run_bot`` and always run on this account's own event loop.
+    """
+
+    def __init__(self, client, preset_name, preset_data):
+        self.client = client
+        self.group = str(preset_data.get("_source_preset_name") or preset_name)
+        self.name = account_label_for(preset_data) or preset_name
+        self.key = "{}#{}".format(self.group, id(client))
+        try:
+            self.account_index = max(1, int(preset_data.get("_account_index", 1) or 1))
+        except (TypeError, ValueError):
+            self.account_index = 1
+        self.label = _alt_claim.roller_label_for(
+            account_label_for(preset_data) or ("main" if self.account_index == 1 else "alt"))
+        self.roll_for_main = None
+        self.judge_alt_roll = None
+        self.roll_interest = None
+        self.judge_kakera_share = None
+
+    @property
+    def user_id(self):
+        user = getattr(self.client, "user", None)
+        return getattr(user, "id", None)
+
+    @property
+    def channel_id(self):
+        try:
+            return int(getattr(self.client, "target_channel_id", 0) or 0)
+        except (TypeError, ValueError):
+            return 0
+
+    def is_ready(self):
+        try:
+            return bool(self.client.is_ready()) and self.user_id is not None
+        except Exception:
+            return False
+
+    def is_paused(self):
+        return bool(getattr(self.client, "is_paused", False) or getattr(self.client, "key_limit_hit", False))
+
+    def is_rolling(self):
+        return bool(getattr(self.client, "is_actively_rolling", False))
+
+    def rolls_left(self):
+        try:
+            return int(getattr(self.client, "rolls_left", 0) or 0)
+        except (TypeError, ValueError):
+            return 0
+
+    # The main's side of the hand-off.
+    def options(self):
+        return {
+            "enabled": bool(getattr(self.client, "side_rolls_for_main", False)),
+            "max_sides": getattr(self.client, "side_rolls_max_per_reset", 1),
+            "leftovers": bool(getattr(self.client, "side_claim_leftovers", False)),
+        }
+
+    def claim_open(self):
+        client = self.client
+        return bool(
+            getattr(client, "claim_right_available", False)
+            and not getattr(client, "is_paused", False)
+        )
+
+    def claim_reset_key(self):
+        cycle_id = getattr(self.client, "current_claim_cycle_id", None)
+        if cycle_id is not None:
+            return ("cycle", cycle_id)
+        deadline = getattr(self.client, "next_claim_reset_at_utc", None)
+        if deadline is None:
+            return ("unknown",)
+        return ("deadline", deadline.replace(second=0, microsecond=0))
+
+    # The alt's side of the hand-off: run the rolls on this account's own loop.
+    async def run_handoff_rolls(self, handoff):
+        if self.roll_for_main is None:
+            raise RuntimeError("this account is not ready to roll for the main")
+        try:
+            side_loop = self.client.loop
+        except Exception:
+            side_loop = None
+        current_loop = asyncio.get_running_loop()
+        if side_loop is None or side_loop is current_loop or not side_loop.is_running():
+            return await self.roll_for_main(handoff)
+        future = asyncio.run_coroutine_threadsafe(self.roll_for_main(handoff), side_loop)
+        try:
+            return await asyncio.wrap_future(future)
+        except asyncio.CancelledError:
+            future.cancel()
+            raise
+
+    # Alt claims: the main and its alts take each other's good rolls.
+    def alt_roll_precheck(self, allow_restore=False):
+        """Why this account cannot take another account's roll now (quick look), or None.
+
+        ``allow_restore``: an account without a claim counts when its own $rt
+        settings allow $rt on another account's roll ("Use $rt Automatically"
+        on, "$rt only on own rolls" off)."""
+        kind, reason = self.handoff_claim_kind()
+        if kind == _alt_claim.CLAIM or (kind == _alt_claim.RESTORE and allow_restore):
+            return None
+        if kind == _alt_claim.RESTORE:
+            return "has no claim now"
+        return reason
+
+    def handoff_claim_kind(self, own_roll=False, rolling_blocks=True):
+        """``(kind, reason)`` for a roll of the profile handed to this account (quick look).
+
+        ``kind``: ``_alt_claim.CLAIM`` (a free claim), ``_alt_claim.RESTORE``
+        (only its $rt, allowed by its own $rt settings; the value is checked
+        when it judges the roll) or None with the reason.
+        ``rolling_blocks=False``: a wish or a snipe is claimed mid-batch, as the
+        account's own real-time claim does."""
+        client = self.client
+        if self.judge_alt_roll is None or not self.is_ready():
+            return None, "is not connected"
+        if getattr(client, "is_paused", False):
+            return None, "is paused"
+        if key_limit_blocks(client, AREA_OTHER):
+            return None, "is paused at the key limit"
+        kind, reason = _alt_claim.claim_kind(
+            claim_available=bool(getattr(client, "claim_right_available", False)),
+            restore_blocker=_alt_claim.handoff_restore_blocker(
+                rt_available=getattr(client, "rt_available", False) is True,
+                auto_rt_enabled=client_rt_automatic(client),
+                rt_only_self_rolls=bool(getattr(client, "rt_only_self_rolls", False)),
+                own_roll=own_roll,
+                rt_in_flight=bool(getattr(client, "_rt_command_in_flight", None)),
+            ),
+        )
+        if kind is None:
+            return None, ("has no claim now" if reason == "has no claim and no $rt now" else reason)
+        if getattr(client, "is_claiming", False) or getattr(client, "pending_claim", None) is not None:
+            return None, "is busy claiming"
+        if (rolling_blocks and getattr(client, "is_actively_rolling", False)
+                and _coop.rolling_blocks_taking(getattr(client, "key_mode", False))):
+            return None, "is rolling its own batch"
+        return kind, None
+
+    def handoff_capacity(self, channel_id=None):
+        """"claim", "rt" or None: can this alt take a roll of its main now?
+
+        Read from this account's live state only (never a $tu)."""
+        client = self.client
+        return _coop.alt_capacity(
+            ready=self.is_ready(),
+            paused=bool(getattr(client, "is_paused", False)),
+            key_limited=key_limit_blocks(client, AREA_OTHER),
+            same_channel=channel_id is None or self.channel_id == channel_id,
+            can_be_asked=self.judge_alt_roll is not None and bool(getattr(client, _coop.ROLL_ON_SETTING, False)),
+            busy_for_main=_side_roll_coordinator.handoff_for_side(self.key) is not None,
+            claim_available=getattr(client, "claim_right_available", None),
+            rt_available=getattr(client, "rt_available", None),
+            # The account's own $rt rule, as every claim reads it ("Use $rt for a valuable roll" counts).
+            auto_rt_enabled=client_rt_automatic(client),
+            rt_only_self_rolls=bool(getattr(client, "rt_only_self_rolls", False)),
+        )
+
+    def kakera_share_precheck(self, channel_id):
+        """Why this account is not asked about a sibling's kakera now (quick look), or None."""
+        client = self.client
+        if self.judge_kakera_share is None or not self.is_ready():
+            return "is not connected"
+        if not getattr(client, _coop.SHARE_KAKERA_SETTING, False):
+            return "has \"take each other's kakera\" off"
+        if getattr(client, "is_paused", False):
+            return "is paused"
+        if key_limit_blocks(client, AREA_OTHER):
+            return "is paused at the key limit"
+        if self.channel_id != channel_id:
+            return "does not roll in this channel"
+        return None
+
+    def _own_loop(self):
+        try:
+            return self.client.loop
+        except Exception:
+            return None
+
+    def start_alt_roll_judge(self, message_id, channel_id, roller_label, card, trusted_why=None):
+        """Schedule the judge on this account's loop; the board carries the answer.
+
+        Used both ways: an alt asks its main, or the main asks one of its alts
+        (``trusted_why`` = the roller's verdict on its roll)."""
+        judge = self.judge_alt_roll
+        if judge is None:
+            return False
+        return self._run_on_own_loop(judge(message_id, channel_id, roller_label, card, trusted_why))
+
+    def start_kakera_share_judge(self, board_key, message_id, channel_id, position, emoji_name, roller_label):
+        judge = self.judge_kakera_share
+        if judge is None:
+            return False
+        return self._run_on_own_loop(judge(board_key, message_id, channel_id, position, emoji_name, roller_label))
+
+    def _run_on_own_loop(self, coroutine):
+        """Schedule a coroutine on this account's own loop (False = could not)."""
+        own_loop = self._own_loop()
+        try:
+            current_loop = asyncio.get_running_loop()
+        except RuntimeError:
+            current_loop = None
+        if own_loop is None or own_loop is current_loop or not own_loop.is_running():
+            if current_loop is None:
+                coroutine.close()
+                return False
+            current_loop.create_task(coroutine)
+            return True
+        asyncio.run_coroutine_threadsafe(coroutine, own_loop)
+        return True
+
+    async def ask_roll_interest(self, message_id, channel_id, timeout=3.0):
+        """Smart mode: ``(wanted, why)`` for a roll under THIS account's own rules, or None."""
+        interest = self.roll_interest
+        if interest is None or not self.is_ready() or self.channel_id != channel_id:
+            return None
+        own_loop = self._own_loop()
+        current_loop = asyncio.get_running_loop()
+        try:
+            if own_loop is None or own_loop is current_loop or not own_loop.is_running():
+                return await asyncio.wait_for(interest(message_id), timeout=timeout)
+            future = asyncio.run_coroutine_threadsafe(interest(message_id), own_loop)
+            try:
+                return await asyncio.wait_for(asyncio.wrap_future(future), timeout=timeout)
+            except asyncio.TimeoutError:
+                future.cancel()
+                return None
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            return None
+
+
 TU_GLOBAL_INTERVAL_SECONDS = 2.0
 # A permanently busy channel must never stall status refreshes (and therefore
 # rolling) forever; after this much cumulative quiet-channel waiting, send $tu
 # regardless of the last message age.
 TU_INACTIVITY_MAX_TOTAL_WAIT_SECONDS = 120.0
+
+def client_restore_rule(client):
+    """(automatic, explicit minimum) of this account's $rt: the one $rt decision every path uses.
+
+    "Use $rt for a valuable roll" replaces "Use $rt Automatically" and
+    "Minimum Value for $rt" when on (mudae_core.claiming.restore_rule)."""
+    return restore_rule(
+        auto_rt_enabled=bool(getattr(client, "auto_rt_enabled", False)),
+        rt_min_kakera=getattr(client, "rt_min_kakera", 0),
+        valuable_on=bool(getattr(client, "rt_valuable_roll_enabled", False)),
+        valuable_min=getattr(client, "rt_valuable_roll_min_kakera", 300),
+    )
+
+
+def client_rt_automatic(client):
+    """May this account send $rt by itself?"""
+    return client_restore_rule(client)[0]
+
+
+def _cached_own_message(client, message_id):
+    """This account's own copy of a message it already received (no request)."""
+    connection = getattr(client, "_connection", None)
+    getter = getattr(connection, "_get_message", None)
+    if callable(getter):
+        try:
+            found = getter(message_id)
+        except Exception:
+            found = None
+        if found is not None:
+            return found
+    try:
+        cached = list(getattr(client, "cached_messages", None) or ())
+    except Exception:
+        cached = []
+    for message in reversed(cached):
+        if getattr(message, "id", None) == message_id:
+            return message
+    return None
+
 
 def _client_rolls_in_guild(client, guild_id):
     """Return whether the client's roll channel is in this server.
@@ -562,15 +881,12 @@ class BotLogger:
     # One file per preset for each run, kept whole: logs/<preset>-<start time>_log.txt
     _log_dir_name = "logs"
     _session_log_paths = {}
+    # The preset's own tokens: removed from every line next to the token pattern.
+    _known_secrets = set()
     COLORS = {
         "INFO": "\033[94m", "CLAIM": "\033[92m", "KAKERA": "\033[93m",
         "ERROR": "\033[91m", "CHECK": "\033[95m", "RESET": "\033[36m",
         "WARN": "\033[33m", "ENDC": "\033[0m"
-    }
-    PREFIXES = {
-        "INFO":   "ℹ️  [INFO]   ", "CLAIM":  "💖 [CLAIM]  ", "KAKERA": "💎 [KAKERA] ",
-        "ERROR":  "❌ [ERROR]  ", "CHECK":  "🔍 [CHECK]  ", "RESET":  "🔄 [RESET]  ",
-        "WARN":   "⚠️  [WARN]   "
     }
     DEBUG_CATEGORY_PATTERNS = {
         "claim": ("claim", "wishlist", "wish", "divorce", "$rt", "forcedivorce"),
@@ -608,6 +924,17 @@ class BotLogger:
         return path
 
     @classmethod
+    def register_secrets(cls, *values):
+        with cls._file_lock:
+            cls._known_secrets.update(str(value) for value in values if value and is_secret_like(value))
+
+    @classmethod
+    def reset_secrets(cls):
+        """Forget every registered value (runtime reset, tests): none leaks into the next run."""
+        with cls._file_lock:
+            cls._known_secrets.clear()
+
+    @classmethod
     def log(cls, message, preset_name="MudaRemote", log_type="INFO", client=None):
         original_log_type = str(log_type or "INFO").upper()
         if original_log_type == "DEBUG" and not getattr(client, 'debug_mode', False):
@@ -620,13 +947,14 @@ class BotLogger:
         log_type_upper = original_log_type
         msg_clean = re.sub(r"^\[[^\]]+\]\s*", "", message)
         if log_type_upper == "DEBUG":
-            msg_clean = f"[DEBUG] {msg_clean}"
             log_type_upper = "INFO"
 
-        timestamp = datetime.datetime.now().strftime('%Y-%m-%d %H:%M:%S')
-        preset_aligned = f"[{preset_name[:12]:<12}]"
-        prefix = cls.PREFIXES.get(log_type_upper, "ℹ️  [INFO]   ")
-        formatted = f"[{timestamp}] {preset_aligned} {prefix} {msg_clean}"
+        # One line shape for the console, the preset's log file and the
+        # webhook: tokens and long ids removed, the feature worked out from
+        # the wording (mudae_core.logs).
+        with cls._file_lock:
+            secrets = tuple(cls._known_secrets)
+        formatted = build_log_line(datetime.datetime.now(), preset_name, original_log_type, msg_clean, secrets)
 
         color_code = cls.COLORS.get(log_type_upper, cls.COLORS["INFO"])
         console_line = console_text(f"{color_code}{formatted}{cls.COLORS['ENDC']}")
@@ -1254,6 +1582,25 @@ def is_wished_by_self(message, client_user_id: int) -> bool:
     content = unicodedata.normalize("NFC", message.content).lower()
     return any(k in content for k in WISH_LINE_MARKERS) and client_user_id in [m.id for m in message.mentions]
 
+def parsed_kakera_value(value) -> int:
+    """The kakera value read from a roll ("285", 285 or None) as an int (0 when unknown)."""
+    try:
+        return int(re.sub(r"[^\d]", "", str(value))) if value is not None else 0
+    except ValueError:
+        return 0
+
+
+def profile_wish_user_ids(message, user_ids) -> set:
+    """The ids among ``user_ids`` that the roll's "Wished by" line names (any language)."""
+    if not (message and getattr(message, "content", None)):
+        return set()
+    content = unicodedata.normalize("NFC", message.content).lower()
+    if not any(marker in content for marker in WISH_LINE_MARKERS):
+        return set()
+    mentioned = {getattr(member, "id", None) for member in (getattr(message, "mentions", None) or ())}
+    return {user_id for user_id in (user_ids or ()) if user_id in mentioned}
+
+
 def parse_mudae_ranks(embed_description: str) -> Tuple[int, int]:
     if not embed_description: return 0, 0
     def get_rank(pattern_name):
@@ -1291,6 +1638,7 @@ def run_bot(preset_name, preset_data, log_function=print_log):
     # uses BotLogger's console/file/webhook behavior; concurrent accounts cannot
     # change one another's logging policy.
     BotLogger = globals()["BotLogger"]
+    BotLogger.register_secrets(preset_data.get("token"), *(preset_data.get("tokens") or ()))
     if preset_data.get("_runtime_mode"):
         secret = str(preset_data.get("token") or "")
         other_secrets = [str(value) for value in (preset_data.get("tokens") or ()) if value]
@@ -1309,6 +1657,21 @@ def run_bot(preset_name, preset_data, log_function=print_log):
                 log_function(safe, safe_name, log_type)
 
         BotLogger = RuntimeLogger
+
+    # A profile with several tokens: every line says which account it is ("main", "alt 1"), never the token.
+    account_log_label = account_label_for(preset_data)
+    if account_log_label:
+        unlabelled_logger = BotLogger
+
+        class LabelledLogger:
+            @staticmethod
+            def log(message, *args, **kwargs):
+                return unlabelled_logger.log(labelled_message(account_log_label, message), *args, **kwargs)
+
+            def __getattr__(self, name):
+                return getattr(unlabelled_logger, name)
+
+        BotLogger = LabelledLogger()
 
     token = preset_data.get("token")
     prefix = preset_data.get("prefix", "/////////////")
@@ -1350,10 +1713,23 @@ def run_bot(preset_name, preset_data, log_function=print_log):
     )
     client._live_preset_ready = False
     client._scheduled_roll_task = None
+    client._account_link = _AccountLink(client, preset_name, preset_data)
+    # The verified outcome of this account's last claim click per roll (bounded).
+    client._claim_outcomes = {}
+    _side_roll_coordinator.register(client._account_link)
+    _profile_accounts.register(client._account_link)
     client.perk_upgrader = None
     client._perk10_task = None
     client._perk10_last_skip = None
     client._perk10_sphere_status_seen = False
+    client.kakera_giver = None
+    client.sphere_giver = None
+    client.harem_giver = None
+    client._gift_partner = None
+    client._auto_give_task = None
+    client._auto_give_last_skip = {}
+    client._harem_give_task = None
+    client._harem_give_last_skip = None
     client._runtime_mode = bool(preset_data.get("_runtime_mode", False))
     client._runtime_instance_id = preset_data.get("_runtime_instance_id")
 
@@ -1386,6 +1762,16 @@ def run_bot(preset_name, preset_data, log_function=print_log):
                 schedule_perk10("settings changed")
             if "perk10_now_round" in changed and client.perk10_now_round > previous_perk10_now_round:
                 client.loop.create_task(run_perk10_now())
+            if "pause_on_key_limit" in changed and not client.pause_on_key_limit:
+                finish_key_limit_pause("Pause on Key Limit was turned off")
+            if changed.intersection(("main_account_id", "auto_perk10", "auto_give_kakera", "give_kakera_threshold",
+                                     "give_kakera_amount_mode", "give_kakera_daily_cap", "auto_give_spheres",
+                                     "sphere_give_interval_min", "spheres_keep")):
+                schedule_auto_give("settings changed")
+            if changed.intersection(("main_account_id", "auto_give_harem", "harem_give_trigger", "harem_give_pages",
+                                     "harem_give_characters", "harem_give_value", "harem_check_hours",
+                                     "harem_give_daily_cap")):
+                schedule_harem_give("settings changed")
             wake_status_loop()
         return changed
 
@@ -1445,6 +1831,13 @@ def run_bot(preset_name, preset_data, log_function=print_log):
                 client,
             )
         wake_status_loop()
+
+    def finish_key_limit_pause(why, generation=None):
+        """End this account's key-limit pause (the hour is over, or the switch was turned off)."""
+        if not end_key_limit_pause(client, generation):
+            return
+        BotLogger.log(f"Key-limit pause is over ({why}); rolling again.", preset_name, "INFO")
+        request_status_refresh({"claim", "rolls"}, reason="key-limit-recovery", urgent=True)
 
     def invalidate_rt_after_failed_attempt(message_id=None, reason="rt-attempt-inconclusive"):
         """Stop reusing a stale RT snapshot after Mudae gives no usable result."""
@@ -1523,9 +1916,34 @@ def run_bot(preset_name, preset_data, log_function=print_log):
             True,
         )
 
+    def restore_rule_now():
+        # (automatic, explicit minimum); "Use $rt for a valuable roll" replaces the older pair when on.
+        return client_restore_rule(client)
+
     def restore_min_kakera():
         # $rt has its own threshold; 0 keeps Minimum Value to Claim.
-        return getattr(client, "rt_min_kakera", 0) or client.min_kakera
+        return restore_rule_now()[1] or client.min_kakera
+
+    def valuable_rt_wants(kakera_value):
+        # With the claim used, a roll worth the valuable-roll minimum is wanted even below Minimum Value to Claim.
+        return (
+            getattr(client, "rt_valuable_roll_enabled", False)
+            and client.rt_available
+            and not client.claim_right_available
+            and int(kakera_value or 0) >= restore_rule_now()[1]
+        )
+
+    def log_rt_not_used(message_id, card, kakera_value, reason):
+        """Say once per roll why $rt was not spent on a card the claim rules want."""
+        seen = getattr(client, "_rt_not_used_logged", None)
+        if seen is None:
+            seen = client._rt_not_used_logged = set()
+        if not reason or message_id in seen:
+            return
+        if len(seen) > 1000:
+            seen.clear()
+        seen.add(message_id)
+        BotLogger.log(rt_not_used_line(card, kakera_value, reason), preset_name, "CLAIM", client)
 
     def scheduled_dk_wake_due():
         # A due Auto $dk time needs its own $tu even while a counted roll
@@ -2027,6 +2445,11 @@ def run_bot(preset_name, preset_data, log_function=print_log):
             return False
         if not normalized_mudae_command_matches(getattr(message, 'content', None), client.mudae_prefix, 'rt'):
             return False
+        # The same Discord account may run in another profile on another server;
+        # its $rt there restores nothing here.
+        rt_channel_id = getattr(getattr(message, 'channel', None), 'id', None)
+        if rt_channel_id is not None and not is_bot_command_channel(rt_channel_id):
+            return False
         operation = getattr(client, '_rt_command_in_flight', None)
         if operation and operation.get('message_id') == getattr(message, 'id', None):
             return False
@@ -2460,7 +2883,7 @@ def run_bot(preset_name, preset_data, log_function=print_log):
     def bot_may_use_rt() -> bool:
         # With auto $rt off the player sends $rt by hand; the claim after it
         # still goes through the manual $rt acknowledgement path.
-        return client.rt_available and client.auto_rt_enabled
+        return client.rt_available and restore_rule_now()[0]
 
     def is_character_snipe_allowed(is_external_snipe: bool = False) -> bool:
         refresh_predicted_claim_and_rt()
@@ -2661,6 +3084,7 @@ def run_bot(preset_name, preset_data, log_function=print_log):
         ("accepted", None) when nothing objects in time.
         """
         message_id = getattr(sent, "id", None)
+        client._dk_last_reply = ""
         if message_id is None:
             return "accepted", None
         if message_id in client._recent_mudae_command_rejections:
@@ -2700,6 +3124,7 @@ def run_bot(preset_name, preset_data, log_function=print_log):
         if getattr(getattr(message, "channel", None), "id", None) != channel_id:
             return
         text = str(getattr(message, "content", "") or "").casefold()
+        client._dk_last_reply = text
         if "dky" in text:
             power = re.search(r"\((\d+)\s*%\)", text)
             waiter.set_result(("prompt", int(power.group(1)) if power else None))
@@ -3156,6 +3581,9 @@ def run_bot(preset_name, preset_data, log_function=print_log):
 
             try:
                 last_message = None
+                # Key mode: the other accounts of this profile roll on their own; their
+                # messages never make this account wait for a quiet channel.
+                siblings = sibling_user_ids() if before_roll and getattr(client, "key_mode", False) else set()
                 async for recent_message in channel.history(limit=15 if before_roll else 1):
                     if before_roll:
                         author_id = getattr(getattr(recent_message, "author", None), "id", None)
@@ -3164,6 +3592,12 @@ def run_bot(preset_name, preset_data, log_function=print_log):
                             continue
                         if author_id == TARGET_BOT_ID and is_tu_response_for_self(recent_message):
                             continue
+                        if siblings:
+                            interaction_user = getattr(getattr(recent_message, "interaction", None), "user", None)
+                            if _coop.quiet_wait_ignores(True, author_id=author_id,
+                                                        interaction_user_id=getattr(interaction_user, "id", None),
+                                                        sibling_ids=siblings):
+                                continue
                     last_message = recent_message
                     break
                 if last_message is None:
@@ -3623,6 +4057,20 @@ def run_bot(preset_name, preset_data, log_function=print_log):
                 log=log_perk10,
             )
             client.loop.create_task(perk10_schedule_task())
+            client.kakera_giver, client.sphere_giver = (
+                MainAccountGiver(kind, key=str(user_id), store=_get_account_state_store(),
+                                 send=guarded_send, wait=active_delay, log=log_give)
+                for kind in (TOTAL_KAKERA, TOTAL_SPHERES)
+            )
+            client.harem_giver = HaremGiver(
+                key=str(user_id), store=_get_account_state_store(),
+                send=guarded_send, click=guarded_click, wait=active_delay, log=log_give,
+            )
+            client._gift_partner = MainPartner(
+                user_id=user_id, name=getattr(client.user, "name", ""), loop=client.loop,
+                answer=answer_as_main, busy_reason=lambda: give_busy_reason(receiving_ok=True),
+            )
+            client.loop.create_task(give_schedule_task())
 
         if client.rolling_enabled:
             if not client.skip_initial_commands:
@@ -3945,7 +4393,8 @@ def run_bot(preset_name, preset_data, log_function=print_log):
         decision = daily_rolls_decision(
             enabled=client.auto_rolls_enabled,
             only_claim_hour=client.auto_rolls_only_claim_hour,
-            claim_right_available=client.claim_right_available,
+            # "Main keeps rolling while an alt can claim": an alt's claim/$rt counts here.
+            claim_right_available=bool(client.claim_right_available or alt_claim_counts()),
             key_mode=client.key_mode,
             auto_rolls_in_key_mode=client.auto_rolls_in_key_mode,
             next_claim_reset_at_utc=client.next_claim_reset_at_utc,
@@ -4185,7 +4634,8 @@ def run_bot(preset_name, preset_data, log_function=print_log):
     def planned_saved_rolls():
         """Saved rolls Auto $us can still pull during this hour's dump."""
         if (not client.auto_us_enabled or client.us_failed_this_cycle
-                or (client.auto_us_stop_on_claim and not client.claim_right_available)):
+                or (client.auto_us_stop_on_claim and not client.claim_right_available
+                    and not alt_claim_counts())):
             return 0
         if client.auto_us_limit > 0:
             return max(0, client.auto_us_limit - client.us_pulled_this_cycle)
@@ -4878,7 +5328,8 @@ def run_bot(preset_name, preset_data, log_function=print_log):
         power = get_current_dk_power()
         pending_us = (client.auto_us_enabled and not client._us_in_flight
                       and time.monotonic() >= client._us_retry_after
-                      and not (client.auto_us_stop_on_claim and not client.claim_right_available)
+                      and not (client.auto_us_stop_on_claim and not client.claim_right_available
+                               and not alt_claim_counts())
                       and not (client.auto_us_limit > 0 and client.us_pulled_this_cycle >= client.auto_us_limit)
                       and not client.us_failed_this_cycle)
         # process_mk_rolls stops at a claim interrupt; counting $mk as ready
@@ -4948,6 +5399,8 @@ def run_bot(preset_name, preset_data, log_function=print_log):
         parsed = totals.apply_tu(tu_content)
         if (parsed.kakera, parsed.spheres) != before:
             BotLogger.log(f"Totals: {totals.describe()} (from $tu)", preset_name, "INFO")
+        if client.auto_give_kakera and parsed.kakera is not None:
+            schedule_auto_give("$tu")
 
     async def check_status(client, channel, mudae_prefix, proceed_to_rolls: bool = True, scheduler_cycle_id=None):
         request_hourly_status_refresh()
@@ -5493,6 +5946,9 @@ def run_bot(preset_name, preset_data, log_function=print_log):
                             if not dk_message:
                                 return
                             dk_answer, reported_power = await dk_reply(dk_message, cmd_channel)
+                            BotLogger.log(
+                                action_summary(f"{client.mudae_prefix}dk", getattr(client, "_dk_last_reply", ""), dk_answer),
+                                preset_name, "INFO")
                             if dk_answer == "prompt" and scheduled_window is not None:
                                 # A scheduled $dk is wanted now whatever the power is.
                                 if not await guarded_send(cmd_channel, "y"):
@@ -5571,6 +6027,7 @@ def run_bot(preset_name, preset_data, log_function=print_log):
                 client._perk10_sphere_status_seen = True
                 await client.sphere_runtime.run_available_sphere_games(cmd_channel, sphere_status)
                 schedule_perk10("$tu")
+                schedule_auto_give("$tu")
             elif any_sphere_game_enabled(client):
                 BotLogger.log(
                     "Auto sphere games are enabled but sphere-game stocks are missing from $tu.",
@@ -5860,6 +6317,8 @@ def run_bot(preset_name, preset_data, log_function=print_log):
                 pending_us=pending_us,
                 claim_reset_minutes=claim_reset_minutes,
                 roll_reset_minutes=roll_reset_minutes,
+                # "Main keeps rolling while an alt can claim" (read only when the main's own state says no).
+                alt_can_claim=bool(not (can_claim or client.key_mode or client.rt_available) and alt_claim_counts()),
             )
 
             if (
@@ -6432,9 +6891,20 @@ def run_bot(preset_name, preset_data, log_function=print_log):
     async def start_roll_commands(client, channel, rolls_left, ignore_limit_for_post_roll, key_mode_only_kakera_for_post_roll, logical_roll_cycle_id=None,
                                   is_us_pull: bool = False):
         if client.is_paused or client.key_limit_hit or is_maintenance_active(): return
+        if _side_roll_coordinator.handoff_for_side(_account_link_key(client)) is not None:
+            # This alt is rolling for its main right now; its own batch waits
+            # for the status refresh that follows the hand-off.
+            BotLogger.log("Own roll batch skipped: this alt is rolling for the main.", preset_name, "DEBUG", client)
+            mark_status_dirty(client, {"rolls"}, reason="side-handoff-busy")
+            return
         if client.perk_upgrader is not None and client.perk_upgrader.active:
             BotLogger.log("Own roll batch deferred: a perk-10 upgrade is in progress.", preset_name, "DEBUG", client)
             mark_status_dirty(client, {"rolls"}, reason="perk10-busy")
+            return
+        give_in_progress = give_flow_busy_reason(for_rolls=True)
+        if give_in_progress:
+            BotLogger.log(f"Own roll batch deferred: {give_in_progress}.", preset_name, "DEBUG", client)
+            mark_status_dirty(client, {"rolls"}, reason="give-busy")
             return
         client.interrupt_rolling = False
         client._roll_interrupt_reason = None
@@ -6588,6 +7058,8 @@ def run_bot(preset_name, preset_data, log_function=print_log):
             )
 
         BotLogger.log(f"Rolling {rolls_left} times" + (" (Reactive)" if client.enable_reactive_self_snipe else ""), preset_name, "INFO")
+        # How long a batch takes (best roll claim, last-round check).
+        client._best_roll_batch_size = max(1, int(rolls_left or 0))
         client.is_actively_rolling = True
         client.interrupt_rolling = False
         client._rolls_sent = client._rolls_received = 0
@@ -6638,7 +7110,9 @@ def run_bot(preset_name, preset_data, log_function=print_log):
                         and not is_maintenance_active()
                     ):
                         await asyncio.sleep(0.05)
-                    if can_resume_claim_interrupted_rolls(client):
+                    if can_resume_claim_interrupted_rolls(client, alt_can_claim=bool(
+                            not (client.key_mode or client.claim_right_available or client.rt_available)
+                            and alt_claim_counts())):
                         client.interrupt_rolling = False
                         client._roll_interrupt_reason = None
                         BotLogger.log(
@@ -6661,6 +7135,9 @@ def run_bot(preset_name, preset_data, log_function=print_log):
                         break
                 mark_status_dirty(client, {"rolls"}, reason="rolling-interrupted")
                 client._roll_interrupt_reason = None
+                break
+            if not await hold_while_answering_give():
+                mark_status_dirty(client, {"rolls"}, reason="give-confirm-hold-interrupted")
                 break
             try:
                 client._last_automation_roll_command_token = None
@@ -6895,6 +7372,9 @@ def run_bot(preset_name, preset_data, log_function=print_log):
                     except Exception as e:
                         BotLogger.log(f"Kakera click error: {e}", preset_name, "ERROR")
 
+            # What this account left on its queued rolls may go to another account of the profile.
+            for msg in unique_messages_by_id(client.collected_kakera_rolls):
+                schedule_kakera_share(msg)
             client.collected_kakera_rolls.clear()
 
         if is_timing_mode_active:
@@ -6967,6 +7447,130 @@ def run_bot(preset_name, preset_data, log_function=print_log):
                 client.collected_rolls.clear()
         client.is_timing_mode_active = False
         await active_delay(1.0 + random.uniform(0.1, 0.5))
+        if (not is_us_pull and client._rolls_sent > 0
+                and not (not is_timing_mode_active and auto_rolls_will_extend)):
+            await ask_sides_to_roll_for_main()
+
+    # ------------------------------------------------------------------
+    # Side rolls: an alt rolls for the main when the main found nothing
+    # ------------------------------------------------------------------
+    def side_handoff_log(message, level="INFO"):
+        BotLogger.log(message, preset_name, level, client)
+
+    async def roll_for_main(handoff):
+        """Alt: roll this account's own rolls so the main can claim from them.
+
+        Uses the normal roll sender, pacing, pause and maintenance checks. The
+        alt's own claim is not spent here (see the hand-off branch in on_message).
+        """
+        if client.is_paused or client.key_limit_hit or is_maintenance_active():
+            return 0
+        channel = client.get_channel(client.target_channel_id) or client._main_channel
+        if channel is None:
+            raise RuntimeError("roll channel is not available")
+        ready, _ = await wait_for_tu_inactivity(channel, before_roll=True)
+        if not ready:
+            return 0
+        to_send = max(0, int(client.rolls_left or 0))
+        if to_send <= 0 or handoff.should_stop():
+            return 0
+        BotLogger.log(f"Rolling {to_send} times for the main", preset_name, "INFO")
+        client.is_actively_rolling = True
+        client.interrupt_rolling = False
+        client._rolls_sent = client._rolls_received = 0
+        sent = 0
+        try:
+            while to_send > 0:
+                if client.is_paused or is_maintenance_active() or client.interrupt_rolling or handoff.should_stop():
+                    break
+                if not await send_roll_command(
+                    channel, roll_command,
+                    expected_reset_boundary_utc=client.roll_reset_at_utc,
+                ):
+                    break
+                sent += 1
+                client._rolls_sent += 1
+                to_send -= 1
+                client.rolls_left = to_send
+                roll_delay = (max(2.0, client.roll_speed) if effective_slash_rolls() else client.roll_speed) + random.uniform(0.05, 0.25)
+                if not await active_delay(roll_delay):
+                    break
+            poll_start = time.time()
+            while (not client.is_paused and time.time() - poll_start < 5.0
+                   and client._rolls_received < client._rolls_sent and not handoff.should_stop()):
+                if not await active_delay(0.05):
+                    break
+        finally:
+            client.is_actively_rolling = False
+            # The local count is a best guess once another account claimed
+            # mid-batch; let the next $tu settle it.
+            mark_status_dirty(client, {"rolls"}, reason="side-handoff-rolls")
+            request_status_refresh({"rolls"}, reason="side-handoff-rolls")
+        return sent
+
+    client._account_link.roll_for_main = roll_for_main
+
+    async def ask_sides_to_roll_for_main():
+        """Main: its rolls ended with the claim unused and nothing claimable."""
+        if client._account_link.account_index != 1 or not getattr(client, "side_rolls_for_main", False):
+            return
+        if not _coop.side_turns_allowed(client.key_mode):
+            # Key mode: every account rolls on its own schedule; nobody takes turns.
+            note_key_mode_independent()
+            return
+        if (not client.claim_right_available or client.is_paused or key_limit_blocks(client, AREA_OTHER)
+                or getattr(client, "is_claiming", False) or getattr(client, "pending_claim", None) is not None
+                or is_key_mode_kakera_only() or is_maintenance_active()):
+            return
+        if not _side_roll_coordinator.sides_for(client._account_link):
+            # No alt running: nothing to ask, nothing to report.
+            return
+        try:
+            await _side_roll_coordinator.run_for_main(
+                client._account_link,
+                log=side_handoff_log,
+                settle=lambda: active_delay(1.5 + random.uniform(0.1, 0.4)),
+                timeout_seconds=SIDE_HANDOFF_TIMEOUT_SECONDS,
+            )
+        except asyncio.CancelledError:
+            raise
+        except Exception as e:
+            BotLogger.log(f"Side roll hand-off error: {e}", preset_name, "ERROR")
+
+    async def judge_side_roll_for_main(handoff, message):
+        """Main: judge a card an alt rolled with the main's own rules."""
+        embed = message.embeds[0]
+        card = (embed.author.name if embed.author else "Unknown").strip()
+        claimed = False
+        try:
+            if client.claim_right_available and not handoff.should_stop():
+                claimed = await handle_mudae_messages(client, message.channel, [message], False, False)
+        except Exception as e:
+            BotLogger.log(f"Side roll processing error: {e}", preset_name, "ERROR")
+        handoff.record_main_decision(message.id, claimed, card if claimed else None)
+        if claimed:
+            BotLogger.log(f"Main claimed {card} from {handoff.side_name}'s roll", preset_name, "CLAIM")
+
+    async def process_own_roll_for_main(handoff, message):
+        """Alt: a card this account rolled for its main."""
+        handoff.note_side_roll()
+        if client.is_actively_rolling:
+            client._rolls_received += 1
+        if handoff.claim_leftovers:
+            waited = 0.0
+            while (handoff.main_decision(message.id) is None and not handoff.closed
+                   and waited < SIDE_LEFTOVER_DECISION_WAIT_SECONDS):
+                if not await active_delay(0.1):
+                    return
+                waited += 0.1
+            if handoff.main_decision(message.id) is False:
+                try:
+                    if await handle_mudae_messages(client, message.channel, [message], False, False):
+                        card = (message.embeds[0].author.name if message.embeds[0].author else "Unknown").strip()
+                        BotLogger.log(f"Alt kept leftover {card} the main passed on.", preset_name, "CLAIM")
+                except Exception as e:
+                    BotLogger.log(f"Leftover claim error: {e}", preset_name, "ERROR")
+        schedule_kakera_share(message)  # this roll's kakera may go to another account
 
     async def execute_auto_divorce(client, channel, char_name):
         try:
@@ -7064,6 +7668,7 @@ def run_bot(preset_name, preset_data, log_function=print_log):
         is_snipe_action = pending["is_snipe_action"]
         lbl = "Snipe Verification" if is_snipe_action else "Claim Verification"
         BotLogger.log(f"{lbl}: SUCCESS! We got {char_name}. ({verification_source})", preset_name, "CLAIM")
+        check_harem_after_claim()
 
         now = datetime.datetime.now(timezone.utc)
         if consumes_claim:
@@ -7186,6 +7791,8 @@ def run_bot(preset_name, preset_data, log_function=print_log):
             or pending.get("ack_delayed")
             or not pending.get("claim_was_available")
             or not client.claim_right_available
+            # Another account of the profile tries this card next (one account at a time).
+            or _alt_roll_board.another_taker_waits(message_id, _account_link_key(client))
         ):
             return False
 
@@ -7488,7 +8095,1286 @@ def run_bot(preset_name, preset_data, log_function=print_log):
         except Exception as exc:
             BotLogger.log(f"Claim fallback check failed: {exc}", preset_name, "WARN")
 
-    async def handle_mudae_messages(client, channel, mudae_messages, ignore_limit_param, key_mode_only_kakera_param):
+    # ------------------------------------------------------------------
+    # Main and alts of one profile claim each other's good rolls
+    # (pure logic in mudae_core.alt_roll_claim; the claim itself goes through
+    # claim_character and _claim_coordinator as usual).
+    # ------------------------------------------------------------------
+    def smart_mode_on():
+        """Smart mode with either switch on: whoever can claim takes it, whoever rolled it."""
+        return _alt_claim.smart_on(getattr(client, _alt_claim.MODE_SETTING, None),
+                                   getattr(client, _alt_claim.SETTING, False),
+                                   getattr(client, _alt_claim.MIRROR_SETTING, False))
+
+    def alt_handoff_on():
+        """Alts claim good rolls made by the main (smart mode counts both switches as on),
+        also implied by "Main keeps rolling while an alt can claim"."""
+        return bool(smart_mode_on() or _coop.handoff_enabled(
+            getattr(client, _alt_claim.MIRROR_SETTING, False), getattr(client, _coop.ROLL_ON_SETTING, False)))
+
+    def this_account_is_main():
+        return client._account_link.account_index == 1
+
+    def sibling_links():
+        """The other running accounts of this profile: the main first, then the alts in order."""
+        return _profile_accounts.siblings(client._account_link)
+
+    def sibling_user_ids():
+        return {handle.user_id for handle in sibling_links() if handle.user_id is not None}
+
+    def roll_owner_is_sibling(owner_id):
+        """Was this roll made by another running account of this profile?"""
+        return owner_id is not None and owner_id in sibling_user_ids()
+
+    # Main and alts together (mudae_core.main_alt_coop).
+    client._alt_capacity_note = _coop.ChangeNote(initial=None)
+    client._key_mode_note = _coop.ChangeNote(initial=False)
+
+    def alt_claim_capacity(channel_id=None):
+        """Main: ``(label, kind)`` of a running alt of this profile that could take its roll now, or None.
+
+        Live state of each alt only (never a $tu); unknown = not available."""
+        if not getattr(client, _coop.ROLL_ON_SETTING, False) or not this_account_is_main():
+            return None
+        if channel_id is None:
+            channel_id = client.target_channel_id
+        found = []
+        for handle in sibling_links():
+            try:
+                kind = handle.handoff_capacity(channel_id)
+            except Exception:
+                kind = None
+            found.append((handle.name, kind))
+        return _coop.first_capacity(found)
+
+    def alt_claim_counts():
+        """Main: does a running alt's claim/$rt count as claim capacity now? Said once per change."""
+        if not getattr(client, _coop.ROLL_ON_SETTING, False):
+            return False
+        alt = alt_claim_capacity()
+        if client._alt_capacity_note.update(alt):
+            BotLogger.log(_coop.capacity_line(alt), preset_name, "INFO", client)
+        return alt is not None
+
+    def note_key_mode_independent():
+        """Say once (per change) that key mode lets every account roll on its own."""
+        on = _coop.independent_rolling(client.key_mode)
+        if client._key_mode_note.update(on) and on:
+            BotLogger.log(_coop.KEY_MODE_LINE, preset_name, "INFO", client)
+        return on
+
+    def is_own_roll(roll_origin):
+        owner_id, owner_name = roll_origin[0], roll_origin[1]
+        own_names = {
+            str(getattr(client.user, "name", "") or "").casefold(),
+            str(getattr(client.user, "display_name", "") or "").casefold(),
+        }
+        return owner_id == client.user.id or bool(owner_name and owner_name in own_names)
+
+    def roll_card_facts(message):
+        """``(name, series, kakera, claim_rank, like_rank)`` of a character roll."""
+        embed = message.embeds[0]
+        desc = embed.description or ""
+        series = desc.splitlines()[0].lower() if desc else ""
+        k_val = 0
+        m_k = re.search(REGEX_PATTERNS["KAKERA_VALUE"], desc)
+        if m_k:
+            k_val = int(re.sub(r"[^\d]", "", m_k.group(1)) or 0)
+        claims_r, likes_r = parse_mudae_ranks(desc)
+        return embed.author.name.strip(), series, k_val, claims_r, likes_r
+
+    def collected_roll_values():
+        """Kakera values of the rolls this account keeps for the end of its batch."""
+        values = []
+        for item in list(getattr(client, "collected_rolls", None) or ()):
+            try:
+                values.append(roll_card_facts(item)[2])
+            except Exception:
+                values.append(1 << 30)  # unknown: as before, it blocks
+        return values
+
+    async def roll_interest_for_this_account(message):
+        """``(wanted, why, kakera)`` with THIS account's own roll rules, as if it rolled it."""
+        name, series, k_val, claims_r, likes_r = roll_card_facts(message)
+        series_hit = await series_wishlist_matches(message, series, known_self_roll=True)
+        wanted, why = _alt_claim.card_interest(
+            name=name, wishlist=client.wishlist, avoid_list=client.avoid_list, series_hit=series_hit,
+            wished=is_wished_by_self(message, client.user.id),
+            claim_rank=claims_r, like_rank=likes_r,
+            max_claim_rank=client.max_claim_rank, max_like_rank=client.max_like_rank,
+            kakera=k_val, min_kakera=client.current_min_kakera_for_roll_claim,
+        )
+        return wanted, why, k_val
+
+    def restore_would_take(k_val, why):
+        """Would this account's own $rt rules spend $rt on this roll of its own?"""
+        return bool(bot_may_use_rt() and can_spend_restore_on_character(
+            k_val, restore_min_kakera(), not _alt_claim.is_value_reason(why),
+            client.rt_ignore_min_kakera_for_wishlist))
+
+    def is_busy_claiming():
+        return bool(getattr(client, "is_claiming", False) or getattr(client, "pending_claim", None) is not None)
+
+    def main_is_lurking():
+        reset_at = getattr(client, "next_claim_reset_at_utc", None)
+        if reset_at is None or not getattr(client, "lurker_mode", False):
+            return False
+        seconds_left = max(0.0, (reset_at - datetime.datetime.now(timezone.utc)).total_seconds())
+        _, is_lurking = lurker_window_state(
+            lurker_mode=client.lurker_mode,
+            final_round_only=getattr(client, "lurker_final_round_only", False),
+            claim_available=client.claim_right_available,
+            claim_reset_minutes=int(seconds_left // 60),
+            panic_roll_minutes=panic_lead_minutes(),
+            round_minutes=client.roll_interval,
+        )
+        return bool(is_lurking)
+
+    async def alt_restore_for_main_roll(message, k_val, trusted_why):
+        """Taker: may it spend its own $rt on this roll of the profile handed to it? (any direction)
+
+        Only without a claim and only by this account's own $rt settings
+        (``_alt_claim.handoff_restore_blocker``, the one ``client_restore_rule``).
+        Sets ``client._handoff_rt_reason`` to why not, for the one line the roller logs."""
+        client._handoff_rt_reason = ""
+        if client.claim_right_available:
+            return False
+        offer = _alt_roll_board.get(message.id)
+        own_roll = getattr(offer, "offerer_key", None) == _account_link_key(client)
+        own_wanted, own_why, _ = await roll_interest_for_this_account(message)
+        why = _alt_claim.handoff_restore_blocker(
+            rt_available=bool(client.rt_available),
+            auto_rt_enabled=restore_rule_now()[0],
+            rt_only_self_rolls=client.rt_only_self_rolls,
+            own_roll=own_roll,
+            kakera=k_val, restore_min_kakera=restore_min_kakera(),
+            own_wish=bool(own_wanted and not _alt_claim.is_value_reason(own_why)),
+            restore_for_wishlist=client.rt_ignore_min_kakera_for_wishlist,
+            rt_in_flight=rt_command_in_flight(),
+        )
+        client._handoff_rt_reason = why or ""
+        return why is None
+
+    async def find_own_copy(message_id):
+        """This account's own copy of a roll another account saw, waiting briefly for it."""
+        waited = 0.0
+        while True:
+            message = _cached_own_message(client, message_id)
+            if message is not None or waited >= _alt_claim.MESSAGE_LOOKUP_SECONDS:
+                return message
+            await asyncio.sleep(0.1)
+            waited += 0.1
+
+    async def wish_claim_landed(message):
+        """``(landed, why_not)`` after this account's click on a wish/snipe offer.
+
+        Verified: landed. Someone owns the card now: nobody else can claim it
+        (treated as landed). Not verified and the card is still free with its
+        claim button: not landed, the next account of the profile tries."""
+        outcome = client._claim_outcomes.pop(message.id, None)
+        if outcome == ClaimOutcome.SUCCESS:
+            return True, ""
+        try:
+            fresh = await message.channel.fetch_message(message.id)
+        except Exception:
+            fresh = _cached_own_message(client, message.id) or message
+        embed = fresh.embeds[0] if getattr(fresh, "embeds", None) else None
+        owner = get_character_owner(embed) if embed is not None else None
+        if owner is not None:
+            own_names = {str(getattr(client.user, "name", "") or "").casefold(),
+                         str(getattr(client.user, "display_name", "") or "").casefold()} - {""}
+            return True, ("" if owner.casefold() in own_names else "someone else owns it now")
+        if embed is None or not has_claim_option(fresh, embed, client.claim_emojis):
+            return True, ""
+        return False, "its claim did not land (not confirmed in time)"
+
+    async def judge_alt_roll_for_main(message_id, channel_id, roller_label, card, trusted_why=None):
+        """Taker: judge a roll another account of this profile offered; claim it if good.
+
+        Alt to main: the main judges an alt's own roll with the main's rules.
+        With ``trusted_why`` set (main to alt, smart mode): the roll is good by
+        the roller's own judgement; this account only checks its own claim and
+        state. Runs on this account's loop; only here may it claim an offered roll.
+        """
+        board = _alt_roll_board
+        my_key = _account_link_key(client)
+        committed = False
+        claimed = False
+        reason = ""
+        try:
+            message = await find_own_copy(message_id)
+            if message is None or not getattr(message, "embeds", None):
+                reason = "this account did not see the roll"
+                BotLogger.log(_alt_claim.not_taken_line(card, roller_label, reason), preset_name, "DEBUG", client)
+                return
+            if getattr(getattr(message, "channel", None), "id", None) != client.target_channel_id:
+                reason = "not this account's roll channel"
+                BotLogger.log(_alt_claim.not_taken_line(card, roller_label, reason), preset_name, "DEBUG", client)
+                return
+            embed = message.embeds[0]
+            if not is_character_embed(embed) or is_free_event(embed) or not has_claim_option(message, embed, client.claim_emojis):
+                reason = "no claim button for this account"
+                BotLogger.log(_alt_claim.not_taken_line(card, roller_label, reason), preset_name, "DEBUG", client)
+                return
+            age = roll_age_seconds(getattr(message, "created_at", None))
+            if age is not None and age > CLAIM_WINDOW_SECONDS:
+                reason = "its claim window closed"
+                BotLogger.log(window_closed_line(card, age), preset_name, "CLAIM", client)
+                return
+            if trusted_why:
+                wanted, why, k_val = True, trusted_why, roll_card_facts(message)[2]
+            else:
+                wanted, why, k_val = await roll_interest_for_this_account(message)
+            if not wanted:
+                reason = why
+                BotLogger.log(_alt_claim.not_taken_line(card, roller_label, why), preset_name, "DEBUG", client)
+                return
+            refresh_predicted_claim_and_rt()
+            offer = board.get(message_id)
+            # Without a claim, a roll of the profile may be taken with this account's
+            # own $rt (its own $rt settings decide; free claims were asked first).
+            use_restore = await alt_restore_for_main_roll(message, k_val, trusted_why)
+            blocker = _alt_claim.claim_blocker(
+                ready=True,
+                paused=client.is_paused,
+                key_limited=key_limit_blocks(client, AREA_OTHER),
+                maintenance=is_maintenance_active(),
+                inactive_hour=is_inactive_hour(),
+                claim_available=client.claim_right_available or use_restore,
+                key_mode_kakera_only=is_key_mode_kakera_only(),
+                claiming=is_busy_claiming(),
+                # Its own roll offered back to itself (smart mode) is judged after its batch.
+                # Key mode: every account always rolls, so a running batch does not stop a hand-off,
+                # and the rolls this account keeps for the end of its own batch block only when
+                # one of them is worth at least this one.
+                # A wish or a snipe is claimed mid-batch, as this account's own real-time claim does.
+                rolling=bool(board.kind(message_id) in (None, _alt_claim.ROLL_OFFER)
+                             and getattr(offer, "offerer_key", None) != my_key and (
+                             (getattr(client, "is_actively_rolling", False)
+                              and _coop.rolling_blocks_taking(client.key_mode))
+                             or _alt_claim.collected_rolls_block(
+                                 client.key_mode, collected_roll_values(), k_val)
+                             or getattr(client, "_claim_reset_rolls_pending", False))),
+                judging_sides=_side_roll_coordinator.handoff_for_main(my_key) is not None,
+                lurking=main_is_lurking(),
+                why=why,
+            )
+            if blocker == "has no claim now" and getattr(client, "_handoff_rt_reason", ""):
+                blocker = client._handoff_rt_reason  # why its $rt is not used either
+            if blocker is None and (_claim_coordinator.is_reserved(message_id) or message_id in client.processed_claim_messages):
+                blocker = "someone is already claiming it"
+            if blocker is not None:
+                reason = blocker
+                # The roller logs the one line for this roll (with every taker's reason).
+                BotLogger.log(_alt_claim.not_taken_line(card, roller_label, blocker), preset_name, "DEBUG", client)
+                return
+            if not board.main_commit(message_id, my_key):
+                reason = "the roller stopped waiting"
+                return
+            committed = True
+            reason = ""
+            BotLogger.log(_alt_claim.taken_line(card, roller_label, why), preset_name, "CLAIM", client)
+            if not await snipe_delay_wait(client.snipe_delay):
+                reason = "paused before claiming"
+                return
+            if not client.claim_right_available and not (use_restore and bot_may_use_rt()):
+                reason = "the claim is gone"
+                return
+            if use_restore and not client.claim_right_available:
+                # The one hand-off that may spend $rt: the existing $rt-then-claim path
+                # (it re-checks this account's $rt minimum and "$rt only on own rolls").
+                own_roll = getattr(board.get(message_id), "offerer_key", None) == my_key
+                claimed = bool(await claim_character(
+                    client, message.channel, message, is_snipe=not own_roll, kakera_value=k_val, allow_rt=True,
+                ))
+                if claimed:
+                    BotLogger.log(_alt_claim.rt_taken_line(card, roller_label), preset_name, "CLAIM", client)
+            else:
+                if board.kind(message_id) == _alt_claim.WISH_OFFER and getattr(client, "is_actively_rolling", False):
+                    # Halt this account's batch for the claim, as its own real-time claim does.
+                    client.interrupt_rolling = True
+                    client._roll_interrupt_reason = "claim-attempt"
+                # Never $rt here: it would send a command the player did not ask for.
+                claimed = bool(await claim_character(
+                    client, message.channel, message, is_snipe=True, kakera_value=k_val, allow_rt=False,
+                ))
+            if not claimed:
+                reason = "the claim could not be sent"
+            elif board.kind(message_id) not in (None, _alt_claim.ROLL_OFFER):
+                # A click that did not land lets the next account of the profile try.
+                landed, why_not = await wish_claim_landed(message)
+                reason = why_not
+                if not landed:
+                    claimed = False
+        except asyncio.CancelledError:
+            reason = reason or "stopped"
+            raise
+        except Exception as e:
+            reason = reason or "error: {}".format(e)
+            BotLogger.log(f"Alt roll claim error: {e}", preset_name, "ERROR", client)
+        finally:
+            if committed:
+                if claimed:
+                    # The click is out: no other account of this app may click it again.
+                    _claim_coordinator.mark_completed(message_id)
+                board.main_finish(message_id, my_key, claimed, reason)
+                if not claimed and reason:
+                    BotLogger.log(_alt_claim.not_taken_line(card, roller_label, reason), preset_name, "INFO", client)
+            else:
+                board.main_pass(message_id, my_key, reason or "not judged")
+
+    client._account_link.judge_alt_roll = judge_alt_roll_for_main
+
+    async def roll_interest_here(message_id):
+        """Smart mode: ``(wanted, why)`` for a roll of the profile under this account's own rules, or None."""
+        message = await find_own_copy(message_id)
+        if message is None or not getattr(message, "embeds", None):
+            return None
+        if getattr(getattr(message, "channel", None), "id", None) != client.target_channel_id:
+            return None
+        embed = message.embeds[0]
+        if not is_character_embed(embed) or is_free_event(embed) or not has_claim_option(message, embed, client.claim_emojis):
+            return None
+        wanted, why, _ = await roll_interest_for_this_account(message)
+        return bool(wanted), why
+
+    client._account_link.roll_interest = roll_interest_here
+
+    def main_keeps_for_reset():
+        """The main saves a missed card for its coming claim reset (Smart Timing / last seconds)."""
+        if getattr(client, "is_timing_mode_active", False):
+            return True
+        reset_at = getattr(client, "next_claim_reset_at_utc", None)
+        if reset_at is None:
+            return False
+        left = (reset_at - datetime.datetime.now(timezone.utc)).total_seconds()
+        return 0 < left <= _alt_claim.KEEP_FOR_RESET_SECONDS
+
+    def alt_takers_for_this_main(channel_id):
+        """Running alts of this main that may be asked now, in Account Tokens order."""
+        takers = []
+        reasons = []
+        kinds = {}
+        for side in sibling_links():
+            if side.account_index == 1 or side.channel_id != channel_id:
+                continue
+            # An alt without a claim may use its own $rt when its own $rt settings allow it.
+            kind, reason = side.handoff_claim_kind()
+            if kind is None:
+                reasons.append(f"{side.label} {reason}")
+                BotLogger.log(f"{side.label} cannot take this roll: {reason}.", preset_name, "DEBUG", client)
+                continue
+            kinds[side.key] = kind
+            takers.append(side)
+        client._last_alt_precheck_reasons = tuple(reasons)
+        # Every free claim before any $rt (Account Tokens order inside each).
+        by_key = {side.key: side for side in takers}
+        return [by_key[key] for key in _alt_claim.claims_first([side.key for side in takers], kinds)]
+
+    # Across the accounts of the profile, the best roll of a batch goes first.
+    def open_good_rolls():
+        rolls = getattr(client, "_open_good_rolls", None)
+        if rolls is None:
+            rolls = client._open_good_rolls = _alt_claim.OpenRolls()
+        return rolls
+
+    def handoff_offer_lock():
+        lock = getattr(client, "_handoff_offer_lock", None)
+        if lock is None:
+            lock = client._handoff_offer_lock = asyncio.Lock()
+        return lock
+
+    def open_roll_deadline(message):
+        """Monotonic time after which no click is started for this roll."""
+        age = roll_age_seconds(getattr(message, "created_at", None)) or 0.0
+        return _alt_claim.claim_deadline(time.monotonic() - min(age, 60.0))
+
+    def open_roll_claimable(item):
+        """Is a roll nobody took yet still free and inside its claim window?"""
+        message = (item.get("payload") or (None,))[0]
+        if message is None or (item.get("deadline") is not None and time.monotonic() >= item["deadline"]):
+            return False
+        if _claim_coordinator.is_reserved(message.id) or message.id in client.processed_claim_messages:
+            return False
+        if _alt_roll_board.state(message.id) in (_alt_claim.CLAIMED, _alt_claim.TAKING, _alt_claim.FAILED):
+            return False
+        fresh = _cached_own_message(client, message.id) or message
+        embed = fresh.embeds[0] if getattr(fresh, "embeds", None) else None
+        return bool(embed is not None and get_character_owner(embed) is None
+                    and has_claim_option(fresh, embed, client.claim_emojis))
+
+    def keep_roll_open(message, card, why, reason, retry):
+        """Nobody took a good roll for a passing reason: offer it again while it can be claimed."""
+        rolls = open_good_rolls()
+        first = message.id not in rolls
+        rolls.note(message.id, card=card, value=roll_card_facts(message)[2],
+                   wish=not _alt_claim.is_value_reason(why), deadline=open_roll_deadline(message),
+                   payload=(message, card, why))
+        if first:
+            BotLogger.log(_alt_claim.kept_open_line(card, reason), preset_name, "INFO", client)
+        pending = getattr(client, "_open_roll_retries", None)
+        if pending is None:
+            pending = client._open_roll_retries = set()
+        if message.id in pending:
+            return
+        pending.add(message.id)
+
+        async def again():
+            try:
+                if not await active_delay(_alt_claim.REOFFER_SECONDS):
+                    return
+                item = rolls.get(message.id)
+                if item is None:
+                    return
+                if not open_roll_claimable(item):
+                    rolls.drop(message.id)
+                    return
+            finally:
+                pending.discard(message.id)
+            await retry(message, card, why)
+
+        client.loop.create_task(again())
+
+    async def reoffer_better_open_rolls(message, value, wish, offer):
+        """Before a later roll is offered, every better roll of the batch nobody took yet goes first."""
+        later_card = message.embeds[0].author.name.strip() if getattr(message, "embeds", None) else "a roll"
+        for item in open_good_rolls().better_than(value, wish, now=time.monotonic(), exclude=message.id,
+                                                  claimable=open_roll_claimable):
+            better, card, why = item["payload"]
+            BotLogger.log(_alt_claim.reoffer_line(card, item["value"], later_card, value), preset_name, "INFO", client)
+            await offer(better, card, why)
+
+    def main_own_reason(message_id):
+        """``("the main", why)``: why the main gave its own roll to the alts (for the one line)."""
+        reason = (getattr(client, "_main_handoff_reasons", None) or {}).get(message_id) or "will not claim it"
+        prefix = "the main "
+        return "the main", reason[len(prefix):] if reason.startswith(prefix) else reason
+
+    def note_handoff_explained(message_id):
+        """The hand-off logged the one line for this roll; the roller's own path stays quiet."""
+        seen = getattr(client, "_handoff_explained", None)
+        if seen is None or len(seen) > 500:
+            seen = client._handoff_explained = set()
+        seen.add(message_id)
+
+    def handoff_explains(message_id, channel_id=None):
+        """Does (or will) the hand-off log the one line for this own roll of this account?"""
+        if message_id in (getattr(client, "_handoff_explained", None) or ()):
+            return True
+        # The main's own rolls are decided for the alts after its own handling (they log the line).
+        return bool(this_account_is_main() and alt_handoff_on() and not main_keeps_for_reset() and any(
+            handle.account_index != 1 and (channel_id is None or handle.channel_id == channel_id)
+            for handle in sibling_links()))
+
+    async def offer_main_rolls_to_alts(items):
+        """Main: hand good rolls it will not claim to one alt each, in turn.
+
+        ``items`` = [(message, card, why)]. One roll at a time; a better roll
+        of the batch that nobody took yet is offered again first."""
+        async with handoff_offer_lock():
+            for message, card, why in items:
+                await reoffer_better_open_rolls(message, roll_card_facts(message)[2],
+                                                not _alt_claim.is_value_reason(why), reoffer_main_roll)
+                await offer_one_main_roll(message, card, why)
+
+    async def reoffer_main_roll(message, card, why):
+        if not _alt_roll_board.reopen(message.id, _account_link_key(client)):
+            open_good_rolls().drop(message.id)
+            return
+        await offer_one_main_roll(message, card, why)
+
+    async def retry_main_roll(message, card, why):
+        async with handoff_offer_lock():
+            await reoffer_main_roll(message, card, why)
+
+    async def offer_one_main_roll(message, card, why):
+        if _claim_coordinator.is_reserved(message.id) or _alt_roll_board.get(message.id) is not None:
+            return
+        takers = alt_takers_for_this_main(message.channel.id)
+        if not takers:
+            reasons = getattr(client, "_last_alt_precheck_reasons", ())
+            if any(_alt_claim.is_transient_pass(reason) for reason in reasons):
+                keep_roll_open(message, card, why, "no alt can take it now: " + "; ".join(reasons), retry_main_roll)
+            else:
+                open_good_rolls().drop(message.id)
+                note_handoff_explained(message.id)
+                BotLogger.log(_alt_claim.nobody_line(
+                    card, "the main", [main_own_reason(message.id)] + [(reason, "") for reason in reasons],
+                    kakera=roll_card_facts(message)[2]), preset_name, "INFO", client)
+            return
+        by_key = {side.key: side for side in takers}
+        state, taker_key = await _alt_roll_board.offer_in_turn(
+            message.id, offerer_key=_account_link_key(client), offerer_label="the main", card=card,
+            takers=[side.key for side in takers],
+            start=lambda key, m=message, c=card, w=why: by_key[key].start_alt_roll_judge(
+                    m.id, m.channel.id, "the main", c, trusted_why=w),
+            sleep=active_delay, deadline=open_roll_deadline(message),
+        )
+        taker = by_key.get(taker_key)
+        taker_label = taker.label if taker is not None else "an alt"
+        offer = _alt_roll_board.get(message.id)
+        reason = getattr(offer, "reason", "") or ""
+        if state in (_alt_claim.CLAIMED, _alt_claim.TAKING):
+            open_good_rolls().drop(message.id)
+            client.processed_claim_messages.add(message.id)
+            BotLogger.log(_alt_claim.left_line(card, taker_label), preset_name, "CLAIM", client)
+        elif state == _alt_claim.GAVE_UP:
+            # The kept-open line says it.
+            BotLogger.log(f"{taker_label} did not answer in time about {card}.", preset_name, "DEBUG", client)
+            keep_roll_open(message, card, why, "no answer in time", retry_main_roll)
+        elif state == _alt_claim.PASSED and _alt_claim.is_transient_pass(reason):
+            keep_roll_open(message, card, why, reason, retry_main_roll)
+        elif state == _alt_claim.PASSED:
+            open_good_rolls().drop(message.id)
+            note_handoff_explained(message.id)
+            passed = [(by_key[key].label if key in by_key else "an alt", why_not)
+                      for key, why_not in _alt_roll_board.passes(message.id)]
+            BotLogger.log(_alt_claim.nobody_line(card, "the main", [main_own_reason(message.id)] + passed,
+                                                 kakera=roll_card_facts(message)[2]), preset_name, "INFO", client)
+        else:
+            open_good_rolls().drop(message.id)
+
+    async def main_roll_verdict_for_alts(message):
+        """Main: ``(card, why)`` when its own good roll goes to the alts, else None."""
+        if not alt_handoff_on() or not this_account_is_main():
+            return None
+        embed = message.embeds[0] if message.embeds else None
+        if embed is None or not is_character_embed(embed) or is_free_event(embed):
+            return None
+        if not has_claim_option(message, embed, client.claim_emojis) or _claim_coordinator.is_reserved(message.id):
+            return None
+        if message.id in client.processed_claim_messages or _alt_roll_board.get(message.id) is not None:
+            return None
+        wanted, why, k_val = await roll_interest_for_this_account(message)
+        if not wanted:
+            return None
+        refresh_predicted_claim_and_rt()
+        reason = _alt_claim.main_will_not_claim(
+            key_limited=key_limit_blocks(client, AREA_OTHER),
+            key_mode_kakera_only=is_key_mode_kakera_only(),
+            claim_available=client.claim_right_available,
+            # The main spends its own $rt only when no alt of the profile has a free claim.
+            restore_usable=bool(restore_would_take(k_val, why) and not sibling_has_free_claim(message.channel.id)),
+            keeping_for_reset=main_keeps_for_reset(),
+            busy_claiming=is_busy_claiming(),
+        )
+        if reason is None:
+            return None
+        main_reasons = getattr(client, "_main_handoff_reasons", None)
+        if main_reasons is None or len(main_reasons) > 200:
+            main_reasons = client._main_handoff_reasons = {}
+        main_reasons[message.id] = reason
+        return embed.author.name.strip(), why
+
+    async def offer_own_roll_to_alts(message, roll_origin):
+        """Main: its own good roll that it will not or cannot claim goes to an alt."""
+        if not alt_handoff_on() or not sibling_links() or not is_own_roll(roll_origin):
+            return
+        if smart_mode_on():
+            if this_account_is_main():
+                # Runs beside this message's handling: the main does not wait for it.
+                client.loop.create_task(smart_share_own_roll(message))
+            return
+        verdict = await main_roll_verdict_for_alts(message)
+        if verdict is None:
+            return
+        card, why = verdict
+        # Runs beside this message's handling: the main does not wait for it.
+        client.loop.create_task(offer_main_rolls_to_alts([(message, card, why)]))
+
+    async def offer_leftover_rolls_to_alts(messages):
+        """Main: after its own batch, good rolls it passed on (its claim is spent) go to the alts.
+
+        Smart mode: after its batch, any account's rolls it did not claim are decided for the profile."""
+        if not sibling_links():
+            return
+        if smart_mode_on():
+            client.loop.create_task(smart_share_leftovers(list(messages or ())))
+            return
+        if not this_account_is_main():
+            return
+        items = []
+        for message in list(messages or ()):
+            try:
+                verdict = await main_roll_verdict_for_alts(message)
+            except Exception:
+                verdict = None
+            if verdict is not None:
+                items.append((message, verdict[0], verdict[1]))
+        if items:
+            client.loop.create_task(offer_main_rolls_to_alts(items))
+
+    async def smart_share_leftovers(messages):
+        for message in messages:
+            try:
+                await smart_share_own_roll(message, after_batch=True)
+            except asyncio.CancelledError:
+                raise
+            except Exception as e:
+                BotLogger.log(f"Smart hand-off error: {e}", preset_name, "ERROR", client)
+
+    async def reoffer_smart_roll(message, card, why):
+        """Smart mode: offer a roll nobody took yet again (its window is still open)."""
+        if not _alt_roll_board.reopen(message.id, _account_link_key(client)):
+            open_good_rolls().drop(message.id)
+            return
+        fresh = _cached_own_message(client, message.id) or message
+        left = await smart_share_own_roll(fresh, after_batch=True)
+        if (left is not True and not _claim_coordinator.is_reserved(message.id)
+                and message.id not in client.processed_claim_messages
+                and _alt_roll_board.get(message.id) is None):
+            # Nobody else is asked: this account's own rules (it may claim it itself).
+            await handle_mudae_messages(client, message.channel, [fresh], False, False, own_rolls=False)
+
+    async def smart_share_own_roll(message, *, after_batch=False, background=False, exclude=()):
+        """Smart mode: exactly one account of the profile claims this account's own roll.
+
+        Each account judges with its OWN rules (``roll_interest``) and live claim
+        state; ``_alt_claim.smart_ranking`` orders who is asked on the board
+        (one click, the existing judge). Returns True when this account must
+        leave the card, None when it follows its own rules.
+        ``after_batch``: called with the leftovers of its finished batch.
+        ``background`` (key mode): the wait runs beside this account's handling.
+        ``exclude`` (older modes): accounts already asked (the main), never asked
+        again; the others of the profile take what nobody else can.
+        """
+        link = client._account_link
+        if _side_roll_coordinator.handoff_for_side(link.key) is not None:
+            return None  # rolls made for the main follow the side-roll hand-off
+        embed = message.embeds[0] if getattr(message, "embeds", None) else None
+        if embed is None or not is_character_embed(embed) or is_free_event(embed):
+            return None
+        if get_character_owner(embed) is not None or not has_claim_option(message, embed, client.claim_emojis):
+            return None
+        if (_claim_coordinator.is_reserved(message.id) or message.id in client.processed_claim_messages
+                or _alt_roll_board.get(message.id) is not None):
+            return None
+        channel_id = message.channel.id
+        others = [handle for handle in sibling_links() if handle.channel_id == channel_id]
+        if not others:
+            return None
+        card = embed.author.name.strip()
+        own_wanted, own_why, k_val = await roll_interest_for_this_account(message)
+        refresh_predicted_claim_and_rt()
+        if own_wanted and this_account_is_main() and main_keeps_for_reset():
+            return None  # the main saves it for its coming claim reset (as before)
+        # A better roll of this batch that nobody took yet is offered again first.
+        await reoffer_better_open_rolls(message, k_val, bool(own_wanted and not _alt_claim.is_value_reason(own_why)),
+                                        reoffer_smart_roll)
+        if (_claim_coordinator.is_reserved(message.id) or message.id in client.processed_claim_messages
+                or _alt_roll_board.get(message.id) is not None):
+            return None
+        refresh_predicted_claim_and_rt()
+        # Busy sending a claim for a better roll: its claim is spoken for.
+        own_busy = is_busy_claiming()
+        own_rt_blocker = _alt_claim.handoff_restore_blocker(
+            rt_available=bool(client.rt_available), auto_rt_enabled=restore_rule_now()[0],
+            rt_only_self_rolls=client.rt_only_self_rolls, own_roll=True, kakera=k_val,
+            restore_min_kakera=restore_min_kakera(),
+            own_wish=bool(own_wanted and not _alt_claim.is_value_reason(own_why)),
+            restore_for_wishlist=client.rt_ignore_min_kakera_for_wishlist, rt_in_flight=rt_command_in_flight())
+        own_blocked = (client.is_paused or key_limit_blocks(client, AREA_OTHER) or is_key_mode_kakera_only()
+                       or is_maintenance_active() or is_inactive_hour() or own_busy)
+        own_open = not own_blocked and bool(
+            client.claim_right_available or (own_wanted and own_rt_blocker is None))
+        if own_open:
+            own_reason = None
+        elif client.is_paused or key_limit_blocks(client, AREA_OTHER):
+            own_reason = "is paused"
+        elif is_key_mode_kakera_only():
+            own_reason = "takes kakera only (no claim and no $rt)"
+        elif is_maintenance_active() or is_inactive_hour():
+            own_reason = "is resting (maintenance or inactive hours)"
+        elif own_busy:
+            own_reason = "is busy claiming"
+        elif not own_wanted:
+            own_reason = "has no claim now"
+        else:
+            own_reason = own_rt_blocker or "has no claim now"
+        accounts = sorted([link, *others], key=lambda handle: handle.account_index)
+        main_handle = next((handle for handle in accounts if handle.account_index == 1), None)
+        exclude = dict(exclude) if isinstance(exclude, dict) else {key: "was asked already" for key in (exclude or ())}
+        answers = await asyncio.gather(
+            *(handle.ask_roll_interest(message.id, channel_id, timeout=_alt_claim.MESSAGE_LOOKUP_SECONDS + 1.5)
+              for handle in others),
+            return_exceptions=True)
+        labels = {link.key: link.label}
+        good = {link.key: bool(own_wanted)}
+        whys = {link.key: own_why}
+        can = {link.key: own_open}
+        # Every free claim of the profile comes before any $rt.
+        restore_only = set() if (client.claim_right_available or not own_open) else {link.key}
+        reasons = {link.key: own_reason}
+        busy_reasons = ["is busy claiming"] if own_busy else []
+        for handle, answer in zip(others, answers):
+            labels[handle.key] = handle.label
+            if isinstance(answer, tuple) and len(answer) == 2:
+                good[handle.key], whys[handle.key] = bool(answer[0]), answer[1]
+            else:
+                good[handle.key] = False
+            if handle.key in exclude:
+                kind, precheck = None, exclude[handle.key] or "was asked already"
+            else:
+                try:
+                    kind, precheck = handle.handoff_claim_kind()
+                except Exception:
+                    kind, precheck = None, "is not connected"
+            can[handle.key] = kind is not None
+            reasons[handle.key] = precheck
+            if kind == _alt_claim.RESTORE:
+                restore_only.add(handle.key)
+            if precheck is not None and _alt_claim.is_transient_pass(precheck):
+                busy_reasons.append(f"{labels[handle.key]} {precheck}")
+        ranking = _alt_claim.smart_ranking(roller=link.key, order=[handle.key for handle in accounts],
+                                           good=good, can_claim=can, restore_only=restore_only,
+                                           main_key=getattr(main_handle, "key", None))
+        first_why = next((whys.get(handle.key) for handle in accounts if good.get(handle.key)), "") or "good roll"
+        if not ranking:
+            if any(good.values()) and busy_reasons:
+                keep_roll_open(message, card, first_why, "; ".join(busy_reasons), reoffer_smart_roll)
+            elif any(good.values()):
+                open_good_rolls().drop(message.id)
+                note_handoff_explained(message.id)
+                BotLogger.log(_alt_claim.nobody_line(
+                    card, labels[link.key], [(labels[handle.key], reasons.get(handle.key)) for handle in accounts],
+                    kakera=k_val), preset_name, "INFO", client)
+            return None
+        if ranking[0] == link.key and good[link.key]:
+            return None  # its own good roll, and it can claim it: its own rules
+        takers = []
+        for key in ranking:
+            if key == link.key:
+                if good[link.key]:
+                    break  # the others first; if they all pass, its own rules
+                if (not after_batch and getattr(client, "is_actively_rolling", False)
+                        and _coop.rolling_blocks_taking(client.key_mode)):
+                    # Mid-batch: the accounts before it are asked now; with none, it is
+                    # decided again with its batch's leftovers.
+                    break
+            takers.append(key)
+        if not takers:
+            return None
+        by_key = {handle.key: handle for handle in accounts}
+        roller_label = labels[link.key]
+
+        def start(key):
+            why = whys.get(key) if good.get(key) else first_why
+            return by_key[key].start_alt_roll_judge(message.id, channel_id, roller_label, card, trusted_why=why or first_why)
+
+        async def run():
+            state, taker_key = await _alt_roll_board.offer_in_turn(
+                message.id, offerer_key=link.key, offerer_label=roller_label, card=card, takers=takers,
+                start=start, sleep=active_delay, candidates=[handle.key for handle in others],
+                deadline=open_roll_deadline(message),
+            )
+            taker_label = labels.get(taker_key) or "an account"
+            if state in (_alt_claim.CLAIMED, _alt_claim.TAKING):
+                open_good_rolls().drop(message.id)
+                client.processed_claim_messages.add(message.id)
+                if state == _alt_claim.CLAIMED:
+                    reason = _alt_claim.smart_reason(taker_key, roller=link.key, good=good, can_claim=can, labels=labels)
+                    BotLogger.log(_alt_claim.smart_line(card, roller_label, taker_label, reason), preset_name, "CLAIM", client)
+                if taker_key != link.key:
+                    BotLogger.log(_alt_claim.left_line(card, taker_label), preset_name, "CLAIM", client)
+                return True
+            offer = _alt_roll_board.get(message.id)
+            reason = getattr(offer, "reason", "") or ""
+            if state == _alt_claim.GAVE_UP:
+                # The kept-open line says it.
+                BotLogger.log(f"{taker_label} did not answer in time about {card}.", preset_name, "DEBUG", client)
+                keep_roll_open(message, card, first_why, "no answer in time", reoffer_smart_roll)
+            elif state == _alt_claim.FAILED:
+                open_good_rolls().drop(message.id)
+                # The taker logs why.
+                BotLogger.log(f"{taker_label} could not claim {card}; nobody else tries.", preset_name, "DEBUG", client)
+            elif state == _alt_claim.PASSED and (_alt_claim.is_transient_pass(reason) or busy_reasons):
+                keep_roll_open(message, card, first_why, reason or "; ".join(busy_reasons), reoffer_smart_roll)
+            elif state == _alt_claim.PASSED and good.get(link.key) and can.get(link.key):
+                open_good_rolls().drop(message.id)
+                BotLogger.log(f"nobody else of this profile took {card}; {roller_label} follows its own rules.",
+                              preset_name, "DEBUG", client)
+            elif state == _alt_claim.PASSED:
+                open_good_rolls().drop(message.id)
+                note_handoff_explained(message.id)
+                passed = [(labels.get(key) or "an account", why_not)
+                          for key, why_not in _alt_roll_board.passes(message.id)]
+                BotLogger.log(_alt_claim.nobody_line(card, roller_label, passed or [(taker_label, reason)],
+                                                     kakera=k_val), preset_name, "INFO", client)
+            return False
+
+        if not background:
+            return await run()
+
+        async def run_beside():
+            # Key mode: when nobody took it and it is good for this account, its own rules afterwards
+            # (its claim paths skipped the card while the offer was open).
+            try:
+                left = await run()
+                if left is False and own_wanted and not _claim_coordinator.is_reserved(message.id):
+                    fresh = _cached_own_message(client, message.id) or message
+                    await handle_mudae_messages(client, message.channel, [fresh], False, False, own_rolls=False)
+            except asyncio.CancelledError:
+                raise
+            except Exception as e:
+                BotLogger.log(f"Alt hand-off error: {e}", preset_name, "ERROR", client)
+
+        client.loop.create_task(run_beside())
+        return None
+
+    async def alt_would_claim_own_roll(message, claim_first=True):
+        """Alt: would this account claim its own roll under its own rules right now?
+
+        ``claim_first``: with only its $rt, not while another account of the
+        profile in this channel has a free claim (a claim before any $rt)."""
+        wanted, why, k_val = await roll_interest_for_this_account(message)
+        if not wanted:
+            return False
+        if client.is_paused or key_limit_blocks(client, AREA_OTHER) or is_key_mode_kakera_only():
+            return False
+        if client.claim_right_available:
+            return True
+        return _alt_claim.roller_keeps(
+            good=True, kind=_alt_claim.RESTORE if restore_would_take(k_val, why) else None,
+            other_has_claim=bool(claim_first and sibling_has_free_claim(message.channel.id)))
+
+    def sibling_has_free_claim(channel_id, exclude=()):
+        """Does another running account of this profile in this channel have a free claim now?"""
+        for handle in sibling_links():
+            if handle.key in exclude or handle.channel_id != channel_id:
+                continue
+            try:
+                if handle.handoff_claim_kind()[0] == _alt_claim.CLAIM:
+                    return True
+            except Exception:
+                continue
+        return False
+
+    def claim_held_elsewhere(message_id):
+        """Is this card being claimed, or decided for the profile, by another account? (own paths leave it)"""
+        return bool(_claim_coordinator.is_reserved(message_id)
+                    or _alt_roll_board.blocks_claim(message_id, _account_link_key(client)))
+
+    def running_profile_links():
+        """Every running account of this profile (this one too): the main first, then the alts in order."""
+        link = getattr(client, "_account_link", None)
+        return _profile_accounts.accounts(link.group) if link is not None else []
+
+    def main_runs_in_channel(user_id, channel_id):
+        """Does the account with this Discord id run in this profile, in this channel?"""
+        return any(getattr(handle, "user_id", None) == user_id and handle.channel_id == channel_id
+                   for handle in running_profile_links())
+
+    async def share_profile_card(message, roll_origin):
+        """Exactly one account of the profile claims a card wished by any of its
+        accounts (whoever rolled it: an account of the profile, another player, a spawn),
+        and another player's roll that meets the snipe settings of two or more accounts.
+
+        Order for a wish (``_alt_claim.wish_ranking``): the wisher with a free claim,
+        the wisher with its own $rt (its $rt settings), any other account with a free
+        claim, any other account whose $rt rules allow. A wish ignores "Minimum Value
+        to Claim". A click that does not land lets the next account try, inside the
+        claim window (``offer_in_turn(kind=...)``). The same board as the roll
+        hand-off: while the offer is open every other claim path of the profile
+        leaves the card. Returns True when the profile's board decides this card."""
+        link = getattr(client, "_account_link", None)
+        if link is None or not getattr(message, "embeds", None):
+            return False
+        if _side_roll_coordinator.handoff_for_side(link.key) is not None:
+            return False  # rolling for a main: that flow decides its rolls
+        if _alt_roll_board.get(message.id) is not None:
+            return True
+        embed = message.embeds[0]
+        if (not is_character_embed(embed) or is_free_event(embed) or get_character_owner(embed) is not None
+                or not has_claim_option(message, embed, client.claim_emojis)):
+            return False
+        if _claim_coordinator.is_reserved(message.id) or message.id in client.processed_claim_messages:
+            return False
+        channel_id = message.channel.id
+        if link.channel_id != channel_id:
+            return False
+        accounts = [handle for handle in running_profile_links() if handle.channel_id == channel_id]
+        if len(accounts) < 2:
+            return False
+        order = [handle.key for handle in accounts]
+        by_key = {handle.key: handle for handle in accounts}
+        by_user = {handle.user_id: handle.key for handle in accounts if handle.user_id is not None}
+        owner_id, owner_name = tuple(roll_origin or (None, None))[:2]
+        roller_key = by_user.get(owner_id)
+        if roller_key is None and owner_name:
+            for handle in accounts:
+                user = getattr(handle.client, "user", None)
+                names = {str(getattr(user, "name", "") or "").casefold(),
+                         str(getattr(user, "display_name", "") or "").casefold()} - {""}
+                if str(owner_name).casefold() in names:
+                    roller_key = handle.key
+                    break
+        card = embed.author.name.strip()
+        name_key = card.casefold()
+        k_val = roll_card_facts(message)[2]
+        labels = {handle.key: handle.label for handle in accounts}
+        avoided = {handle.key for handle in accounts
+                   if name_key in {str(item).casefold() for item in (getattr(handle.client, "avoid_list", None) or ())}}
+        wishers = {by_user[user_id] for user_id in profile_wish_user_ids(message, by_user)}
+        for handle in accounts:
+            wishlist = {str(item).casefold() for item in (getattr(handle.client, "wishlist", None) or ())}
+            # A name on the app's wishlist counts on another player's roll only with Snipe Mode on.
+            if name_key in wishlist and (roller_key is not None or getattr(handle.client, "snipe_mode", False)):
+                wishers.add(handle.key)
+        wishers -= avoided
+        kinds, reasons = {}, {}
+        for handle in accounts:
+            if handle.key in avoided:
+                kinds[handle.key], reasons[handle.key] = None, "has it on its avoid list"
+                continue
+            try:
+                kinds[handle.key], reasons[handle.key] = handle.handoff_claim_kind(
+                    own_roll=handle.key == roller_key, rolling_blocks=False)
+            except Exception:
+                kinds[handle.key], reasons[handle.key] = None, "is not connected"
+        roller_label = labels.get(roller_key) or "another player"
+        wished_by = " and ".join(labels[key] for key in order if key in wishers)
+        if wishers:
+            kind = _alt_claim.WISH_OFFER
+            ranking = _alt_claim.wish_ranking(order, wishers, kinds)
+            why = "wished by {}".format(wished_by)
+        elif roller_key is None:
+            eligible = set()
+            for handle in accounts:
+                other = handle.client
+                if (handle.key not in avoided and getattr(other, "kakera_snipe_mode_active", False)
+                        and k_val >= int(getattr(other, "kakera_snipe_threshold", 0) or 0)
+                        and snipe_owner_allowed(owner_id, owner_name, getattr(other, "character_snipe_targets", ()),
+                                                getattr(other, "snipe_ignore_users", ()))):
+                    eligible.add(handle.key)
+            if len(eligible) < 2:
+                return False  # one account at most may snipe it: its own snipe path, as before
+            kind = _alt_claim.SNIPE_OFFER
+            ranking = _alt_claim.snipe_ranking(order, eligible, kinds)
+            why = "snipe, {} ka".format(k_val)
+        else:
+            return False  # a roll of the profile, not wished: the roll hand-off decides it
+        if not ranking:
+            if kind == _alt_claim.WISH_OFFER and _first_profile_card_line(message.id):
+                BotLogger.log(_alt_claim.nobody_line(
+                    card, roller_label, [(labels[key], reasons.get(key) or "cannot claim now") for key in order],
+                    kakera=k_val, wished_by=wished_by), preset_name, "INFO", client)
+            return False
+        deadline = open_roll_deadline(message)
+
+        def start(key):
+            return by_key[key].start_alt_roll_judge(message.id, channel_id, roller_label, card, trusted_why=why)
+
+        async def run():
+            state, taker_key = await _alt_roll_board.offer_in_turn(
+                message.id, offerer_key=link.key, offerer_label=roller_label, card=card, takers=ranking,
+                start=start, sleep=active_delay, candidates=order, deadline=deadline, kind=kind)
+            if state is None:
+                return  # another account of the profile opened this card's offer first
+            taker = by_key.get(taker_key)
+            taker_label = labels.get(taker_key) or "an account"
+            offer = _alt_roll_board.get(message.id)
+            if state in (_alt_claim.CLAIMED, _alt_claim.TAKING):
+                client.processed_claim_messages.add(message.id)
+                note = getattr(offer, "reason", "") or ""
+                if state == _alt_claim.CLAIMED and not note:
+                    line = (_alt_claim.wish_taken_line(card, roller_label, wished_by, taker_label)
+                            if kind == _alt_claim.WISH_OFFER
+                            else _alt_claim.smart_line(card, roller_label, taker_label, why))
+                    BotLogger.log(line, preset_name, "CLAIM", taker.client if taker is not None else client)
+                elif note:
+                    BotLogger.log(f"{card}: {taker_label} clicked it, but {note}.", preset_name, "INFO", client)
+                return
+            passed = [(labels.get(key) or "an account", text) for key, text in _alt_roll_board.passes(message.id)]
+            if state == _alt_claim.FAILED and offer is not None:
+                passed.append((taker_label, getattr(offer, "reason", "") or "its claim did not land"))
+            asked = set(getattr(offer, "asked", None) or ())
+            passed += [(labels[key], reasons.get(key) or "cannot claim now") for key in order if key not in asked]
+            if _first_profile_card_line(message.id):
+                BotLogger.log(_alt_claim.nobody_line(card, roller_label, passed, kakera=k_val,
+                                                     wished_by=wished_by if kind == _alt_claim.WISH_OFFER else None),
+                              preset_name, "INFO" if kind == _alt_claim.WISH_OFFER else "DEBUG", client)
+
+        async def run_logged():
+            try:
+                await run()
+            except asyncio.CancelledError:
+                raise
+            except Exception as e:
+                BotLogger.log(f"Wish hand-off error: {e}", preset_name, "ERROR", client)
+
+        client.loop.create_task(run_logged())
+        await asyncio.sleep(0)  # the offer is open before this account's own claim paths run
+        return _alt_roll_board.get(message.id) is not None
+
+    async def share_with_other_alts(message, background, exclude):
+        """Older modes: a good alt roll that neither this alt nor the main takes goes
+        to another account of the profile with a claim (alt to alt), else one $rt.
+
+        ``exclude`` = {key: why} of the accounts not asked again (the main)."""
+        link = client._account_link
+        if _alt_roll_board.get(message.id) is not None and not _alt_roll_board.reopen(message.id, link.key):
+            return None
+        fresh = _cached_own_message(client, message.id) or message
+        return await smart_share_own_roll(fresh, background=background, exclude=exclude)
+
+    async def offer_own_roll_to_main(message, roll_origin, background=False):
+        """Alt: offer its own roll to the main; True when the alt must leave it.
+
+        Returns None when nothing was offered (the alt goes on exactly as before).
+        ``background`` (key mode): the offer is opened here, before this
+        account's own claim paths run; the wait for the main runs beside them
+        and None is returned at once.
+        """
+        if not (smart_mode_on() or alt_handoff_on() or getattr(client, _alt_claim.SETTING, False)) or this_account_is_main():
+            return None  # (alt to alt with either switch on)
+        if not is_own_roll(roll_origin) or _side_roll_coordinator.handoff_for_side(_account_link_key(client)) is not None:
+            return None
+        embed = message.embeds[0]
+        if is_free_event(embed) or not has_claim_option(message, embed, client.claim_emojis):
+            return None
+        if _claim_coordinator.is_reserved(message.id):
+            return None
+        main_link = _profile_accounts.main_of(client._account_link)
+        card = embed.author.name.strip()
+        if smart_mode_on():
+            # One decision for the whole profile (main, this alt, the other alts), even
+            # without a running main in this channel (alt to alt).
+            return await smart_share_own_roll(message, background=background)
+        alt_wants = await alt_would_claim_own_roll(message)
+        if main_link is None or main_link.channel_id != message.channel.id:
+            main_reason = "is not running" if main_link is None else "does not roll in this channel"
+        elif not getattr(client, _alt_claim.SETTING, False):
+            main_reason = "does not take alt rolls (Main claims good rolls made by its alts is off)"
+        elif not _alt_claim.main_should_be_asked(client.main_claims_alt_rolls_mode, alt_wants):
+            return None
+        else:
+            main_kind, main_why = main_link.handoff_claim_kind()
+            main_reason = _alt_claim.main_kind_for_alt_roll(
+                main_kind, main_why, others_have_claim=bool(
+                    client.claim_right_available or sibling_has_free_claim(message.channel.id, exclude={main_link.key})))
+        if main_reason:
+            BotLogger.log(f"Main {main_reason}; no hand-off of {card} to the main.", preset_name, "DEBUG", client)
+            if alt_wants:
+                return None  # the alt claims it by its own rules
+            # Another alt with a claim takes it (else one $rt), so it is not lost.
+            return await share_with_other_alts(
+                message, background, {main_link.key: main_reason} if main_link is not None else {})
+        link = client._account_link
+        if _alt_roll_board.open(message.id, main_key=main_link.key, alt_key=link.key, alt_label=link.label,
+                                card=card) is None:
+            return None
+        try:
+            started = main_link.start_alt_roll_judge(message.id, message.channel.id, link.label, card)
+        except Exception:
+            started = False
+        if not started:
+            _alt_roll_board.alt_give_up(message.id, link.key)
+            return None
+        if background:
+            client.loop.create_task(finish_offer_to_main_beside(message, card, alt_wants))
+            return None
+        left = await finish_offer_to_main(message, card)
+        state = _alt_roll_board.state(message.id)
+        if left is False and _alt_claim.fallback_to_alts(state, roller_keeps_it=alt_wants):
+            return await share_with_other_alts(message, False, {main_link.key: main_pass_reason(message.id)})
+        return left
+
+    def main_pass_reason(message_id):
+        passes = _alt_roll_board.passes(message_id)
+        if passes:
+            return passes[-1][1] or "passed"
+        return "did not answer in time" if _alt_roll_board.state(message_id) == _alt_claim.GAVE_UP else "passed"
+
+    async def finish_offer_to_main(message, card):
+        """Alt: wait for the main's answer on an open offer; True when the alt must leave the card."""
+        link = client._account_link
+        state = await _alt_roll_board.wait_for_main(message.id, link.key, sleep=active_delay)
+        if state in (_alt_claim.CLAIMED, _alt_claim.TAKING):
+            client.processed_claim_messages.add(message.id)
+            if state == _alt_claim.CLAIMED:
+                BotLogger.log(_alt_claim.left_line(card), preset_name, "CLAIM", client)
+            else:
+                BotLogger.log(f"left {card} for the main (the main is still claiming it)", preset_name, "WARN", client)
+            return True
+        if state == _alt_claim.GAVE_UP:
+            BotLogger.log(f"the main did not answer in time about {card}; following the alt's own rules.", preset_name, "INFO", client)
+        elif state == _alt_claim.FAILED:
+            BotLogger.log(f"the main could not claim {card}; following the alt's own rules.", preset_name, "INFO", client)
+        elif state == _alt_claim.PASSED:
+            reason = getattr(_alt_roll_board.get(message.id), "reason", "") or ""
+            BotLogger.log(_alt_claim.not_taken_line(card, link.label, "the main passed"
+                          + (" (" + reason + ")" if reason else "") + "; following the alt's own rules"),
+                          preset_name, "DEBUG", client)
+        return False
+
+    async def finish_offer_to_main_beside(message, card, alt_wanted):
+        """Alt, key mode: the wait for the main runs beside the alt's own handling.
+
+        When the main passes, the alt claims the card by its own rules afterwards
+        (its claim paths skipped the card while the offer was open)."""
+        try:
+            left = await finish_offer_to_main(message, card)
+            state = _alt_roll_board.state(message.id)
+            if left is False and _alt_claim.fallback_to_alts(state, roller_keeps_it=alt_wanted):
+                # Another alt with a claim takes it (else one $rt), so it is not lost.
+                main_link = _profile_accounts.main_of(client._account_link)
+                left = await share_with_other_alts(
+                    message, False, {main_link.key: main_pass_reason(message.id)} if main_link is not None else {})
+            if (left is not True and not _claim_coordinator.is_reserved(message.id)
+                    and message.id not in client.processed_claim_messages
+                    and not _alt_roll_board.blocks_claim(message.id, _account_link_key(client))
+                    and (alt_wanted or await alt_would_claim_own_roll(message, claim_first=False))):
+                fresh = _cached_own_message(client, message.id) or message
+                await handle_mudae_messages(client, message.channel, [fresh], False, False, own_rolls=False)
+        except asyncio.CancelledError:
+            raise
+        except Exception as e:
+            BotLogger.log(f"Alt hand-off error: {e}", preset_name, "ERROR", client)
+
+    # ------------------------------------------------------------------
+    # Main and alts take each other's kakera (mudae_core.main_alt_coop)
+    # ------------------------------------------------------------------
+    def schedule_kakera_share(message):
+        """Roller: after its own kakera decision on its own roll, offer what it left."""
+        if not getattr(client, _coop.SHARE_KAKERA_SETTING, False):
+            return
+        if not getattr(message, "components", None) or not getattr(message, "embeds", None):
+            return
+        client.loop.create_task(share_left_kakera(message))
+
+    async def share_left_kakera(message):
+        """Roller: each kakera button it did not take goes to ONE other account of the profile."""
+        try:
+            link = client._account_link
+            fresh = _cached_own_message(client, message.id) or message
+            buttons = []
+            for row_index, component in enumerate(getattr(fresh, "components", None) or ()):
+                for child_index, button in enumerate(getattr(component, "children", ()) or ()):
+                    name = str(getattr(getattr(button, "emoji", None), "name", "") or "")
+                    buttons.append(((row_index, child_index), name, bool(getattr(button, "disabled", False)),
+                                    is_character_sphere_emoji(name)))
+            ledger = client.kakera_interaction_ledger
+            left = _coop.left_kakera_buttons(
+                buttons, lambda position, name: ledger.is_claimed(kakera_interaction_key(message.id, position, name)))
+            if not left:
+                return
+            roller_label = link.label
+            embed = fresh.embeds[0] if getattr(fresh, "embeds", None) else None
+            character = ((embed.author.name if embed is not None and embed.author else "") or "a roll").strip()
+            for position, name in left:
+                takers = []
+                for handle in sibling_links():
+                    reason = handle.kakera_share_precheck(message.channel.id)
+                    if reason:
+                        BotLogger.log(f"{handle.name} is not asked about {name}: {reason}.", preset_name, "DEBUG", client)
+                        continue
+                    takers.append(handle)
+                if not takers:
+                    continue
+                by_key = {handle.key: handle for handle in takers}
+                board_key = (message.id, position[0], position[1], name)
+                state, taker_key = await _kakera_share_board.offer_in_turn(
+                    board_key, offerer_key=link.key, offerer_label=roller_label, card=name,
+                    takers=[handle.key for handle in takers],
+                    start=lambda key, b=board_key, p=position, n=name: by_key[key].start_kakera_share_judge(
+                        b, message.id, message.channel.id, p, n, roller_label),
+                    sleep=active_delay,
+                )
+                taker = by_key.get(taker_key)
+                taker_label = taker.name if taker is not None else "another account"
+                if state in (_alt_claim.CLAIMED, _alt_claim.TAKING):
+                    BotLogger.log(f"left kakera {name} on {character} for {taker_label}", preset_name, "DEBUG", client)
+                elif state == _alt_claim.GAVE_UP:
+                    BotLogger.log(f"{taker_label} did not answer in time about kakera {name}; nobody else tries.",
+                                  preset_name, "DEBUG", client)
+        except asyncio.CancelledError:
+            raise
+        except Exception as e:
+            BotLogger.log(f"Kakera share error: {e}", preset_name, "ERROR", client)
+
+    async def judge_kakera_share(board_key, message_id, channel_id, position, emoji_name, roller_label):
+        """Taker: take one kakera button a sibling left, by THIS account's own lists and power.
+
+        Runs on this account's loop. Never sends $dk for it (its power must
+        already allow the click); clicks through the normal kakera helper after
+        its kakera reaction delay."""
+        board = _kakera_share_board
+        my_key = _account_link_key(client)
+        committed = False
+        clicked = False
+        reason = ""
+        try:
+            message = await find_own_copy(message_id)
+            if message is None or not getattr(message, "embeds", None):
+                reason = "this account did not see the roll"
+                return
+            button = find_refreshed_component_button(
+                getattr(message, "components", None), custom_id=None, position=position, emoji_name=emoji_name)
+            interaction_key = kakera_interaction_key(message_id, position, emoji_name)
+            details = None
+            power_known = power_ok = True
+            if button is not None:
+                details = kakera_click_details(message, button, is_snipe=True)
+                if details is not None and details[0] > 0:
+                    power_known = get_current_dk_power() is not None
+                    power_ok = bool(power_known and await prepare_kakera_click(
+                        message, button, is_snipe=True, allow_refill=False) is not None)
+            blocker = _coop.kakera_share_blocker(
+                ready=True,
+                option_on=bool(getattr(client, _coop.SHARE_KAKERA_SETTING, False)),
+                paused=client.is_paused,
+                key_limited=key_limit_blocks(client, AREA_OTHER),
+                maintenance=is_maintenance_active(),
+                inactive_hour=is_inactive_hour(),
+                same_channel=getattr(getattr(message, "channel", None), "id", None) == client.target_channel_id,
+                button_found=button is not None and not getattr(button, "disabled", False),
+                eligible=details is not None,
+                already_has=client.kakera_interaction_ledger.is_claimed(interaction_key),
+                power_known=power_known,
+                power_ok=power_ok,
+            )
+            if blocker is not None:
+                reason = blocker
+                BotLogger.log(f"not taking kakera {emoji_name} on {_alt_claim.roller_label_for(roller_label)}'s roll: {blocker}",
+                              preset_name, "DEBUG", client)
+                return
+            if not board.main_commit(board_key, my_key):
+                reason = "the roller stopped waiting"
+                return
+            committed = True
+            remember_kakera_snipe_event(message_id)
+            delay = client.kakera_reaction_snipe_delay_value
+            if delay > 0 and not await active_delay(delay + random.uniform(0.05, 0.25)):
+                reason = "paused before clicking"
+                return
+            embed = message.embeds[0]
+            character = (embed.author.name if embed.author else "Unknown").strip()
+            async with get_kakera_action_lock():
+                clicked = bool(await click_kakera_with_confirmation(
+                    message.channel, message, button, custom_id=getattr(button, "custom_id", None),
+                    position=position, emoji_name=emoji_name, character_name=character, is_snipe=True,
+                ))
+            if clicked:
+                client._last_kakera_click_ts = time.time()
+                BotLogger.log(_coop.kakera_taken_line(emoji_name, roller_label), preset_name, "KAKERA", client)
+            else:
+                reason = "the click did not go through"
+        except asyncio.CancelledError:
+            reason = reason or "stopped"
+            raise
+        except Exception as e:
+            reason = reason or "error: {}".format(e)
+            BotLogger.log(f"Kakera share error: {e}", preset_name, "ERROR", client)
+        finally:
+            if committed:
+                board.main_finish(board_key, my_key, clicked, reason)
+            else:
+                board.main_pass(board_key, my_key, reason or "not judged")
+
+    client._account_link.judge_kakera_share = judge_kakera_share
+
+    async def handle_mudae_messages(client, channel, mudae_messages, ignore_limit_param, key_mode_only_kakera_param,
+                                    own_rolls=True):
         char_claims = []
         wl_claims = []
         min_kak_post = 0 if ignore_limit_param else client.min_kakera
@@ -7515,6 +9401,10 @@ def run_bot(preset_name, preset_data, log_function=print_log):
                 continue
 
             c_name = embed.author.name.lower()
+            roll_age = roll_age_seconds(getattr(msg, "created_at", None))
+            if roll_age is not None and roll_age > CLAIM_WINDOW_SECONDS:
+                BotLogger.log(window_closed_line(embed.author.name.strip(), roll_age), preset_name, "CLAIM", client)
+                continue
             if is_free_event(embed):
                 if client.auto_free_claim_enabled:
                     BotLogger.log(f"Detected free event card: {c_name}", preset_name, "CLAIM")
@@ -7534,11 +9424,19 @@ def run_bot(preset_name, preset_data, log_function=print_log):
             is_avoided = c_name in client.avoid_list
 
             if is_wl and not is_avoided: wl_claims.append((msg, c_name, k_v, series))
-            elif k_v >= min_kak_post and not is_avoided: char_claims.append((msg, c_name, k_v, series))
+            elif (k_v >= min_kak_post or valuable_rt_wants(k_v)) and not is_avoided: char_claims.append((msg, c_name, k_v, series))
 
         # Filter claims to exclude messages already claimed/in progress globally
         wl_claims = _claim_coordinator.filter_available(wl_claims)
         char_claims = _claim_coordinator.filter_available(char_claims)
+        # A roll offered to another account of this profile is claimed only through that offer.
+        own_key = _account_link_key(client)
+        for item in wl_claims + char_claims:
+            if _alt_roll_board.blocks_claim(item[0].id, own_key):
+                BotLogger.log(f"Not claiming {item[1]} here: it is offered to another account of this profile.",
+                              preset_name, "DEBUG", client)
+        wl_claims = [item for item in wl_claims if not _alt_roll_board.blocks_claim(item[0].id, own_key)]
+        char_claims = [item for item in char_claims if not _alt_roll_board.blocks_claim(item[0].id, own_key)]
 
         msg_claimed_id = -1
         if key_mode_only_kakera_param or is_key_mode_kakera_only():
@@ -7641,6 +9539,12 @@ def run_bot(preset_name, preset_data, log_function=print_log):
                     pass
                 finally:
                     _claim_coordinator.release_all(msg_rt.id)
+        if own_rolls and alt_handoff_on():
+            # Good rolls of this batch that this account did not claim go to the other accounts.
+            try:
+                await offer_leftover_rolls_to_alts(mudae_messages)
+            except Exception as e:
+                BotLogger.log(f"Alt hand-off error: {e}", preset_name, "ERROR", client)
         return bool(msg_claimed_id != -1)
 
     def regular_kakera_filter_reason(client, msg, embed, *, button=None, is_mk_roll=False, is_external_roll=False):
@@ -7940,27 +9844,210 @@ def run_bot(preset_name, preset_data, log_function=print_log):
         )
         return False
 
+    # ------------------------------------------------------------------
+    # Claim the best roll when nothing meets the minimum (mudae_core.best_roll_claim).
+    # One round per batch of this account's own rolls.
+    # ------------------------------------------------------------------
+    best_roll_board = _best_roll.BestRollBoard()
+
+    def best_roll_message(message_id):
+        for cached in reversed(list(getattr(client, "cached_messages", None) or ())):
+            if getattr(cached, "id", None) == message_id:
+                return cached
+        return None
+
+    def note_best_roll(message, card, k_val, qualifies, avoided):
+        """An own roll of a running batch: a qualifying roll stands the round down, any other is a candidate."""
+        if qualifies:
+            start = best_roll_board.mark_qualified(preset_name, f"{card} met the claim rules")
+        else:
+            embed = message.embeds[0] if getattr(message, "embeds", None) else None
+            if (avoided or embed is None or is_free_event(embed) or get_character_owner(embed) is not None
+                    or not has_claim_option(message, embed, client.claim_emojis)):
+                return
+            # The claim window counts from when the roll appeared, not from when it reached us
+            # (the same roll_age_seconds the panic-window skip uses).
+            age = min(roll_age_seconds(getattr(message, "created_at", None)) or 0.0, 10.0)
+            candidate = _best_roll.Candidate(message.id, card, k_val, getattr(message.channel, "id", None),
+                                             time.monotonic() - age)
+            start = best_roll_board.add(preset_name, candidate, floor=client.claim_best_min_kakera)
+        if start:
+            client.loop.create_task(drive_best_roll_round())
+
+    def note_character_claimed():
+        """A character claim of this account went out: the open round stands down."""
+        best_roll_board.note_claimed(preset_name)
+
+    def best_roll_policy_allows():
+        """Every round, or the last round: no further batch finishes before the claim reset."""
+        if _best_roll.normalize_when(client.claim_best_when) == _best_roll.WHEN_EVERY_ROUND:
+            return True
+        batches = []
+        if client.rolling_enabled and not client.is_paused:
+            try:
+                speed = max(1.0, float(client.roll_speed or 1))
+            except (TypeError, ValueError):
+                speed = 1.0
+            size = getattr(client, "_best_roll_batch_size", 0) or 10
+            batches.append((getattr(client, "roll_reset_at_utc", None), datetime.timedelta(seconds=size * speed)))
+        return _best_roll.is_last_round(now=datetime.datetime.now(timezone.utc),
+                                        claim_reset_at=client.next_claim_reset_at_utc, next_batches=batches)
+
+    def best_roll_excluded(candidate):
+        """Why the round's roll may not be claimed now, or None."""
+        if _claim_coordinator.is_reserved(candidate.message_id):
+            return "someone is already claiming it"
+        if _alt_roll_board.blocks_claim(candidate.message_id, _account_link_key(client)):
+            # Main/alt claims: the roll is offered to another account of this profile.
+            return "it is offered to another account of this profile"
+        message = best_roll_message(candidate.message_id)
+        if message is not None and getattr(message, "embeds", None):
+            embed = message.embeds[0]
+            if get_character_owner(embed) is not None:
+                return "it is already claimed"
+            if not has_claim_option(message, embed, client.claim_emojis):
+                return "it has no claim button any more"
+        return None
+
+    def best_roll_restore_possible():
+        """Could $rt take a best roll now (value aside)? Only for the round's timing.
+
+        Uses the same $rt rule as every other claim (restore_rule_now), so
+        "Use $rt for a valuable roll" counts here too."""
+        automatic, minimum = restore_rule_now()
+        return bool(not client.claim_right_available and automatic and minimum > 0 and client.rt_available)
+
+    async def drive_best_roll_round():
+        """One driver per round: expiry while rolling, then the end of the batch."""
+        number = best_roll_board.round_number(preset_name)
+        try:
+            while not client.is_closed():
+                if best_roll_board.round_number(preset_name) != number or not best_roll_board.is_open(preset_name):
+                    return
+                rolling = bool(client.is_actively_rolling or getattr(client, "is_timing_mode_active", False))
+                lead = _best_roll.expiry_lead(claim_available=client.claim_right_available,
+                                              restore_possible=best_roll_restore_possible())
+                decision = best_roll_board.step(
+                    preset_name, time.monotonic(), rolling=rolling,
+                    policy_allows=best_roll_policy_allows(), exclude=best_roll_excluded, lead=lead,
+                )
+                kind, candidate = decision.kind, decision.candidate
+                if kind == "wait":
+                    await asyncio.sleep(_best_roll.DRIVER_STEP_SECONDS)
+                    continue
+                if kind == "let_go":
+                    BotLogger.log(_best_roll.let_go_line(candidate.card, candidate.kakera), preset_name, "INFO", client)
+                    continue
+                if kind == "below_floor":
+                    BotLogger.log(_best_roll.below_floor_line(candidate.card, candidate.kakera, client.claim_best_min_kakera),
+                                  preset_name, "INFO", client)
+                elif kind == "not_now":
+                    BotLogger.log(_best_roll.not_now_line(candidate.card, candidate.kakera), preset_name, "DEBUG", client)
+                elif kind == "claim":
+                    try:
+                        await asyncio.wait_for(claim_best_roll(
+                            candidate.message_id, candidate.channel_id, candidate.card, candidate.kakera,
+                            candidate.deadline,
+                        ), timeout=40.0)
+                    finally:
+                        best_roll_board.finish(preset_name)
+                return
+        except asyncio.CancelledError:
+            best_roll_board.close(preset_name)
+            raise
+        except Exception as e:
+            best_roll_board.close(preset_name)
+            BotLogger.log(f"Best roll claim error: {e}", preset_name, "ERROR", client)
+
+    async def claim_best_roll(message_id, channel_id, card, kakera, deadline):
+        """Claim the round's best roll: with the claim if there is one, else with $rt by the $rt settings."""
+        def give_up(why):
+            BotLogger.log(_best_roll.not_claiming_line(card, kakera, why), preset_name, "INFO", client)
+            return False
+
+        message = best_roll_message(message_id)
+        if message is None or not getattr(message, "embeds", None):
+            return give_up("the roll is no longer cached")
+        if getattr(getattr(message, "channel", None), "id", None) != channel_id:
+            return give_up("it is not in this account's roll channel")
+        embed = message.embeds[0]
+        if (not is_character_embed(embed) or is_free_event(embed) or get_character_owner(embed) is not None
+                or not has_claim_option(message, embed, client.claim_emojis)):
+            return give_up("it is no longer claimable")
+        if str(card or "").strip().lower() in client.avoid_list:
+            return give_up("it is on the avoid list")
+        if is_key_mode_kakera_only():
+            return give_up("key mode without a claim or $rt")
+        refresh_predicted_claim_and_rt()
+        if client.is_paused or key_limit_blocks(client, AREA_OTHER) or is_maintenance_active() or is_inactive_hour():
+            return give_up("the bot is paused or resting")
+        if getattr(client, "is_claiming", False) or getattr(client, "pending_claim", None) is not None:
+            return give_up("another claim is being sent")
+        if _claim_coordinator.is_reserved(message_id) or message_id in client.processed_claim_messages:
+            return give_up("someone is already claiming it")
+        restore = not client.claim_right_available
+        if restore:
+            # One $rt decision for every claim: restore_rule_now() ("Use $rt for a valuable roll" or the older pair).
+            rt_automatic, rt_minimum = restore_rule_now()
+            why = _best_roll.restore_blocker(
+                rt_min_kakera=rt_minimum, kakera=kakera, auto_rt_enabled=rt_automatic,
+                rt_available=client.rt_available, rt_only_self_rolls=client.rt_only_self_rolls,
+                own_roll=True, rt_in_flight=rt_command_in_flight(),
+                valuable_rt=getattr(client, "rt_valuable_roll_enabled", False),
+            )
+            if why == _best_roll.RT_MIN_UNSET:
+                return give_up("the claim is used")
+            if why is None and not _best_roll.restore_in_time(time.monotonic(), deadline):
+                why = _best_roll.RT_TOO_LATE
+            if why is not None:
+                BotLogger.log(_best_roll.restore_not_used_line(card, kakera, why), preset_name, "INFO", client)
+                return False
+            BotLogger.log(_best_roll.restore_claiming_line(card, kakera), preset_name, "CLAIM", client)
+        else:
+            if time.monotonic() >= deadline:
+                return give_up("its claim window closed")
+            BotLogger.log(_best_roll.claiming_line(card, kakera), preset_name, "CLAIM", client)
+        # The usual claim path; with no claim it sends $rt, waits for Mudae's check mark, then clicks.
+        return bool(await claim_character(client, message.channel, message, kakera_value=kakera, allow_rt=restore))
+
     async def claim_character(client, channel, msg, is_kakera=False, is_rt_claim=False, is_snipe=False, is_free_claim=False, kakera_value=None, is_mk_roll=False, is_purple_only=False, allow_special_purple=False, allow_rt=True):
         if client.is_paused or not msg or not msg.embeds: return False
-        if not is_kakera and getattr(client, 'is_claiming', False): return False
+
+        def skip_line(reason, level="CLAIM"):
+            try:
+                card = (msg.embeds[0].author.name or "a roll").strip()
+            except Exception:
+                card = "a roll"
+            BotLogger.log(f"Not claiming {card}: {reason}.", preset_name, level, client)
+
+        if not is_kakera and getattr(client, 'is_claiming', False):
+            skip_line("another claim of this account is still being sent")
+            return False
 
         rt_registered = False
         claim_registered = False
-        if not is_kakera and msg.id in client.processed_claim_messages: return False
+        if not is_kakera and msg.id in client.processed_claim_messages:
+            skip_line("this account already handled this roll", "DEBUG")
+            return False
+        if not is_kakera and _alt_roll_board.blocks_claim(msg.id, _account_link_key(client)):
+            # Offered to another account of this profile: only that offer may claim it.
+            skip_line("it is offered to another account of this profile", "DEBUG")
+            return False
 
         embed = msg.embeds[0]
         char_name = (embed.author.name if embed.author else "Unknown").strip()
         BotLogger.log(f"claim_character: '{char_name}' | k={is_kakera} rt={is_rt_claim} s={is_snipe} f={is_free_claim}", preset_name, "DEBUG", client)
 
         kakera_str = ""
+        val = kakera_value
         if not is_kakera and not is_free_claim:
-            val = kakera_value
             if val is None:
                 m = re.search(REGEX_PATTERNS["KAKERA_VALUE"], embed.description or "")
                 val = re.sub(r"[^\d]", "", m.group(1)) if m else None
             if val is not None: kakera_str = f" ({val} ka)"
 
         if not is_kakera and not is_rt_claim and not is_free_claim and not is_character_snipe_allowed(is_external_snipe=is_snipe):
+            skip_line("no claim and no usable $rt now")
             return False
 
         if not is_kakera and not is_free_claim and not is_rt_claim and not client.claim_right_available:
@@ -7993,6 +10080,11 @@ def run_bot(preset_name, preset_data, log_function=print_log):
                     client.rt_ignore_min_kakera_for_wishlist,
                 ):
                     allow_rt = False
+                    log_rt_not_used(msg.id, char_name, rt_value, restore_skip_reason(
+                        auto_rt_enabled=restore_rule_now()[0], rt_available=True, kakera_value=rt_value,
+                        restore_minimum=restore_min_kakera(), is_wishlist_target=is_wishlist_rt,
+                        restore_for_wishlist=client.rt_ignore_min_kakera_for_wishlist,
+                        valuable_rt=getattr(client, "rt_valuable_roll_enabled", False)))
             # Check lock and register
             needs_rt = (
                 allow_rt
@@ -8067,6 +10159,8 @@ def run_bot(preset_name, preset_data, log_function=print_log):
                         invalidate_rt_after_failed_attempt(msg.id, reason="rt-target-stale")
                         return False
 
+                    if getattr(client, "rt_valuable_roll_enabled", False):
+                        BotLogger.log(valuable_rt_line(char_name, kakera_value, restore_min_kakera()), preset_name, "CLAIM", client)
                     BotLogger.log(f"Using RT for {char_name}", preset_name, "CLAIM")
                     try:
                         if not await send_rt_command(channel):
@@ -8213,7 +10307,7 @@ def run_bot(preset_name, preset_data, log_function=print_log):
                                 sid = getattr(ws_ref, 'session_id', None) if ws_ref else None
                                 BotLogger.log(f"Claim Click: custom_id={getattr(btn, 'custom_id', 'N/A')} | session_id={sid}", preset_name, "DEBUG", client)
 
-                            _claim_kv = kakera_value or 0
+                            _claim_kv = kakera_value or parsed_kakera_value(val)
                             _claim_series = embed.description.splitlines()[0] if embed and embed.description else ""
                             pending = prepare_pending_claim(
                                 msg, char_name, is_snipe, _claim_kv, _claim_series,
@@ -8248,8 +10342,10 @@ def run_bot(preset_name, preset_data, log_function=print_log):
                                 BotLogger.log(f"Verifying claim outcome: {char_name}{kakera_str}", preset_name, "CLAIM" if not is_free_claim else "INFO")
                                 clicked_claim = True
                                 claim_outcome = await verify_snipe_outcome(client, channel, msg, pending)
+                                remember_claim_outcome(msg.id, claim_outcome)
                                 if claim_outcome == ClaimOutcome.SUCCESS:
                                     await collect_refreshed_purple_after_claim(channel, msg, is_snipe=is_snipe)
+                                note_character_claimed()
                                 return True
                             release_failed_claim(getattr(msg, "id", None), pending)
 
@@ -8258,7 +10354,7 @@ def run_bot(preset_name, preset_data, log_function=print_log):
                     if client.is_paused:
                         return False
                     reaction_emoji = random.choice(client.randomized_claim_reactions)
-                    _react_kv = kakera_value or 0
+                    _react_kv = kakera_value or parsed_kakera_value(val)
                     _react_series = embed.description.splitlines()[0] if embed and embed.description else ""
                     pending = prepare_pending_claim(
                         msg, char_name, is_snipe, _react_kv, _react_series,
@@ -8269,8 +10365,10 @@ def run_bot(preset_name, preset_data, log_function=print_log):
                         return False
                     BotLogger.log(f"Claiming {char_name}{kakera_str} (Reaction: {reaction_emoji})", preset_name, "CLAIM")
                     claim_outcome = await verify_snipe_outcome(client, channel, msg, pending)
+                    remember_claim_outcome(msg.id, claim_outcome)
                     if claim_outcome == ClaimOutcome.SUCCESS:
                         await collect_refreshed_purple_after_claim(channel, msg, is_snipe=is_snipe)
+                    note_character_claimed()
                     return True
                 except Exception as e:
                     release_failed_claim(getattr(msg, "id", None), locals().get('pending'))
@@ -8282,6 +10380,13 @@ def run_bot(preset_name, preset_data, log_function=print_log):
                 client.is_claiming = False
                 if claim_registered or rt_registered:
                     _claim_coordinator.release_all(msg.id)
+
+    def remember_claim_outcome(message_id, outcome):
+        """The verified outcome of this account's claim click (read by the hand-off judge)."""
+        outcomes = client._claim_outcomes
+        outcomes[message_id] = outcome
+        while len(outcomes) > 100:
+            del outcomes[next(iter(outcomes))]
 
     async def humanized_wait_and_proceed(client, channel, base_reset_minutes, reason="reset", *, hard_deadline=False, boundary_fields=None):
         """Wait for a state boundary before requesting status.
@@ -8478,6 +10583,9 @@ def run_bot(preset_name, preset_data, log_function=print_log):
                 or _claim_coordinator.is_reserved(message.id)):
             return
         owner_id, owner_name = await detect_roll_owner(client, message)
+        # One account of the profile claims a wished card (the profile's board decides it).
+        if await share_profile_card(message, (owner_id, owner_name)):
+            return
         self_names = {
             str(getattr(client.user, "name", "") or "").casefold(),
             str(getattr(client.user, "display_name", "") or "").casefold(),
@@ -8519,7 +10627,8 @@ def run_bot(preset_name, preset_data, log_function=print_log):
                                     status_seen=client._perk10_sphere_status_seen)
 
     def perk10_busy_reason():
-        return manual_busy_reason() or ("rolling or claiming" if claim_critical_work_pending() else None)
+        return (manual_busy_reason() or ("rolling or claiming" if claim_critical_work_pending() else None)
+                or give_flow_busy_reason(skip=client.perk_upgrader))
 
     def auto_perk10_busy_reason():
         # Checked again between commands and right before Y: turning the switch off stops a running pass.
@@ -8615,6 +10724,233 @@ def run_bot(preset_name, preset_data, log_function=print_log):
                     return
                 await asyncio.sleep(60.0)
 
+    # ------------------------------------------------------------------
+    # Gives to the main account ($givek / $givesp / $give). The flows live in
+    # mudae_core.auto_give and mudae_core.harem_give; this only wires them.
+    # ------------------------------------------------------------------
+    def log_give(message, level):
+        detail = message.encode("ascii", "backslashreplace").decode("ascii")
+        BotLogger.log(detail, preset_name, level, client)
+
+    def auto_give_settings():
+        return AutoGiveSettings(
+            give_kakera=client.auto_give_kakera, kakera_threshold=client.give_kakera_threshold,
+            kakera_mode=client.give_kakera_amount_mode, kakera_daily_cap=client.give_kakera_daily_cap,
+            give_spheres=client.auto_give_spheres, sphere_interval_min=client.sphere_give_interval_min,
+            spheres_keep=client.spheres_keep, perk10_on=client.auto_perk10,
+        )
+
+    def harem_give_settings():
+        return HaremGiveSettings.from_preset({
+            "auto_give_harem": client.auto_give_harem,
+            "harem_give_trigger": client.harem_give_trigger,
+            "harem_give_pages": client.harem_give_pages,
+            "harem_give_characters": client.harem_give_characters,
+            "harem_give_value": client.harem_give_value,
+            "harem_give_pages_text": client.harem_give_pages_text,
+            "harem_keep_first_pages": client.harem_keep_first_pages,
+            "harem_check_hours": client.harem_check_hours,
+            "harem_give_daily_cap": client.harem_give_daily_cap,
+        })
+
+    def give_flow_busy_reason(skip=None, receiving_ok=False, for_rolls=False):
+        """Another question-and-answer flow of this account is running (one at a time).
+
+        ``for_rolls``: asked before an own roll batch; an alt's harem give to this
+        account holds it as main_alt_coop.receiver_holds_rolls says (key mode:
+        only while this account answers «Y»)."""
+        flows = (
+            (client.perk_upgrader, "a perk-10 upgrade is in progress"),
+            (client.kakera_giver, "a kakera give is in progress"),
+            (client.sphere_giver, "a sphere give is in progress"),
+            (client.harem_giver, "a harem give is in progress"),
+        )
+        for flow, reason in flows:
+            if flow is not None and flow is not skip and flow.active:
+                return reason
+        user_id = getattr(client.user, "id", None)
+        if not receiving_ok and user_id is not None:
+            receiving = main_receiving(user_id)
+            if for_rolls:
+                receiving = _coop.receiver_holds_rolls(client.key_mode, receiving=receiving,
+                                                       confirming=main_confirming(user_id))
+            if receiving:
+                return "an alt account is giving harem pages to this account"
+        return None
+
+    def receiver_claiming():
+        return bool(getattr(client, "is_claiming", False) or getattr(client, "pending_claim", None) is not None)
+
+    async def hold_while_answering_give():
+        """Key mode, inside a batch: wait (capped) while this main answers an alt's harem «Y»."""
+        if not client.key_mode:
+            return True
+        user_id = getattr(client.user, "id", None)
+        waited = 0.0
+        while user_id is not None and main_confirming(user_id) and waited < _coop.CONFIRM_HOLD_MAX_SECONDS:
+            if not await active_delay(0.2):
+                return False
+            waited += 0.2
+        return True
+
+    def give_busy_reason(skip=None, receiving_ok=False):
+        if client.is_paused:
+            return "paused"
+        if receiving_ok:
+            # As the main of an alt's harem give: in key mode its own rolling does not count.
+            busy_rolling = _coop.receiver_busy_rolling(client.key_mode, claiming=receiver_claiming(),
+                                                       rolling=claim_critical_work_pending())
+        else:
+            busy_rolling = claim_critical_work_pending()
+        reason = manual_busy_reason() or ("rolling or claiming" if busy_rolling else None)
+        if reason:
+            return reason
+        lock = client._sphere_game_lock
+        if getattr(client, "_sphere_games_running", False) or (lock is not None and lock.locked()):
+            return "a sphere game is being played"
+        if client.tu_lock is not None and client.tu_lock.locked():
+            return "reading $tu"
+        return give_flow_busy_reason(skip=skip, receiving_ok=receiving_ok)
+
+    def schedule_auto_give(reason):
+        if not (client.auto_give_kakera or client.auto_give_spheres):
+            return
+        if client.kakera_giver is None or client._auto_give_task is not None:
+            return
+        client._auto_give_task = client.loop.create_task(run_auto_give(reason))
+
+    async def run_auto_give(reason):
+        try:
+            waited = 0.0
+            while give_busy_reason() is not None and waited < 180.0:
+                if not await active_delay(3.0):
+                    return
+                waited += 3.0
+            if not await active_delay(2.0 + random.uniform(0.2, 1.0)):
+                return
+            channel = await _resolve_administrative_command_channel()
+            if channel is None:
+                return
+            # Kakera first, then spheres; one give at a time. Never sends $tu.
+            for giver in (client.kakera_giver, client.sphere_giver):
+                outcome = await giver.maybe_give(
+                    channel, auto_give_settings(), own_id=str(client.user.id), own_names=own_display_names(),
+                    main_id=give_receiver_id(), totals=client.account_totals, prefix=client.mudae_prefix,
+                    games=perk10_games_reason, busy=lambda giver=giver: give_busy_reason(skip=giver),
+                )
+                if outcome.status == "skipped":
+                    if outcome.reason not in ("off", client._auto_give_last_skip.get(giver.kind)):
+                        log_give(f"{giver.label} waits: {outcome.reason} ({reason}).", "DEBUG")
+                    client._auto_give_last_skip[giver.kind] = outcome.reason
+                    continue
+                client._auto_give_last_skip.pop(giver.kind, None)
+                BotLogger.log(f"Totals: {client.account_totals.describe()} (after the give)", preset_name, "INFO")
+                wake_status_loop()
+        except asyncio.CancelledError:
+            raise
+        except Exception as error:
+            log_give(f"Give to the main account error: {error}", "ERROR")
+        finally:
+            client._auto_give_task = None
+
+    def give_receiver_id():
+        """Who this account gives kakera, spheres and harem pages to.
+
+        In a profile with several tokens the first token is the main, as for the
+        main/alt claims (account_roles): an alt gives to that running main.
+        "Main Account ID" is used otherwise (one token, or the main is not
+        running yet). A pasted id that differs from the running main is logged once."""
+        pasted = str(client.main_account_id or "").strip()
+        link = getattr(client, "_account_link", None)
+        if link is None or getattr(link, "account_index", 1) <= 1:
+            return pasted
+        main_link = _profile_accounts.main_of(link)
+        user_id = getattr(main_link, "user_id", None) if main_link is not None else None
+        if user_id is None:
+            return pasted
+        if pasted and pasted != str(user_id) and not getattr(client, "_main_id_mismatch_logged", False):
+            client._main_id_mismatch_logged = True
+            log_give("Main Account ID differs from this profile's first token; gives go to the first token "
+                     "(the main).", "WARN")
+        return str(user_id)
+
+    def find_main_partner():
+        """The running main account that receives this account's gives (give_receiver_id), when it runs here."""
+        main_id = give_receiver_id()
+        if not main_id:
+            return None
+        with _active_clients_lock:
+            running = list(_active_clients)
+        for other in running:
+            partner = getattr(other, "_gift_partner", None)
+            if other is not client and partner is not None and partner.user_id == main_id:
+                return partner if partner.ready() else None
+        return None
+
+    async def answer_as_main(channel_id, text):
+        """As the main account: answer an alt's $give question (runs on this account's own loop)."""
+        channel = client.get_channel(int(channel_id))
+        if channel is None:
+            try:
+                channel = await client.fetch_channel(int(channel_id))
+            except Exception:
+                return None
+        log_give(f"Harem give: the main account answers {text} to an alt account's $give.", "INFO")
+        return await guarded_send(channel, text)
+
+    def schedule_harem_give(reason):
+        giver = client.harem_giver
+        if not client.auto_give_harem or giver is None or giver.active or client._harem_give_task is not None:
+            return
+        client._harem_give_task = client.loop.create_task(run_harem_give(reason))
+
+    def check_harem_after_claim():
+        giver = client.harem_giver
+        if client.auto_give_harem and giver is not None and not giver.active:
+            giver.check_soon()
+            schedule_harem_give("after a claim")
+
+    async def run_harem_give(reason):
+        try:
+            waited = 0.0
+            while give_busy_reason() is not None and waited < 180.0:
+                if not await active_delay(3.0):
+                    return
+                waited += 3.0
+            if not await active_delay(2.0 + random.uniform(0.2, 1.0)):
+                return
+            channel = await _resolve_administrative_command_channel()
+            if channel is None:
+                return
+            outcome = await client.harem_giver.maybe_give(
+                channel, harem_give_settings(), own_id=str(client.user.id), own_names=own_display_names(),
+                main_id=give_receiver_id(), partner=find_main_partner(), prefix=client.mudae_prefix,
+                busy=lambda: give_busy_reason(skip=client.harem_giver),
+            )
+            if outcome.status == "skipped":
+                if outcome.reason not in ("off", client._harem_give_last_skip):
+                    log_give(f"Harem give waits: {outcome.reason} ({reason}).", "DEBUG")
+                client._harem_give_last_skip = outcome.reason
+            else:
+                client._harem_give_last_skip = None
+                wake_status_loop()
+        except asyncio.CancelledError:
+            raise
+        except Exception as error:
+            log_give(f"Harem give error: {error}", "ERROR")
+        finally:
+            client._harem_give_task = None
+
+    async def give_schedule_task():
+        """Wake every few minutes so a deferred give runs once the account is free."""
+        while not client.is_closed():
+            schedule_auto_give("schedule")
+            schedule_harem_give("schedule")
+            if not await active_delay(600.0):
+                if client.is_closed() or getattr(client, "_runtime_stopping", False):
+                    return
+                await asyncio.sleep(60.0)
+
     def bot_message_text(message):
         parts = [str(getattr(message, "content", "") or "")]
         for embed in getattr(message, "embeds", ()) or ():
@@ -8662,6 +10998,7 @@ def run_bot(preset_name, preset_data, log_function=print_log):
         if totals.spheres != before:
             BotLogger.log(f"Totals: {totals.describe()} (from the sphere game)", preset_name, "INFO")
             schedule_perk10("sphere game result")
+            schedule_auto_give("sphere game result")
 
     @client.event
     async def on_message_edit(before, after):
@@ -8674,6 +11011,9 @@ def run_bot(preset_name, preset_data, log_function=print_log):
         upgrader = client.perk_upgrader
         if upgrader is not None and upgrader.reader.watching(getattr(after, 'id', None)):
             upgrader.on_edit(after)
+        harem_giver = client.harem_giver
+        if harem_giver is not None and harem_giver.reader.watching(getattr(after, 'id', None)):
+            harem_giver.on_edit(after)
         client.sphere_runtime.capture_sphere_game_bonus(after)
         observe_sphere_game_result(after)
         schedule_farm_release_after_other_claim(after, previous_message=before)
@@ -8688,6 +11028,9 @@ def run_bot(preset_name, preset_data, log_function=print_log):
         if mudae_command_rejection_matches(payload, message_id, TARGET_BOT_ID):
             if client.perk_upgrader is not None:
                 client.perk_upgrader.on_refused(message_id)
+            for giver in (client.kakera_giver, client.sphere_giver, client.harem_giver):
+                if giver is not None:
+                    giver.on_refused(message_id)
             client._recent_mudae_command_rejections[message_id] = time.monotonic()
             while len(client._recent_mudae_command_rejections) > 200:
                 client._recent_mudae_command_rejections.pop(next(iter(client._recent_mudae_command_rejections)))
@@ -8699,6 +11042,9 @@ def run_bot(preset_name, preset_data, log_function=print_log):
             return
         if client.perk_upgrader is not None:
             client.perk_upgrader.on_ack(message_id)
+        for giver in (client.kakera_giver, client.sphere_giver):
+            if giver is not None:
+                giver.on_ack(message_id)  # ack on its $givek / $givesp or its Y
         client._recent_mudae_command_acks[message_id] = time.monotonic()
         while len(client._recent_mudae_command_acks) > 500:
             client._recent_mudae_command_acks.pop(next(iter(client._recent_mudae_command_acks)))
@@ -8723,6 +11069,8 @@ def run_bot(preset_name, preset_data, log_function=print_log):
         channel_id = getattr(payload, 'channel_id', None)
         upgrader = client.perk_upgrader
         watches_page = upgrader is not None and upgrader.reader.watching(getattr(payload, 'message_id', None))
+        harem_giver = client.harem_giver
+        harem_page = harem_giver is not None and harem_giver.reader.watching(getattr(payload, 'message_id', None))
         data = getattr(payload, 'data', {})
         author_id = data.get('author', {}).get('id')
         check_wish = (
@@ -8730,7 +11078,7 @@ def run_bot(preset_name, preset_data, log_function=print_log):
             and any(key in data for key in ('content', 'embeds', 'components'))
             and (author_id is None or str(author_id) == str(TARGET_BOT_ID))
         )
-        if not watches_page and not check_wish:
+        if not watches_page and not harem_page and not check_wish:
             return
         try:
             channel = client.get_channel(channel_id) or await client.fetch_channel(channel_id)
@@ -8739,6 +11087,8 @@ def run_bot(preset_name, preset_data, log_function=print_log):
             return
         if watches_page:
             upgrader.on_edit(message)
+        if harem_page:
+            harem_giver.on_edit(message)
         if check_wish:
             await process_edited_wish(message)
 
@@ -8747,6 +11097,25 @@ def run_bot(preset_name, preset_data, log_function=print_log):
         if isinstance(error, commands.CommandNotFound):
             return
         BotLogger.log(f"Control command failed: {error}", preset_name, "WARN")
+
+    def observe_manual_claim(message):
+        """A claim made by hand: Mudae announces it, so the claim right is known to be used."""
+        found = _manual.parse_marriage(getattr(message, "content", ""))
+        if found is None:
+            return
+        if getattr(client, "pending_claim", None) is not None or getattr(client, "is_claiming", False):
+            return
+        owner, character = found
+        identities = {str(name).casefold() for name in claim_identities(getattr(message, "guild", None)) if name}
+        if owner.casefold() not in identities:
+            return
+        # A hand claim (with the claim or a hand-sent $rt) stands an open best-roll round down,
+        # as a claim of the bot does (note_character_claimed).
+        best_roll_board.note_claimed(preset_name, f"you claimed {character} by hand")
+        if not client.claim_right_available:
+            return
+        client.claim_right_available = False
+        BotLogger.log(f"saw your claim of {character} - claim marked used", preset_name, "INFO", client)
 
     def observe_manual_activity(message):
         author_id = getattr(getattr(message, "author", None), "id", None)
@@ -8758,6 +11127,7 @@ def run_bot(preset_name, preset_data, log_function=print_log):
             return
         if author_id == TARGET_BOT_ID:
             client.manual_watch.on_bot_reply(channel_id)
+            observe_manual_claim(message)
             return
         if author_id != user_id:
             return
@@ -8805,6 +11175,16 @@ def run_bot(preset_name, preset_data, log_function=print_log):
                     upgrader.on_message(message, bot_message_text(message))
                 except Exception as error:
                     log_perk10(f"Perk 10 message error: {error}", "WARN")
+            if message.author.id == TARGET_BOT_ID:
+                try:
+                    for giver in (client.kakera_giver, client.sphere_giver):
+                        if giver is not None and giver.active:
+                            giver.on_message(message, bot_message_text(message))
+                    harem_giver = client.harem_giver
+                    if harem_giver is not None and (harem_giver.active or harem_giver.reader.active):
+                        harem_giver.on_message(message, bot_message_text(message))
+                except Exception as error:
+                    log_give(f"Give message error: {error}", "WARN")
         try:
             observe_manual_activity(message)
         except Exception as error:
@@ -8967,15 +11347,35 @@ def run_bot(preset_name, preset_data, log_function=print_log):
 
         schedule_farm_release_after_other_claim(message)
 
-        if client.main_account_id:
+        # A card wished by any account of the profile (whoever rolled it), or another
+        # player's roll that two or more accounts may snipe: one account of the profile claims it.
+        profile_card_shared = False
+        if character_roll_origin is not None:
+            profile_card_shared = await share_profile_card(message, character_roll_origin)
+
+        if character_roll_origin is not None and (getattr(client, _alt_claim.SETTING, False) or smart_mode_on()
+                                                  or alt_handoff_on()):
+            # An alt's own roll: the main (or another alt) may take it. Kakera on the roll is still
+            # collected below; a card left to the main is marked processed.
+            # Key mode: the offer opens now, but the main decides beside this account's
+            # own handling (the board keeps this account's claim paths off the card).
+            await offer_own_roll_to_main(message, character_roll_origin,
+                                         background=not _coop.handoff_wait_inline(client.key_mode))
+        if character_roll_origin is not None and alt_handoff_on():
+            await offer_own_roll_to_alts(message, character_roll_origin)
+
+        if client.main_account_id and _side_roll_coordinator.handoff_for_side(_account_link_key(client)) is None:
             try: main_id = int(client.main_account_id)
             except ValueError: main_id = None
-            if main_id is not None and message.embeds:
+            # A main running here in this channel is decided by share_profile_card above;
+            # this path stays for a pasted Main Account ID that does not run in this app.
+            if (main_id is not None and message.embeds and not profile_card_shared
+                    and not main_runs_in_channel(main_id, message.channel.id)):
                 embed_ma = message.embeds[0]
                 if is_character_embed(embed_ma) and is_wished_by_self(message, main_id):
                     c_name = embed_ma.author.name.lower()
                     if c_name not in client.avoid_list and has_claim_option(message, embed_ma, client.claim_emojis):
-                        already_in_progress = _claim_coordinator.is_reserved(message.id)
+                        already_in_progress = claim_held_elsewhere(message.id)
                         if not already_in_progress and is_character_snipe_allowed(is_external_snipe=True):
                             BotLogger.log(f"Main Account Sync (wished by Main): {c_name}! Priority claiming.", preset_name, "CLAIM")
                             if not await active_delay(0.1 + random.uniform(0.01, 0.05)): return
@@ -9059,6 +11459,14 @@ def run_bot(preset_name, preset_data, log_function=print_log):
             str(getattr(client.user, "display_name", "") or "").casefold(),
         }
         is_self_roll = owner_id == client.user.id or bool(owner_name and owner_name in self_names)
+        main_handoff = _side_roll_coordinator.handoff_for_main(_account_link_key(client))
+        if main_handoff is not None and not is_self_roll and main_handoff.is_side_roll(owner_id, message.channel.id):
+            await judge_side_roll_for_main(main_handoff, message)
+            return
+        side_handoff = _side_roll_coordinator.handoff_for_side(_account_link_key(client))
+        if side_handoff is not None and is_self_roll and message.channel.id == side_handoff.channel_id:
+            await process_own_roll_for_main(side_handoff, message)
+            return
         roll_context = "normal-self" if is_self_roll else "external"
         BotLogger.log(
             f"Roll context: {roll_context} (command={origin_command or 'unknown'}, message={message.id}).",
@@ -9171,13 +11579,12 @@ def run_bot(preset_name, preset_data, log_function=print_log):
             if client.pause_on_key_limit and not client.key_limit_hit and re.search(REGEX_PATTERNS["KEY_LIMIT"], desc, re.IGNORECASE):
                 client.interrupt_rolling = True
                 client._roll_interrupt_reason = "key-limit"
-                client.key_limit_hit = True
-                BotLogger.log(key_limit_pause_line(client.key_limit_pause_scope), preset_name, "ERROR")
+                pause_seconds = 3600 + random.randint(0, 600)
+                generation, pause_line = start_key_limit_pause(client, pause_seconds, account=preset_name)
+                BotLogger.log(pause_line, preset_name, "ERROR")
                 async def _key_limit_recovery():
-                    await asyncio.sleep(3600 + random.randint(0, 600))
-                    client.key_limit_hit = False
-                    request_status_refresh({"claim", "rolls"}, reason="key-limit-recovery", urgent=True)
-                    if client._immediate_check_event: client._immediate_check_event.set()
+                    await asyncio.sleep(pause_seconds)
+                    finish_key_limit_pause("the hour is over", generation)
                 client.loop.create_task(_key_limit_recovery())
                 # The notice roll itself still carries collectible Kakera and
                 # spheres, so processing continues instead of returning early.
@@ -9202,8 +11609,28 @@ def run_bot(preset_name, preset_data, log_function=print_log):
                     in_panic_hour = True
 
             process = True
-            use_hybrid = getattr(client, 'enable_hybrid_panic_claim', False) and in_panic_hour
+            hybrid_window = getattr(client, 'enable_hybrid_panic_claim', False) and in_panic_hour
+            # A roll that meets this account's own rules is claimed at once, as
+            # outside the panic window; only the rest waits for the batch end.
+            meets_own_minimum = not is_avoided and (is_wl or k_val >= client.current_min_kakera_for_roll_claim)
+            use_hybrid = hybrid_defers_roll(hybrid_window, meets_own_minimum)
             basic_panic_fallback = basic_panic_claim_fallback_active()
+
+            if getattr(client, "claim_best_when_nothing_qualifies", False):
+                # Claim the best roll when nothing meets the minimum: the same tests
+                # as the claim paths below decide whether this roll qualified.
+                hybrid_rank = getattr(client, 'hybrid_panic_instant_claim_max_rank', 200)
+                qualifies = not is_avoided and (
+                    is_wl
+                    or k_val >= client.current_min_kakera_for_roll_claim
+                    or (use_hybrid and basic_panic_fallback)
+                    or (use_hybrid and k_val >= getattr(client, 'hybrid_panic_instant_claim_min_kakera', 300))
+                    or (use_hybrid and hybrid_rank > 0 and ((0 < claims_r <= hybrid_rank) or (0 < likes_r <= hybrid_rank)))
+                )
+                try:
+                    note_best_roll(message, embed.author.name.strip(), k_val, qualifies, is_avoided)
+                except Exception as e:
+                    BotLogger.log(f"Best roll tracking error: {e}", preset_name, "WARN", client)
 
             if use_hybrid:
                 is_instant_kakera = (k_val >= getattr(client, 'hybrid_panic_instant_claim_min_kakera', 300))
@@ -9214,7 +11641,7 @@ def run_bot(preset_name, preset_data, log_function=print_log):
 
                 is_high_value = (is_wl or is_instant_kakera or is_instant_rank)
 
-                already_in_progress = _claim_coordinator.is_reserved(message.id)
+                already_in_progress = claim_held_elsewhere(message.id)
 
                 if is_high_value and not is_avoided and has_claim_option(message, embed, client.claim_emojis) and not already_in_progress and not client.claim_right_available:
                     BotLogger.log(
@@ -9246,12 +11673,16 @@ def run_bot(preset_name, preset_data, log_function=print_log):
                         d_min, d_max = client.reactive_kakera_delay_range
                         if d_max > 0 and not await active_delay(random.uniform(d_min, d_max)): return
                         await claim_character(client, message.channel, message, is_kakera=True)
+                        schedule_kakera_share(message)  # what this account left
                     else:
                         if has_purple:
                             d_min, d_max = client.reactive_kakera_delay_range
                             if d_max > 0 and not await active_delay(random.uniform(d_min, d_max)): return
                             await claim_character(client, message.channel, message, is_kakera=True, is_purple_only=True)
                         queue_collected_kakera_roll(message)
+                else:
+                    # Nothing this account may click: another account of the profile may.
+                    schedule_kakera_share(message)
             else:
                 refresh_predicted_claim_and_rt()
                 if not client.claim_right_available and not client.rt_available:
@@ -9283,15 +11714,16 @@ def run_bot(preset_name, preset_data, log_function=print_log):
                             BotLogger.log(
                                 f"Not claiming {c_name}: claim is already used, it comes back {reset_text}.",
                                 preset_name,
-                                "CLAIM",
+                                # The profile hand-off logs the one line for this roll.
+                                "DEBUG" if handoff_explains(message.id, message.channel.id) else "CLAIM",
                             )
                 elif not getattr(client, 'enable_reactive_self_snipe', True):
                     client.collected_rolls.append(message)
                 else:
-                    is_val = k_val >= client.current_min_kakera_for_roll_claim
-                    already_in_progress = _claim_coordinator.is_reserved(message.id)
+                    is_val = k_val >= client.current_min_kakera_for_roll_claim or valuable_rt_wants(k_val)
+                    already_in_progress = claim_held_elsewhere(message.id)
                     if (is_wl or is_val) and not is_avoided and has_claim_option(message, embed, client.claim_emojis) and not already_in_progress:
-                        can_spend_rt = client.auto_rt_enabled and can_spend_restore_on_character(
+                        can_spend_rt = restore_rule_now()[0] and can_spend_restore_on_character(
                             k_val,
                             restore_min_kakera(),
                             is_wl,
@@ -9301,7 +11733,13 @@ def run_bot(preset_name, preset_data, log_function=print_log):
                             is_key_mode_kakera_only()
                             or (not client.claim_right_available and not can_spend_rt)
                         ):
-                            pass
+                            if not is_key_mode_kakera_only() and not client.claim_right_available:
+                                log_rt_not_used(message.id, c_name, k_val, restore_skip_reason(
+                                    auto_rt_enabled=client.auto_rt_enabled, rt_available=client.rt_available,
+                                    kakera_value=k_val, restore_minimum=restore_min_kakera(),
+                                    is_wishlist_target=is_wl,
+                                    restore_for_wishlist=client.rt_ignore_min_kakera_for_wishlist,
+                                    valuable_rt=getattr(client, "rt_valuable_roll_enabled", False)))
                         else:
                             client.interrupt_rolling = True
                             client._roll_interrupt_reason = "claim-attempt"
@@ -9327,12 +11765,16 @@ def run_bot(preset_name, preset_data, log_function=print_log):
                         d_min, d_max = client.reactive_kakera_delay_range
                         if d_max > 0 and not await active_delay(random.uniform(d_min, d_max)): return
                         await claim_character(client, message.channel, message, is_kakera=True)
+                        schedule_kakera_share(message)  # what this account left
                     else:
                         if has_purple:
                             d_min, d_max = client.reactive_kakera_delay_range
                             if d_max > 0 and not await active_delay(random.uniform(d_min, d_max)): return
                             await claim_character(client, message.channel, message, is_kakera=True, is_purple_only=True)
                         queue_collected_kakera_roll(message)
+                else:
+                    # Nothing this account may click: another account of the profile may.
+                    schedule_kakera_share(message)
         else:
             c_name = embed.author.name.lower()
             process = True
@@ -9352,16 +11794,24 @@ def run_bot(preset_name, preset_data, log_function=print_log):
                 claims_r, likes_r = parse_mudae_ranks(desc)
                 is_ranked = (client.max_claim_rank > 0 and 0 < claims_r <= client.max_claim_rank) or (client.max_like_rank > 0 and 0 < likes_r <= client.max_like_rank)
                 is_series_wl = await series_wishlist_matches(message, series, known_self_roll=True)
-                is_wanted = c_name in client.wishlist or is_series_wl or is_wished_by_self(message, client.user.id) or is_ranked or k_val >= client.current_min_kakera_for_roll_claim
+                is_wanted = c_name in client.wishlist or is_series_wl or is_wished_by_self(message, client.user.id) or is_ranked or k_val >= client.current_min_kakera_for_roll_claim or valuable_rt_wants(k_val)
                 is_avoided = c_name in client.avoid_list
-                already_in_progress = _claim_coordinator.is_reserved(message.id)
+                already_in_progress = claim_held_elsewhere(message.id)
                 if is_wanted and not is_avoided and has_claim_option(message, embed, client.claim_emojis) and not already_in_progress:
-                    can_spend_rt = client.auto_rt_enabled and can_spend_restore_on_character(
+                    is_wl_self = c_name in client.wishlist or is_series_wl or is_wished_by_self(message, client.user.id) or is_ranked
+                    can_spend_rt = restore_rule_now()[0] and can_spend_restore_on_character(
                         k_val,
                         restore_min_kakera(),
-                        c_name in client.wishlist or is_series_wl or is_wished_by_self(message, client.user.id) or is_ranked,
+                        is_wl_self,
                         client.rt_ignore_min_kakera_for_wishlist,
                     )
+                    if not client.claim_right_available and not can_spend_rt and not is_key_mode_kakera_only():
+                        log_rt_not_used(message.id, c_name, k_val, restore_skip_reason(
+                            auto_rt_enabled=client.auto_rt_enabled, rt_available=client.rt_available,
+                            kakera_value=k_val, restore_minimum=restore_min_kakera(),
+                            is_wishlist_target=is_wl_self,
+                            restore_for_wishlist=client.rt_ignore_min_kakera_for_wishlist,
+                            valuable_rt=getattr(client, "rt_valuable_roll_enabled", False)))
                     if (
                         not is_key_mode_kakera_only()
                         and is_character_snipe_allowed(is_external_snipe=False)
@@ -9376,6 +11826,14 @@ def run_bot(preset_name, preset_data, log_function=print_log):
             # Own rolls collect Kakera independently of other-user snipe toggle.
             kakera_task = None
             allow_kakera = is_manual_self_roll or client.kakera_reaction_snipe_mode_active
+            if (allow_kakera and not is_manual_self_roll and _coop.skip_own_snipe_of_sibling_roll(
+                    getattr(client, "accounts_share_kakera_reacts", False), roll_owner_is_sibling(owner_id))):
+                # "Main and alts take each other's kakera": the roller decides first,
+                # then the share board picks one account; never a second click here.
+                allow_kakera = False
+            if (is_manual_self_roll and message.id not in client.kakera_reaction_sniped_messages
+                    and not has_collectible_kakera_button(message.components, get_all_collectible_kakera_emojis())):
+                schedule_kakera_share(message)
             if allow_kakera and message.id not in client.kakera_reaction_sniped_messages:
                  all_k = get_all_collectible_kakera_emojis()
                  has_btn = has_collectible_kakera_button(message.components, all_k)
@@ -9398,6 +11856,8 @@ def run_bot(preset_name, preset_data, log_function=print_log):
                                 is_kakera=True,
                                 is_snipe=not is_manual_self_roll,
                             )
+                            if is_manual_self_roll:
+                                schedule_kakera_share(message)  # what this account left
 
                         # The Kakera delay and its click confirmation run beside
                         # the character snipe, so a contested claim never waits
@@ -9414,7 +11874,7 @@ def run_bot(preset_name, preset_data, log_function=print_log):
                         desc = embed.description or ""
                         series = desc.splitlines()[0].lower() if desc else ""
                         is_avoided = c_name in client.avoid_list
-                        already_in_progress = _claim_coordinator.is_reserved(message.id)
+                        already_in_progress = claim_held_elsewhere(message.id)
                         is_series_wl = await series_wishlist_matches(
                             message,
                             series,
@@ -9432,7 +11892,7 @@ def run_bot(preset_name, preset_data, log_function=print_log):
                     is_ranked = (client.max_claim_rank > 0 and 0 < claims_r <= client.max_claim_rank) or (client.max_like_rank > 0 and 0 < likes_r <= client.max_like_rank)
                     is_on_wishlist = c_name in client.wishlist or is_wished_by_self(message, client.user.id) or is_ranked
                     is_avoided = c_name in client.avoid_list
-                    already_in_progress = _claim_coordinator.is_reserved(message.id)
+                    already_in_progress = claim_held_elsewhere(message.id)
                     if process and client.snipe_mode and is_on_wishlist and not is_avoided and has_claim_option(message, embed, client.claim_emojis) and not already_in_progress:
                         if is_key_mode_kakera_only() or not is_character_snipe_allowed(is_external_snipe=True): pass
                         else:
@@ -9446,7 +11906,7 @@ def run_bot(preset_name, preset_data, log_function=print_log):
                         m_k = re.search(REGEX_PATTERNS["KAKERA_VALUE"], desc)
                         if m_k: k_val = int(re.sub(r"[^\d]", "", m_k.group(1)))
                         is_avoided = c_name in client.avoid_list
-                        already_in_progress = _claim_coordinator.is_reserved(message.id)
+                        already_in_progress = claim_held_elsewhere(message.id)
                         if k_val >= client.kakera_snipe_threshold and not is_avoided and has_claim_option(message, embed, client.claim_emojis) and not already_in_progress:
                             if is_key_mode_kakera_only() or not is_character_snipe_allowed(is_external_snipe=True): pass
                             else:
@@ -9502,6 +11962,8 @@ def run_bot(preset_name, preset_data, log_function=print_log):
     client._runtime_send_claim_click = send_claim_click
     client._runtime_verify_snipe_outcome = verify_snipe_outcome
     client._runtime_claim_character = claim_character
+    client._runtime_claim_best_roll = claim_best_roll
+    client._runtime_note_best_roll = note_best_roll
     client._runtime_record_claim_text_evidence = record_claim_text_evidence
     client._runtime_prepare_pending_claim = prepare_pending_claim
     client._runtime_remember_claim_fallbacks = remember_claim_fallbacks
@@ -9516,6 +11978,8 @@ def run_bot(preset_name, preset_data, log_function=print_log):
         with _active_clients_lock:
             if client in _active_clients:
                 _active_clients.remove(client)
+        _profile_accounts.unregister(client._account_link)
+        _side_roll_coordinator.unregister(client._account_link)
         return
 
     if IS_TERMUX:
@@ -9544,6 +12008,8 @@ def run_bot(preset_name, preset_data, log_function=print_log):
         if "set_wakeup_fd" not in str(e):
             BotLogger.log(f"Crash: {e}\n{traceback.format_exc()}", preset_name, "ERROR")
     finally:
+        _profile_accounts.unregister(client._account_link)
+        _side_roll_coordinator.unregister(client._account_link)
         with _active_clients_lock:
             if client in _active_clients: _active_clients.remove(client)
             _mobile_client_close_futures.pop(id(client), None)
@@ -9746,6 +12212,7 @@ def shutdown_mobile_runtime(timeout_seconds=8.0):
 def reset_mobile_runtime():
     """Reset process-wide mobile state after the previous workers have exited."""
     global _global_paused, _claim_coordinator, _server_reset_coordinator, _tu_interval_coordinator
+    global _alt_roll_board, _profile_accounts, _side_roll_coordinator, _kakera_share_board
     with _active_clients_lock:
         _active_clients.clear()
         _mobile_client_close_futures.clear()
@@ -9754,6 +12221,13 @@ def reset_mobile_runtime():
     _claim_coordinator = ClaimCoordinator()
     _server_reset_coordinator = ServerResetCoordinator()
     _tu_interval_coordinator = GlobalIntervalCoordinator()
+    _alt_roll_board = _alt_claim.AltRollBoard()
+    _profile_accounts = _alt_claim.ProfileAccounts()
+    _kakera_share_board = _alt_claim.AltRollBoard()
+    _side_roll_coordinator = SideRollCoordinator()
+    with _profile_card_lines_lock:
+        _profile_card_lines.clear()
+    BotLogger.reset_secrets()
 
 def parse_args(argv=None):
     import argparse

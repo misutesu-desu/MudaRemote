@@ -10,8 +10,13 @@ import datetime
 from datetime import timezone
 from types import SimpleNamespace
 
-from mudae_core.claiming import expand_claim_emojis
+from mudae_core.claiming import expand_claim_emojis, valuable_rt_settings
+from mudae_core.best_roll_claim import normalize_floor as normalize_best_roll_floor, normalize_when as normalize_best_roll_when
+from mudae_core.alt_roll_claim import normalize_mode as normalize_alt_roll_claim_mode
+from mudae_core.coordinator import normalize_max_sides
 from mudae_core.fast_setup import setup_round
+from mudae_core.auto_give import AutoGiveSettings
+from mudae_core.harem_give import HaremGiveSettings
 from mudae_core.perk_upgrade import Perk10Settings
 from mudae_core.filters import CharacterNameSet, split_dollar_names
 from mudae_core.key_limit import normalize_scope
@@ -254,6 +259,11 @@ def configure_client(
     client.rt_only_self_rolls = preset_data.get("rt_only_self_rolls", False)
     client.rt_in_command_channel = bool(preset_data.get("rt_in_command_channel", False))
     client.rt_min_kakera = max(0, int(preset_data.get("rt_min_kakera", 0) or 0))
+    client.rt_valuable_roll_enabled, client.rt_valuable_roll_min_kakera = valuable_rt_settings(preset_data)
+    # Claim the best roll when nothing meets the minimum (mudae_core.best_roll_claim).
+    client.claim_best_when_nothing_qualifies = bool(preset_data.get("claim_best_when_nothing_qualifies", False))
+    client.claim_best_when = normalize_best_roll_when(preset_data.get("claim_best_when"))
+    client.claim_best_min_kakera = normalize_best_roll_floor(preset_data.get("claim_best_min_kakera", 0))
 
     reactive_kakera_delay_range = preset_data.get("reactive_kakera_delay_range")
     if (
@@ -285,6 +295,18 @@ def configure_client(
         "randomized_claim_reactions"
     ) or ["💖", "💗", "💘", "❤️", "👍", "🔥"]
     client.main_account_id = str(preset_data.get("main_account_id") or "").strip()
+    # Main and alts of one profile claim each other's good rolls (mudae_core.alt_roll_claim), off by default.
+    client.main_claims_alt_rolls = bool(preset_data.get("main_claims_alt_rolls", False))
+    client.main_claims_alt_rolls_mode = normalize_alt_roll_claim_mode(preset_data.get("main_claims_alt_rolls_mode"))
+    client.alts_claim_main_rolls = bool(preset_data.get("alts_claim_main_rolls", False))
+    # Side rolls: alts roll for the main when it found nothing (mudae_core.coordinator).
+    client.side_rolls_for_main = bool(preset_data.get("side_rolls_for_main", False))
+    client.side_rolls_max_per_reset = normalize_max_sides(preset_data.get("side_rolls_max_per_reset", 1))
+    client.side_claim_leftovers = bool(preset_data.get("side_claim_leftovers", False))
+    # Main and alts together (mudae_core.main_alt_coop), both off by default: the main keeps
+    # rolling while an alt can claim; the accounts of a profile take each other's kakera.
+    client.main_rolls_while_alt_can_claim = bool(preset_data.get("main_rolls_while_alt_can_claim", False))
+    client.accounts_share_kakera_reacts = bool(preset_data.get("accounts_share_kakera_reacts", False))
     client.scheduled_roll_times = preset_data.get("scheduled_roll_times") or []
     client.kakera_priority_order = preset_data.get("kakera_priority_order") or [
         "kakeraP",
@@ -352,6 +374,24 @@ def configure_client(
     client.perk10_daily_cap = perk10.daily_cap
     client.perk10_amount = perk10.amount
     client.perk10_now_round = setup_round(preset_data.get("perk10_now_round", 0))
+    auto_give = AutoGiveSettings.from_preset(preset_data)
+    client.auto_give_kakera = auto_give.give_kakera
+    client.give_kakera_threshold = auto_give.kakera_threshold
+    client.give_kakera_amount_mode = auto_give.kakera_mode
+    client.give_kakera_daily_cap = auto_give.kakera_daily_cap
+    client.auto_give_spheres = auto_give.give_spheres
+    client.sphere_give_interval_min = auto_give.sphere_interval_min
+    client.spheres_keep = auto_give.spheres_keep
+    harem_give = HaremGiveSettings.from_preset(preset_data)
+    client.auto_give_harem = harem_give.enabled
+    client.harem_give_trigger = harem_give.trigger
+    client.harem_give_pages = harem_give.pages
+    client.harem_give_characters = harem_give.characters
+    client.harem_give_value = harem_give.value
+    client.harem_give_pages_text = str(preset_data.get("harem_give_pages_text", "") or "").strip()
+    client.harem_keep_first_pages = harem_give.keep_first
+    client.harem_check_hours = harem_give.check_hours
+    client.harem_give_daily_cap = harem_give.daily_cap
     client.oh_use_individually = bool(preset_data.get("oh_use_individually", False))
     client.oh_priority_order = [
         str(item).strip()
@@ -640,6 +680,8 @@ def configure_client(
     client.p_available = False
     client.next_p_claim_at_utc = None
     client.key_limit_hit = False
+    client.key_limit_resume_at = None
+    client.key_limit_generation = 0
     client.is_timing_mode_active = False
     client.kakera_power_thresholds = preset_data.get("kakera_power_thresholds") or {}
     client.debug_mode = preset_data.get("debug_mode", False)
@@ -695,6 +737,9 @@ LIVE_CONFIG_ATTRIBUTES = frozenset({
     "snipe_ignore_min_kakera_reset", "wishlist", "series_snipe_mode",
     "series_snipe_only_self_rolls", "series_snipe_delay", "series_wishlist",
     "snipe_channels", "kakera_snipe_channels", "main_account_id",
+    "main_claims_alt_rolls", "main_claims_alt_rolls_mode", "alts_claim_main_rolls",
+    "side_rolls_for_main", "side_rolls_max_per_reset", "side_claim_leftovers",
+    "main_rolls_while_alt_can_claim", "accounts_share_kakera_reacts",
     "avoid_list", "base_max_claim_rank", "base_max_like_rank",
     "kakera_snipe_mode_active", "kakera_snipe_threshold",
     "enable_reactive_self_snipe", "reactive_snipe_delay",
@@ -713,6 +758,8 @@ LIVE_CONFIG_ATTRIBUTES = frozenset({
     "lurker_final_round_only",
     "auto_rt_enabled", "auto_rt_after_claim", "time_rolls_to_claim_reset",
     "rt_ignore_min_kakera_for_wishlist", "rt_only_self_rolls", "rt_in_command_channel", "rt_min_kakera",
+    "rt_valuable_roll_enabled", "rt_valuable_roll_min_kakera",
+    "claim_best_when_nothing_qualifies", "claim_best_when", "claim_best_min_kakera",
     "reactive_kakera_delay_range", "snipe_chat_delay_range", "auto_p_enabled",
     "enable_hybrid_panic_claim", "hybrid_panic_instant_claim_min_kakera",
     "hybrid_panic_instant_claim_max_rank", "claim_rounds_thresholds",
@@ -724,6 +771,11 @@ LIVE_CONFIG_ATTRIBUTES = frozenset({
     "auto_oq_enabled", "auto_ot_enabled", "sphere_games_daily_only",
     "auto_perk10", "perk10_min_spheres", "perk10_max_characters", "perk10_daily_cap",
     "perk10_amount", "perk10_now_round",
+    "auto_give_kakera", "give_kakera_threshold", "give_kakera_amount_mode", "give_kakera_daily_cap",
+    "auto_give_spheres", "sphere_give_interval_min", "spheres_keep",
+    "auto_give_harem", "harem_give_trigger", "harem_give_pages", "harem_give_characters",
+    "harem_give_value", "harem_give_pages_text", "harem_keep_first_pages", "harem_check_hours",
+    "harem_give_daily_cap",
     "oh_use_individually", "oh_priority_order", "oh_unknown_explore_clicks",
     "oc_reward_priority_order", "oc_collect_after_red",
     "enable_snipe_chat_reactions", "snipe_chat_messages",

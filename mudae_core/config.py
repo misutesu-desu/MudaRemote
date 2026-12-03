@@ -7,7 +7,14 @@ import re
 import datetime
 import uuid
 
+from .claiming import validate_valuable_rt_settings
+from .auto_give import validate_auto_give_settings
+from .best_roll_claim import validate_best_roll_settings
+from .alt_roll_claim import validate_alt_roll_claim_settings
+from .coordinator import validate_side_roll_settings
+from .main_alt_coop import validate_main_alt_coop_settings
 from .fast_setup import validate_fast_setup_settings
+from .harem_give import validate_harem_give_settings
 from .key_limit import validate_key_limit_settings
 from .perk_upgrade import validate_perk10_settings
 
@@ -182,8 +189,15 @@ def validate_preset(data, resolved_token=None, require_runtime=True):
     errors.extend(validate_key_limit_settings(data))
     errors.extend(validate_fast_setup_settings(data))
     errors.extend(validate_perk10_settings(data))
+    errors.extend(validate_valuable_rt_settings(data))
+    errors.extend(validate_best_roll_settings(data))
+    errors.extend(validate_alt_roll_claim_settings(data))
+    errors.extend(validate_side_roll_settings(data))
+    errors.extend(validate_main_alt_coop_settings(data))
     if not isinstance(data.get("auto_perk10", False), bool):
         errors.append("Automatic perk 10 upgrade must be on or off.")
+    errors.extend(validate_auto_give_settings(data))
+    errors.extend(validate_harem_give_settings(data))
 
     def setting_int(key, default, minimum):
         value = data.get(key, default)
