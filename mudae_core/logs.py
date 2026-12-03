@@ -137,9 +137,11 @@ def action_summary(command, reply=None, outcome=None) -> str:
 # the specific features come first.
 _FEATURE_RULES = (
     # The one line of a roll nobody of the profile could take quotes every account's
-    # reason (a key limit, ...): it stays with the hand-off.
+    # reason (a key limit, ...): it stays with the hand-off. So do the lines of a
+    # wished card shared by the profile (the card's name may be any word).
     ("main_alt", re.compile(r"nobody of this profile can claim it now|no hand-off of .+ to the main"
-                            r"|^took .+ rolled by .+ with \$rt")),
+                            r"|^took .+ rolled by .+ with \$rt"
+                            r"|\(wished by .+, rolled by .+\) - claimed by |: .+ clicked it, but ")),
     ("fast_setup", re.compile(r"fast setup")),
     # Kakera, sphere and harem gives to the main account (auto give).
     ("give", re.compile(r"^(?:kakera|sphere|harem) give\b|^harem check\b")),
