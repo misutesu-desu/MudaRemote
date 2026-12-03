@@ -32,6 +32,7 @@ SPHERE_CHANGING = (GIVESP, OI, OIC, SPHERE_GAME)
 KAKERA_CHANGING = (GIVEK,)
 
 _MENTION_RE = re.compile(r"<@!?(\d+)>")
+_MARRIED_RE = re.compile(r"^(?P<owner>.+?) and (?P<character>.+?) are now married\b", re.IGNORECASE)
 
 
 def normalize(text):
@@ -67,6 +68,15 @@ def classify_command(content, prefix="$", roll_command="", extra_tu_aliases=()):
 
 def mentioned_ids(content):
     return [match.group(1) for match in _MENTION_RE.finditer(str(content or ""))]
+
+
+def parse_marriage(text):
+    """Return (owner, character) from "<owner> and <character> are now married", else None."""
+    for line in str(text or "").splitlines():
+        match = _MARRIED_RE.match(re.sub(r"[*_~`>]", "", line).strip())
+        if match:
+            return match.group("owner").strip(), match.group("character").strip()
+    return None
 
 
 class AppSendLedger:

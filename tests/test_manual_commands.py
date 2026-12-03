@@ -47,6 +47,22 @@ class CommandTests(unittest.TestCase):
         self.assertEqual(mc.mentioned_ids("$givek <@123> <@!456> 5"), ["123", "456"])
 
 
+class MarriageTests(unittest.TestCase):
+    def test_parse_marriage(self):
+        cases = {
+            "**Maliss** and **Satella** are now married!": ("Maliss", "Satella"),
+            "> **Maliss** and **Yoruichi Shihoin** are now married! <3": ("Maliss", "Yoruichi Shihoin"),
+            "Roll result\n**Maliss** and **Satella** are now married!": ("Maliss", "Satella"),
+            "**Satella** is now married to **Maliss**": None,
+            "$tu": None,
+            "": None,
+            None: None,
+        }
+        for text, expected in cases.items():
+            with self.subTest(text=text):
+                self.assertEqual(mc.parse_marriage(text), expected)
+
+
 class LedgerTests(unittest.TestCase):
     def setUp(self):
         self.clock = Clock()
@@ -256,6 +272,51 @@ class ManualCommandsBotTests(unittest.IsolatedAsyncioTestCase):
             self.tu_reply(), channel=self.roll_channel, author_id=mudae_bot.TARGET_BOT_ID, message_id=9105,
         )
         self.assertIsNone(self.bot._manual_tu_snapshot)
+
+    async def claim_message(self, owner, **extra):
+        self.bot.claim_right_available = True
+        for name, value in extra.items():
+            setattr(self.bot, name, value)
+        await self.receive(
+            f"**{owner}** and **Satella** are now married!",
+            author_id=mudae_bot.TARGET_BOT_ID, message_id=9201,
+        )
+
+    async def test_claim_made_by_hand_marks_the_claim_used(self):
+        await self.claim_message(self.bot.user.name)
+        self.assertFalse(self.bot.claim_right_available)
+        self.log.assert_any_call(
+            "saw your claim of Satella - claim marked used", self.bot.preset_name, "INFO", self.bot,
+        )
+
+    async def test_claim_of_someone_else_is_ignored(self):
+        await self.claim_message("Someone Else")
+        self.assertTrue(self.bot.claim_right_available)
+
+    async def test_claim_while_the_app_claims_is_ignored(self):
+        await self.claim_message(self.bot.user.name, is_claiming=True)
+        self.assertTrue(self.bot.claim_right_available)
+        await self.claim_message(self.bot.user.name, is_claiming=False, pending_claim={"character": "Satella"})
+        self.assertTrue(self.bot.claim_right_available)
+        self.bot.pending_claim = None
+
+    async def test_claim_in_a_server_the_bot_does_not_use_is_ignored(self):
+        # Same rule as the hand-sent $tu: only the server the bot plays in counts.
+        self.bot.claim_right_available = True
+        elsewhere = _Channel(4444, lambda: self.bot)
+        await self.receive(
+            f"**{self.bot.user.name}** and **Satella** are now married!",
+            channel=elsewhere, author_id=mudae_bot.TARGET_BOT_ID, message_id=9203,
+        )
+        self.assertTrue(self.bot.claim_right_available)
+
+    async def test_claim_already_known_to_be_used_logs_nothing(self):
+        self.bot.claim_right_available = False
+        await self.receive(
+            f"**{self.bot.user.name}** and **Satella** are now married!",
+            author_id=mudae_bot.TARGET_BOT_ID, message_id=9202,
+        )
+        self.assertFalse(any("claim marked used" in str(call) for call in self.log.call_args_list))
 
     def slash_tu(self):
         return SimpleNamespace(name="tu", user=SimpleNamespace(id=self.bot.user.id))

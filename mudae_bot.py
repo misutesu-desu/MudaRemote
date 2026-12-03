@@ -8756,6 +8756,20 @@ def run_bot(preset_name, preset_data, log_function=print_log):
             return
         BotLogger.log(f"Control command failed: {error}", preset_name, "WARN")
 
+    def observe_manual_claim(message):
+        """A claim made by hand: Mudae announces it, so the claim right is known to be used."""
+        found = _manual.parse_marriage(getattr(message, "content", ""))
+        if found is None or not client.claim_right_available:
+            return
+        if getattr(client, "pending_claim", None) is not None or getattr(client, "is_claiming", False):
+            return
+        owner, character = found
+        identities = {str(name).casefold() for name in claim_identities(getattr(message, "guild", None)) if name}
+        if owner.casefold() not in identities:
+            return
+        client.claim_right_available = False
+        BotLogger.log(f"saw your claim of {character} - claim marked used", preset_name, "INFO", client)
+
     def observe_manual_activity(message):
         author_id = getattr(getattr(message, "author", None), "id", None)
         channel_id = getattr(getattr(message, "channel", None), "id", None)
@@ -8766,6 +8780,7 @@ def run_bot(preset_name, preset_data, log_function=print_log):
             return
         if author_id == TARGET_BOT_ID:
             client.manual_watch.on_bot_reply(channel_id)
+            observe_manual_claim(message)
             return
         if author_id != user_id:
             return
