@@ -134,7 +134,7 @@ class SecretStore:
             store_directory = os.path.dirname(self.termux_path)
             os.makedirs(store_directory, mode=0o700, exist_ok=True)
             os.chmod(store_directory, 0o700)
-            atomic_write_json(self.termux_path, values)
+            atomic_write_json(self.termux_path, values, keep_backup=False)
             os.chmod(self.termux_path, 0o600)
         except Exception as exc:
             raise SecretStoreError(
@@ -160,7 +160,7 @@ class SecretStore:
         else:
             values.pop(preset_name, None)
         try:
-            atomic_write_json(self.path, values)
+            atomic_write_json(self.path, values, keep_backup=False)
         except OSError as exc:
             raise SecretStoreError(
                 "The token store could not be written to {}. MudaRemote needs a folder you can write to.".format(self.path)

@@ -157,8 +157,10 @@ def replace_with_retry(temp_path, path):
         time.sleep(delay)
 
 
-def _write_in_place(path, text):
-    """Last resort when the file cannot be swapped: overwrite it, after saving a ``.bak`` copy."""
+def _write_in_place(path, text, keep_backup=True):
+    """Last resort when the file cannot be swapped: overwrite it, after saving a ``.bak`` copy.
+
+    Credential files pass ``keep_backup=False`` so no second copy is left on disk."""
     data = text.encode("utf-8")
     try:
         _clear_read_only(path)
@@ -166,7 +168,7 @@ def _write_in_place(path, text):
         with open(path, mode) as handle:
             if mode == "r+b":
                 previous = handle.read()
-                if previous:
+                if previous and keep_backup:
                     with open(path + ".bak", "wb") as backup:
                         backup.write(previous)
                 handle.seek(0)
@@ -198,8 +200,10 @@ def _sweep_stale_temp_files(directory, max_age=86400):
                 pass
 
 
-def atomic_write_json(path, data, indent=4):
-    """Write JSON beside its destination, fsync it, then atomically replace."""
+def atomic_write_json(path, data, indent=4, keep_backup=True):
+    """Write JSON beside its destination, fsync it, then atomically replace.
+
+    ``keep_backup=False`` (token stores) skips the ``.bak`` copy of the in-place fallback."""
     directory = os.path.dirname(os.path.abspath(path))
     os.makedirs(directory, exist_ok=True)
     _sweep_stale_temp_files(directory)
@@ -214,7 +218,7 @@ def atomic_write_json(path, data, indent=4):
         try:
             replace_with_retry(temp_path, path)
         except SaveBlockedError:
-            _write_in_place(path, text)
+            _write_in_place(path, text, keep_backup)
     finally:
         try:
             os.remove(temp_path)

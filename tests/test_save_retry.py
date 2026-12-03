@@ -83,6 +83,48 @@ class SaveRetryTest(unittest.TestCase):
         self.assertEqual(self.read(), {"Demo": {"old": True}})
         self.assertEqual(os.listdir(self.folder.name), ["presets.json"])
 
+    def test_credential_store_is_saved_in_place_without_a_backup_or_temp_file(self):
+        secrets_path = os.path.join(self.folder.name, "secrets.json")
+        atomic_write_json(secrets_path, {"Demo": "old-value"}, keep_backup=False)
+        with mock.patch.object(config.os, "replace", FlakyReplace(10 ** 6)):
+            atomic_write_json(secrets_path, {"Demo": "new-value"}, keep_backup=False)
+        with open(secrets_path, encoding="utf-8") as handle:
+            self.assertEqual(json.load(handle), {"Demo": "new-value"})
+        self.assertEqual(os.listdir(self.folder.name), ["secrets.json"])
+
+    def test_credential_store_failure_leaves_no_temp_or_backup(self):
+        secrets_path = os.path.join(self.folder.name, "secrets.json")
+        atomic_write_json(secrets_path, {"Demo": "old-value"}, keep_backup=False)
+        real_open = open
+
+        def refuse(path, *args, **kwargs):
+            if path == secrets_path:
+                raise locked(32)
+            return real_open(path, *args, **kwargs)
+
+        with mock.patch.object(config.os, "replace", FlakyReplace(10 ** 6)), \
+                mock.patch("builtins.open", side_effect=refuse):
+            with self.assertRaises(SaveBlockedError):
+                atomic_write_json(secrets_path, {"Demo": "new-value"}, keep_backup=False)
+        self.assertEqual(os.listdir(self.folder.name), ["secrets.json"])
+
+    def test_secret_store_writes_do_not_keep_a_backup(self):
+        import importlib
+        secrets_module = importlib.import_module("mudae_core.secrets")  # other tests reload modules
+        for name in ("termux_path", "path"):
+            with mock.patch.object(secrets_module, "atomic_write_json") as writer, \
+                    mock.patch.object(secrets_module.os, "chmod"):
+                store = secrets_module.SecretStore.__new__(secrets_module.SecretStore)
+                store.path = store.termux_path = os.path.join(self.folder.name, "s.json")
+                store._load_dpapi_values = lambda: {}
+                store._load_termux_values = lambda: {}
+                store._dpapi_protect = lambda token: token
+                if name == "path":
+                    store._set_dpapi_secret("Demo", "value")
+                else:
+                    store._set_termux_secret("Demo", "value")
+            self.assertIs(writer.call_args.kwargs.get("keep_backup"), False)
+
     def test_read_only_destination_is_cleared_and_replaced(self):
         atomic_write_json(self.target, {"Demo": {"old": True}})
         os.chmod(self.target, 0o444)
