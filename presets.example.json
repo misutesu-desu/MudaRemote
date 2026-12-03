@@ -8,6 +8,9 @@
     "command_channel_id": "",
     "forcedivorce_channel_id": "",
     "main_account_id": "",
+    "main_claims_alt_rolls": false,
+    "main_claims_alt_rolls_mode": "smart",
+    "alts_claim_main_rolls": false,
     "autostart": false,
 
     "rolling": true,
@@ -65,6 +68,11 @@
     "rt_min_kakera": 0,
     "auto_rt_enabled": true,
     "auto_rt_after_claim": false,
+    "side_rolls_for_main": false,
+    "side_rolls_max_per_reset": 1,
+    "side_claim_leftovers": false,
+    "main_rolls_while_alt_can_claim": false,
+    "accounts_share_kakera_reacts": false,
 
     "auto_rolls_enabled": false,
     "auto_rolls_limit": 0,
