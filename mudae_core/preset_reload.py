@@ -2,10 +2,9 @@
 
 import asyncio
 import copy
-import json
 import math
 
-from .config import validate_preset
+from .config import read_json_file, validate_preset
 
 
 # These settings establish account, channel, scheduler or loot lifecycles.
@@ -123,8 +122,7 @@ class LivePresetReload:
             self._deferred_reported = False
 
     def _read(self):
-        with open(self.path, encoding="utf-8") as handle:
-            presets = json.load(handle)
+        presets = read_json_file(self.path)
         if not isinstance(presets, dict):
             raise ValueError("Preset file must contain an object.")
         return presets.get(self.name)

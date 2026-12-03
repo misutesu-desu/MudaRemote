@@ -1,3 +1,4 @@
+import io
 import json
 import os
 import sys
@@ -6,7 +7,7 @@ import unittest
 from unittest import mock
 
 from mudae_core import config as config_module
-from mudae_core.config import atomic_write_json, parse_dk_schedule_time, seconds_until_window_end, parse_inactive_hours, parse_scheduled_times, validate_preset
+from mudae_core.config import atomic_write_json, read_json_file, parse_dk_schedule_time, seconds_until_window_end, parse_inactive_hours, parse_scheduled_times, validate_preset
 
 
 class ConfigTests(unittest.TestCase):
@@ -263,6 +264,29 @@ class AtomicWriteRetryTests(unittest.TestCase):
             self.assertEqual(json.load(handle), {"old": True})
         self.assertEqual(self.sleep.call_count, config_module._REPLACE_ATTEMPTS - 1)
         self.assertEqual(self.leftover_temp_files(), [])
+
+    def test_read_waits_out_a_refused_or_half_seen_file(self):
+        real_open = open
+        refusals = [PermissionError(13, "in use"), ValueError("half written")]
+
+        def flaky_open(*args, **kwargs):
+            if refusals:
+                error = refusals.pop(0)
+                if isinstance(error, ValueError):
+                    return io.StringIO('{"old"')
+                raise error
+            return real_open(*args, **kwargs)
+
+        with mock.patch("builtins.open", side_effect=flaky_open):
+            self.assertEqual(read_json_file(self.path), {"old": True})
+        self.assertEqual(self.sleep.call_count, 2)
+
+    def test_read_of_a_broken_file_still_fails(self):
+        with open(self.path, "w", encoding="utf-8") as handle:
+            handle.write("{broken")
+        with self.assertRaises(ValueError):
+            read_json_file(self.path)
+        self.assertEqual(self.sleep.call_count, config_module._READ_ATTEMPTS - 1)
 
     @unittest.skipUnless(sys.platform == "win32", "Windows sharing lock")
     def test_reader_closing_mid_save_lets_the_save_through(self):

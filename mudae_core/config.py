@@ -65,11 +65,28 @@ def seconds_until_window_end(start_value, end_value, now):
     return (wake - now).total_seconds()
 
 
+_READ_ATTEMPTS = 4
+
+
+def read_json_file(path):
+    """Read a JSON file, riding out the moment a save swaps it in.
+
+    On Windows a reader can be refused while another program holds the file, or see it missing for an
+    instant during a save; try a few times before giving up."""
+    for attempt in range(_READ_ATTEMPTS):
+        try:
+            with open(path, "r", encoding="utf-8") as handle:
+                return json.load(handle)
+        except (PermissionError, FileNotFoundError, ValueError):
+            if attempt == _READ_ATTEMPTS - 1:
+                raise
+            time.sleep(0.05 * (attempt + 1))
+
+
 def load_json(path, default=None):
     if not os.path.exists(path):
         return {} if default is None else default
-    with open(path, "r", encoding="utf-8") as handle:
-        return json.load(handle)
+    return read_json_file(path)
 
 
 def _create_temp_file(directory):
