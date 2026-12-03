@@ -142,6 +142,11 @@ object UiTheme {
         Regex("(?i)\\[CHECK[^\\]]*\\]|🔍") to Color.parseColor("#a5d6ff"),
         Regex("(?i)\\[RESET[^\\]]*\\]|⏰") to ACCENT_YELLOW,
         Regex("(?i)\\[(START|RUNNING|ONLINE)[^\\]]*\\]") to ACCENT_GREEN_BRIGHT,
+        Regex("\\| ERROR \\|") to ACCENT_RED_BRIGHT,
+        Regex("\\| WARN \\|") to ACCENT_YELLOW,
+        Regex("\\| (?:claim|divorce)[\\w.]* \\|") to ACCENT_PINK,
+        Regex("\\| kakera[\\w.]* \\|") to ACCENT_CYAN,
+        Regex("\\| spheres[\\w.]* \\|") to ACCENT_PURPLE,
     )
 
     fun highlightLogs(rawLogs: String): CharSequence {

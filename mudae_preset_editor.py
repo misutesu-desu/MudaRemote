@@ -4,7 +4,7 @@ A graphical interface for managing mudae_bot.py presets.
 """
 
 import tkinter as tk
-from tkinter import ttk, messagebox, simpledialog
+from tkinter import ttk, messagebox, simpledialog, filedialog
 import copy
 import json
 import os
@@ -32,6 +32,8 @@ try:
     from mudae_core.fast_setup import rearm, setup_round
     from mudae_core.filters import split_dollar_names
     from mudae_core.key_limit import normalize_scope
+    from mudae_core import logs as bot_logs
+    from mudae_core.alt_roll_claim import normalize_mode as normalize_alt_roll_claim_mode
     from mudae_core.secrets import SecretStoreError
     from mudae_core.versioning import (
         CURRENT_VERSION,
@@ -53,6 +55,8 @@ except (ModuleNotFoundError, ImportError) as core_error:
     from mudae_core.fast_setup import rearm, setup_round
     from mudae_core.filters import split_dollar_names
     from mudae_core.key_limit import normalize_scope
+    from mudae_core import logs as bot_logs
+    from mudae_core.alt_roll_claim import normalize_mode as normalize_alt_roll_claim_mode
     from mudae_core.secrets import SecretStoreError
     from mudae_core.versioning import (
         CURRENT_VERSION,
@@ -606,6 +610,22 @@ DEFAULTS = {
     "perk10_daily_cap": 3,
     "perk10_amount": 0,
     "perk10_now_round": 0,
+    "auto_give_kakera": False,
+    "give_kakera_threshold": 45000,
+    "give_kakera_amount_mode": "everything",
+    "give_kakera_daily_cap": 3,
+    "auto_give_spheres": False,
+    "sphere_give_interval_min": 30,
+    "spheres_keep": 0,
+    "auto_give_harem": False,
+    "harem_give_trigger": "pages",
+    "harem_give_pages": 2,
+    "harem_give_characters": 150,
+    "harem_give_value": 100000,
+    "harem_give_pages_text": "",
+    "harem_keep_first_pages": 0,
+    "harem_check_hours": 6,
+    "harem_give_daily_cap": 1,
     "roll_speed": 0.4,
     "snipe_delay": 2,
     "series_snipe_delay": 3,
@@ -641,6 +661,7 @@ DEFAULTS = {
     "max_dk_power": 100,
     "randomized_claim_reactions": ["💖", "💗", "💘", "❤️", "👍", "🔥"],
     "main_account_id": "",
+    "main_claims_alt_rolls_mode": "smart",
     "scheduled_roll_times": [],
     "kakera_priority_order": ["kakeraP", "kakeraC", "kakeraL", "kakeraW", "kakeraR", "kakeraO", "kakeraD", "kakeraY", "kakeraG", "kakeraT", "kakera"],
     "enable_snipe_chat_reactions": False,
@@ -669,6 +690,11 @@ DEFAULTS = {
     "max_claim_rank": 0,
     "max_like_rank": 0,
     "rt_min_kakera": 0,
+    "rt_valuable_roll_enabled": False,
+    "rt_valuable_roll_min_kakera": 300,
+    "claim_best_when_nothing_qualifies": False,
+    "claim_best_when": "last round",
+    "claim_best_min_kakera": 0,
     "enable_hybrid_panic_claim": False,
     "hybrid_panic_instant_claim_min_kakera": 300,
     "hybrid_panic_instant_claim_max_rank": 200,
@@ -702,6 +728,11 @@ DEFAULTS = {
     "slash_claim_target": "",
     "slash_claim_limit": 0,
     "slash_claim_window_minutes": 180,
+    "side_rolls_for_main": False,
+    "side_rolls_max_per_reset": 1,
+    "side_claim_leftovers": False,
+    "main_rolls_while_alt_can_claim": False,
+    "accounts_share_kakera_reacts": False,
 }
 
 # Boolean settings with their display names and defaults
@@ -710,6 +741,12 @@ BOOL_SETTINGS = [
     ("use_slash_rolls", "Use /slash commands for rolls and $tu (Earn 10% more Kakera)", False),
     ("pause_on_key_limit", "Pause on Key Limit", True),
     ("fast_setup", "Fast setup (send a $ta message once so $tu shows what the bot reads)", False),
+    ("main_claims_alt_rolls", "Main claims good rolls made by its alts", False),
+    ("alts_claim_main_rolls", "Alts claim good rolls made by the main", False),
+    ("side_rolls_for_main", "Alts Roll for the Main When It Finds Nothing", False),
+    ("side_claim_leftovers", "Alts May Claim Leftovers for Themselves", False),
+    ("main_rolls_while_alt_can_claim", "Main keeps rolling while an alt can claim", False),
+    ("accounts_share_kakera_reacts", "Main and alts take each other's kakera", False),
     ("snipe_mode", "Snipe Characters (Claim characters rolled by other people)", False),
     ("snipe_ignore_min_kakera_reset", "Panic Claim (Claim ANY character right before your timer resets)", False),
     ("series_snipe_mode", "Series Sniping (Auto-claim any character from specific shows/games)", False),
@@ -731,6 +768,7 @@ BOOL_SETTINGS = [
     ("rt_ignore_min_kakera_for_wishlist", "Restore for Wishlist (Use $rt for wishlisted characters regardless of value)", False),
     ("auto_rt_enabled", "Use $rt Automatically (Turn off to send $rt yourself)", True),
     ("rt_only_self_rolls", "Private Restore (Only use $rt on characters YOU rolled)", False),
+    ("rt_valuable_roll_enabled", "Use $rt for a valuable roll (When your claim is used, send $rt and claim a roll worth at least the value below)", False),
     ("rt_in_command_channel", "Send $rt in the Command Channel (Instead of the channel the character was sniped in)", False),
     ("auto_us_enabled", "Automatically Use Saved Rolls ($us)", False),
     ("auto_us_stop_on_claim", "Save Rolls While Claim Is Unavailable (Do not use $us without a claim)", True),
@@ -744,6 +782,7 @@ BOOL_SETTINGS = [
     ("auto_mk_full_power_only", "Use $mk Only at Full Power (Wait for power regeneration/reset checks)", False),
     ("lurker_mode", "Lurker Strategy (Wait for others to roll while sniping - Panic dump at the end)", False),
     ("lurker_final_round_only", "Lurk Only In The Last Round (Roll normally in earlier rounds)", False),
+    ("claim_best_when_nothing_qualifies", "Claim the Best Roll When Nothing Meets the Minimum", False),
     ("auto_rt_after_claim", "Auto $rt After Claim (Also controls $rt for Kakera farm claims)", False),
     ("enable_snipe_chat_reactions", "Snipe Chat Reactions (Send a random message after a successful external snipe)", False),
     ("enable_kakera_snipe_chat_reactions", "Kakera Snipe Chat Message (Send after collecting Kakera from another roll)", False),
@@ -791,6 +830,8 @@ NUMERIC_SETTINGS = [
     ("snipe_chat_delay_min", "Snipe Chat Delay Min (Seconds to wait before the chat message)", 2.0, float),
     ("snipe_chat_delay_max", "Snipe Chat Delay Max (Seconds, a random wait between min and max is used)", 5.0, float),
     ("rt_min_kakera", "Minimum Value for $rt (Only use $rt on characters worth this much, 0 = same as Minimum Value to Claim)", 0, int),
+    ("rt_valuable_roll_min_kakera", "Worth at least (kakera) for $rt", 300, int),
+    ("claim_best_min_kakera", "Best Roll Minimum (Never take a best roll worth less than this, 0 = any value)", 0, int),
     ("max_claim_rank", "Maximum Claims Rank Limit (e.g. 500 to claim any character ranked #1-#500. 0 = disabled)", 0, int),
     ("max_like_rank", "Maximum Likes Rank Limit (e.g. 300 to claim any character ranked #1-#300. 0 = disabled)", 0, int),
     ("hybrid_panic_instant_claim_min_kakera", "Hybrid Instant Claim Min Kakera (Minimum value to claim instantly in panic hour)", 300, int),
@@ -804,6 +845,7 @@ NUMERIC_SETTINGS = [
     ("loot_max_cooldown", "Maximum Loot Cooldown (seconds)", 40.0, float),
     ("slash_claim_limit", "Shared Slash Claim Limit (0 = disabled)", 0, int),
     ("slash_claim_window_minutes", "Shared Slash Claim Window (minutes)", 180, int),
+    ("side_rolls_max_per_reset", "Max Alts per Claim Reset (1-10)", 1, int),
 ]
 
 # Text/list settings
@@ -1180,6 +1222,98 @@ class VersionSelectorDialog:
             return
         self._close()
         self.on_install(target, "beta" if self.beta_var.get() else "main")
+
+class LogViewerDialog:
+    """The saved bot logs with filters (level, feature, account) and «Save as TXT»."""
+
+    LEVEL_CHOICES = ("All", "INFO", "WARN", "ERROR", "DEBUG", "WARN,ERROR")
+
+    def __init__(self, parent, folder):
+        self.parent = parent
+        self.folder = folder
+        self.lines = []
+        self.shown = []
+        self.dialog = tk.Toplevel(parent)
+        self.dialog.title("MudaRemote - Logs")
+        self.dialog.geometry("900x560")
+        self.dialog.configure(bg=BG_DARK)
+        self.dialog.transient(parent)
+
+        bar = tk.Frame(self.dialog, bg=BG_DARK)
+        bar.pack(fill=tk.X, padx=12, pady=(12, 6))
+        self.level_var = tk.StringVar(value="All")
+        self.feature_var = tk.StringVar(value="All")
+        self.account_var = tk.StringVar(value="All")
+        self.search_var = tk.StringVar()
+        for label, variable, values, width in (
+            ("Level", self.level_var, self.LEVEL_CHOICES, 11),
+            ("Feature", self.feature_var, ("All",), 16),
+            ("Account", self.account_var, ("All",), 8),
+        ):
+            tk.Label(bar, text=label, bg=BG_DARK, fg=TEXT_MUTED, font=("Segoe UI", 9)).pack(side=tk.LEFT, padx=(0, 4))
+            box = ttk.Combobox(bar, textvariable=variable, values=values, width=width, state="readonly")
+            box.pack(side=tk.LEFT, padx=(0, 10))
+            box.bind("<<ComboboxSelected>>", lambda _event: self.apply_filters())
+            setattr(self, "{}_box".format(label.lower()), box)
+        tk.Label(bar, text="Search", bg=BG_DARK, fg=TEXT_MUTED, font=("Segoe UI", 9)).pack(side=tk.LEFT, padx=(0, 4))
+        search = tk.Entry(bar, textvariable=self.search_var, bg=BG_INPUT, fg=TEXT_MAIN, insertbackground=TEXT_MAIN,
+                          bd=0, highlightthickness=1, highlightbackground=BORDER_COLOR, highlightcolor=ACCENT,
+                          font=("Segoe UI", 9), width=20)
+        search.pack(side=tk.LEFT, ipady=3)
+        search.bind("<KeyRelease>", lambda _event: self.apply_filters())
+
+        actions = tk.Frame(self.dialog, bg=BG_DARK)
+        actions.pack(fill=tk.X, padx=12, pady=(0, 6))
+        for text, command in (("Reload", self.reload), ("Save as TXT", self.save_as_txt)):
+            tk.Button(actions, text=text, command=command, bg=BG_PANEL, fg=TEXT_MAIN, activebackground=BG_INPUT,
+                      activeforeground=TEXT_MAIN, font=("Segoe UI", 9, "bold"), bd=0, relief="flat",
+                      padx=12, pady=5, cursor="hand2").pack(side=tk.LEFT, padx=(0, 8))
+        self.count_label = tk.Label(actions, text="", bg=BG_DARK, fg=TEXT_MUTED, font=("Segoe UI", 9))
+        self.count_label.pack(side=tk.LEFT)
+
+        body = tk.Frame(self.dialog, bg=BORDER_COLOR, highlightbackground=BORDER_COLOR, highlightthickness=1)
+        body.pack(fill=tk.BOTH, expand=True, padx=12, pady=(0, 12))
+        self.text = tk.Text(body, bg=BG_PANEL, fg=TEXT_MAIN, font=("Consolas", 9), wrap=tk.NONE, bd=0,
+                            highlightthickness=0, state=tk.DISABLED)
+        vertical = ttk.Scrollbar(body, orient=tk.VERTICAL, command=self.text.yview)
+        horizontal = ttk.Scrollbar(self.dialog, orient=tk.HORIZONTAL, command=self.text.xview)
+        self.text.config(yscrollcommand=vertical.set, xscrollcommand=horizontal.set)
+        vertical.pack(side=tk.RIGHT, fill=tk.Y)
+        self.text.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
+        horizontal.pack(fill=tk.X, padx=12, pady=(0, 8))
+        self.reload()
+
+    def reload(self):
+        self.lines = bot_logs.read_log_lines(self.folder)
+        self.feature_box.config(values=["All"] + bot_logs.features_in(self.lines))
+        self.account_box.config(values=["All"] + [str(number) for number in bot_logs.accounts_in(self.lines)])
+        self.apply_filters()
+
+    def apply_filters(self):
+        self.shown = bot_logs.filter_lines(
+            self.lines, level=self.level_var.get(), feature=self.feature_var.get(),
+            account=self.account_var.get(), search=self.search_var.get())
+        self.text.config(state=tk.NORMAL)
+        self.text.delete("1.0", tk.END)
+        self.text.insert(tk.END, bot_logs.export_text(self.shown))
+        self.text.config(state=tk.DISABLED)
+        self.text.see(tk.END)
+        self.count_label.config(text="{} of {} lines".format(len(self.shown), len(self.lines)))
+
+    def save_as_txt(self):
+        if not self.shown:
+            messagebox.showinfo("Save as TXT", "There are no lines to save with these filters.", parent=self.dialog)
+            return
+        path = filedialog.asksaveasfilename(
+            parent=self.dialog, title="Save logs as TXT", defaultextension=".txt",
+            initialfile=bot_logs.export_file_name(), filetypes=[("Text files", "*.txt")])
+        if not path:
+            return
+        if bot_logs.save_export(path, self.shown):
+            messagebox.showinfo("Save as TXT", "Saved {} lines to:\n{}".format(len(self.shown), path), parent=self.dialog)
+        else:
+            messagebox.showerror("Save as TXT", "Could not write the file:\n{}".format(path), parent=self.dialog)
+
 
 class PresetEditor:
     """Local preset editor.
@@ -2700,6 +2834,18 @@ class PresetEditor:
         self.add_checkbox(lurker_sub, "lurker_final_round_only", "Lurk Only In The Last Round (Roll normally in earlier rounds)",
                           description="Rolls as usual until the last roll round before your claim resets, then holds rolls for snipes and dumps them at Panic Roll Start. Pair with Dynamic Cooldown Rounds to keep early rounds picky.")
         self.add_number_field(claim_frame.content, "panic_roll_minutes", "Panic Roll When No Claim In Snipe Mode (Minutes before reset)", 5)
+        best_roll_var = self.add_checkbox(
+            claim_frame.content, "claim_best_when_nothing_qualifies", "Claim the Best Roll When Nothing Meets the Minimum",
+            description="When a batch of your rolls ends and none was claimed by the rules above, claim the highest-value roll still in its claim window.\nWith no claim left it uses $rt only if Minimum Value for $rt is above 0 and the roll is worth at least that.",
+        )
+        best_roll_sub = self.create_subframe(claim_frame.content, best_roll_var, "claim_best_when_nothing_qualifies")
+        self.add_choice_field(
+            best_roll_sub, "claim_best_when", "When to claim the best roll", {
+                "last round": "Only in the last roll round before the claim reset",
+                "every round": "Every round",
+            },
+        )
+        self.add_number_field(best_roll_sub, "claim_best_min_kakera", "Best Roll Minimum (Never take a best roll worth less than this, 0 = any value)", 0)
         self.add_checkbox(claim_frame.content, "key_mode", "Key Farming Mode (Keep rolling to earn keys even if you can't claim)")
         self.add_checkbox(
             claim_frame.content,
@@ -2713,12 +2859,68 @@ class PresetEditor:
             "Auto $rt After Claim (Also controls $rt for Kakera farm claims)",
             description="When disabled, forcedivorce farming will never use $rt by itself.",
         )
+        side_rolls_var = self.add_checkbox(
+            claim_frame.content, "side_rolls_for_main", "Alts Roll for the Main When It Finds Nothing",
+            description="With several Account Tokens: when the first token (the main) ends its rolls with its claim unused and nothing to claim, its alts roll one at a time and the main claims from their rolls with its own rules.\nOff in Key Farming Mode.",
+        )
+        side_rolls_sub = self.create_subframe(claim_frame.content, side_rolls_var, "side_rolls_for_main")
+        self.add_number_field(side_rolls_sub, "side_rolls_max_per_reset", "Max Alts per Claim Reset (1-10)", 1)
+        self.add_checkbox(
+            side_rolls_sub, "side_claim_leftovers", "Alts May Claim Leftovers for Themselves",
+            description="An alt claims a card it rolled for the main only after the main passed on it, with the alt's own rules.",
+        )
 
         # Hybrid Smart Panic Claim
         hybrid_var = self.add_checkbox(claim_frame.content, "enable_hybrid_panic_claim", "Hybrid Smart Panic Claim (Instantly claim high-value characters in the last claim hour, collect others)")
         hybrid_sub = self.create_subframe(claim_frame.content, hybrid_var, "enable_hybrid_panic_claim")
         self.add_number_field(hybrid_sub, "hybrid_panic_instant_claim_min_kakera", "Hybrid Instant Claim Min Kakera (Minimum value to claim instantly in panic hour)", 300)
         self.add_number_field(hybrid_sub, "hybrid_panic_instant_claim_max_rank", "Hybrid Instant Claim Max Rank Limit (Rank <= this to claim instantly in panic hour)", 200)
+
+        # A profile with several tokens: the first token is the main, the others are its alts.
+        self.add_checkbox(
+            claim_frame.content, "main_claims_alt_rolls", "Main claims good rolls made by its alts",
+            description="Only for a profile with several Account Tokens. When an alt rolls a character the main would "
+                        "claim (its wishlist, ranks and min kakera), the main claims it after its snipe delay and the "
+                        "alt leaves it. A free claim of the profile is always used before any $rt; an account without a "
+                        "claim uses its own $rt only if its own $rt settings allow it (\"$rt only on own rolls\" off "
+                        "for another account's roll). Off by default.",
+        )
+        self.add_checkbox(
+            claim_frame.content, "alts_claim_main_rolls", "Alts claim good rolls made by the main",
+            description="Only for a profile with several Account Tokens. When the main rolls a character it would want "
+                        "but will not or cannot claim (no claim now, key limit, its claim goes to a better roll), the "
+                        "first alt in Account Tokens order with a free claim claims it; when no alt has a free claim, one "
+                        "alt whose own $rt settings allow it uses its $rt. The main spends its own $rt on its roll only "
+                        "when no alt has a free claim. Off by default.",
+        )
+        self.add_choice_field(
+            claim_frame.content, "main_claims_alt_rolls_mode", "Who takes a good roll of the main or an alt", {
+                "smart": "Smart (whoever can claim takes it, whoever rolled it)",
+                "when the alt would not claim": "Main only when the alt would not claim (the alt keeps its own good rolls; another alt takes what nobody else can)",
+                "prefer the main": "Prefer the main (the main takes anything good for it; another alt takes what nobody else can)",
+            },
+            description="Used while either switch above is on. Smart: a roll of any account of the profile that is good "
+                        "for any account's own rules is claimed by exactly one account with a claim: the one it is good "
+                        "for (the main first, then the roller, then the alts in order), else another account with a "
+                        "claim. A better roll of the same batch is always offered first. In smart mode both switches "
+                        "count as on when either is on. The other two choices decide between the roller and the main; "
+                        "in every mode a good roll that neither of them takes goes to another alt with a claim (alt to "
+                        "alt), so it is not lost. Exactly one account claims or uses $rt for one roll.",
+        )
+        self.add_checkbox(
+            claim_frame.content, "main_rolls_while_alt_can_claim", "Main keeps rolling while an alt can claim",
+            description="Only for a profile with several Account Tokens. When the main has no claim (and no $rt) but "
+                        "an alt in the same channel has a claim or $rt, the main still uses its rolls; a good roll it "
+                        "cannot claim goes to that alt (as with \"Alts claim good rolls made by the main\"), and an "
+                        "alt whose claim is spent may use its own $rt for it (its $rt settings apply). Off by default.",
+        )
+        self.add_checkbox(
+            claim_frame.content, "accounts_share_kakera_reacts", "Main and alts take each other's kakera",
+            description="Only for a profile with several Account Tokens. When the account that rolled does not take a "
+                        "kakera button (no power, its power rules, the emoji is not in its lists, paused), one other "
+                        "account of this profile that would take it by its own lists and power clicks it (the main "
+                        "first, then the alts in order), after its kakera reaction delay. Off by default.",
+        )
 
         # claim_rounds_thresholds
         self.rounds_frame = tk.LabelFrame(
@@ -2783,6 +2985,16 @@ class PresetEditor:
         self.add_checkbox(char_snipe_frame.content, "rt_in_command_channel", "Send $rt in the Command Channel (Instead of the channel the character was sniped in)")
         self.add_checkbox(char_snipe_frame.content, "rt_ignore_min_kakera_for_wishlist", "Restore for Wishlist (Use $rt for wishlisted characters regardless of value)")
         self.add_number_field(char_snipe_frame.content, "rt_min_kakera", "Minimum Value for $rt (Only use $rt on characters worth this much, 0 = same as Minimum Value to Claim)", 0)
+        valuable_rt_var = self.add_checkbox(
+            char_snipe_frame.content, "rt_valuable_roll_enabled",
+            "Use $rt for a valuable roll (When your claim is used, send $rt and claim a roll worth at least the value below)",
+            description="Off by default. When on, it replaces Use $rt Automatically and Minimum Value for $rt above.",
+        )
+        valuable_rt_sub = self.create_subframe(char_snipe_frame.content, valuable_rt_var, "rt_valuable_roll_enabled")
+        self.add_number_field(
+            valuable_rt_sub, "rt_valuable_roll_min_kakera", "Worth at least (kakera) for $rt", 300,
+            description="A roll worth at least this much is taken with $rt when your claim is used.",
+        )
 
         # Snipe Chat Reactions
         enable_chat_var = self.add_checkbox(char_snipe_frame.content, "enable_snipe_chat_reactions", "Snipe Chat Reactions (Send a random message after a successful external snipe)")
@@ -3056,6 +3268,83 @@ class PresetEditor:
             bg_color=BG_PANEL, fg_color=TEXT_MAIN, hover_bg=BG_INPUT,
         ).pack(anchor=tk.W)
         self._register_settings_widget(perk10_frame.content, perk10_button_row, "Upgrade perk 10 now", "perk10_now_round")
+        give_frame = CollapsibleLabelFrame(power_frame.content, text="Give to the main account", start_open=False)
+        give_frame.pack(fill=tk.X, pady=(5, 10))
+        self.add_checkbox(
+            give_frame.content, "auto_give_kakera",
+            "Give kakera to the main account automatically ($givek)",
+            description="Gives to the Main Account ID below once the kakera from $tu reaches the amount, "
+                        "and answers Y only when Mudae asks about that amount. Does nothing on the main account itself.",
+        )
+        self.add_number_field(
+            give_frame.content, "give_kakera_threshold", "Give kakera when it reaches", 45000,
+            description="Start a kakera give once this account has at least this much kakera.",
+        )
+        self.add_choice_field(
+            give_frame.content, "give_kakera_amount_mode", "Kakera to give", {
+                "everything": "All of it",
+                "amount": "Only the amount above",
+            },
+        )
+        self.add_number_field(
+            give_frame.content, "give_kakera_daily_cap", "Daily kakera give limit", 3,
+            description="Give kakera at most this many times per day.",
+        )
+        self.add_checkbox(
+            give_frame.content, "auto_give_spheres",
+            "Give spheres to the main account automatically ($givesp)",
+            description="After the sphere games are played, gives every sphere above the amount to keep, then answers Y. "
+                        "Off for an account that upgrades perk 10 itself.",
+        )
+        self.add_number_field(
+            give_frame.content, "sphere_give_interval_min", "Minutes between sphere gives", 30,
+            description="Give spheres at most once in this many minutes.",
+        )
+        self.add_number_field(
+            give_frame.content, "spheres_keep", "Spheres to keep", 0,
+            description="Keep this many spheres on this account and give the rest.",
+        )
+        self.add_checkbox(
+            give_frame.content, "auto_give_harem",
+            "Give the harem to the main account automatically ($give)",
+            description="Once the harem reaches the minimum, sends $give and every page to the Main Account ID; "
+                        "the main account answers Y itself, so it must run in this app too.",
+        )
+        self.add_choice_field(
+            give_frame.content, "harem_give_trigger", "Give the harem when it reaches", {
+                "pages": "A number of pages ($mm)",
+                "characters": "A number of characters ($mmi)",
+                "value": "A harem value ($mmrk)",
+            },
+        )
+        self.add_number_field(
+            give_frame.content, "harem_give_pages", "Minimum harem pages", 2,
+            description="Used when the harem give starts by pages.",
+        )
+        self.add_number_field(
+            give_frame.content, "harem_give_characters", "Minimum harem characters", 150,
+            description="Used when the harem give starts by characters.",
+        )
+        self.add_number_field(
+            give_frame.content, "harem_give_value", "Minimum harem value", 100000,
+            description="Used when the harem give starts by harem value.",
+        )
+        self.add_text_field(
+            give_frame.content, "harem_give_pages_text", "Pages to give (empty = all pages)",
+            description="Empty gives every page. 3 gives the first 3 pages; 1-3 or 2 4 5 gives those pages.",
+        )
+        self.add_number_field(
+            give_frame.content, "harem_keep_first_pages", "Keep the first pages", 0,
+            description="Never give the first N pages of the harem.",
+        )
+        self.add_number_field(
+            give_frame.content, "harem_check_hours", "Check the harem every N hours", 6,
+            description="The harem is also checked after each claim.",
+        )
+        self.add_number_field(
+            give_frame.content, "harem_give_daily_cap", "Daily harem give limit", 1,
+            description="Give the harem at most this many times per day.",
+        )
         self.add_checkbox(power_frame.content, "dk_power_management", "Smart Power Refill (Auto-use $dk when low on energy)")
         self.add_text_field(
             power_frame.content, "dk_schedule_time",
@@ -3085,7 +3374,15 @@ class PresetEditor:
         self.add_list_field(power_frame.content, "webhook_log_types", "Webhook Log Types (ERROR, WARN, CLAIM, KAKERA, INFO, CHECK, RESET, DEBUG or ALL)")
 
         # [NEW] Task 6: Main account ID for wishlist syncing
-        self.add_text_field(power_frame.content, "main_account_id", "Main Account ID (Alt accounts will auto-claim wishlist characters rolled by this account)")
+        self.add_text_field(
+            power_frame.content, "main_account_id",
+            "Main Account ID (Alt accounts will auto-claim wishlist characters rolled by this account)",
+            description="The Discord user ID of the main account. The other accounts of this profile also give "
+                        "kakera, spheres and harem pages to it when Give to the main account is on; "
+                        "the main account itself never gives. With several Account Tokens the first token is "
+                        "the main (as for main/alt claims): its alts give to it while it runs here, and this ID "
+                        "is used only when it does not run.",
+        )
 
         # [NEW] Task 7: Scheduled roll times
         sched_row = tk.Frame(power_frame.content, bg=BG_DARK)
@@ -3129,6 +3426,11 @@ class PresetEditor:
 
         self.create_flat_button(
             self.btn_frame, "⏹ Stop Bot", self.stop_bot,
+            bg_color=BG_PANEL, fg_color=TEXT_MAIN, hover_bg=BG_INPUT
+        ).pack(side=tk.LEFT, padx=(0, 10))
+
+        self.create_flat_button(
+            self.btn_frame, "📄 Logs", self.open_logs,
             bg_color=BG_PANEL, fg_color=TEXT_MAIN, hover_bg=BG_INPUT
         ).pack(side=tk.LEFT, padx=(0, 10))
 
@@ -3618,12 +3920,16 @@ class PresetEditor:
                     "humanization_inactivity_seconds", "reactive_snipe_delay",
                     "claim_interval", "roll_interval", "server_reset_minute", "auto_us_limit",
                     "auto_rolls_limit", "panic_roll_minutes", "max_dk_power", "auto_dk_min_power",
-                    "main_account_id", "webhook_url", "dk_schedule_time", "auto_divorce_max_kakera", "rt_min_kakera", "snipe_chat_delay_min", "snipe_chat_delay_max",
+                    "main_account_id", "webhook_url", "dk_schedule_time", "auto_divorce_max_kakera", "rt_min_kakera", "rt_valuable_roll_min_kakera", "claim_best_min_kakera", "snipe_chat_delay_min", "snipe_chat_delay_max",
                     "max_claim_rank", "max_like_rank", "hybrid_panic_instant_claim_min_kakera",
                     "hybrid_panic_instant_claim_max_rank", "oh_unknown_explore_clicks", "sphere_collect_any_last",
                     "perk10_min_spheres", "perk10_max_characters", "perk10_daily_cap", "perk10_amount",
+                    "give_kakera_threshold", "give_kakera_daily_cap", "sphere_give_interval_min", "spheres_keep",
+                    "harem_give_pages", "harem_give_characters", "harem_give_value", "harem_keep_first_pages",
+                    "harem_check_hours", "harem_give_daily_cap", "harem_give_pages_text",
                     "scrap_target_id", "slash_claim_target", "kl_amount", "kl_arlp_every", "scrap_amount",
-                    "loot_min_cooldown", "loot_max_cooldown", "slash_claim_limit", "slash_claim_window_minutes"]:
+                    "loot_min_cooldown", "loot_max_cooldown", "slash_claim_limit", "slash_claim_window_minutes",
+                    "side_rolls_max_per_reset"]:
             if key in self.widgets:
                 widget = self.widgets[key]
                 if isinstance(widget, (ttk.Entry, tk.Entry)):
@@ -3643,9 +3949,19 @@ class PresetEditor:
             self.widgets["loot_mode"].set(data.get("loot_mode", "off"))
         if "key_limit_pause_scope" in self.widgets:
             self.widgets["key_limit_pause_scope"].set(normalize_scope(data.get("key_limit_pause_scope")))
+        for key in ("give_kakera_amount_mode", "harem_give_trigger"):
+            if key in self.widgets:
+                self.widgets[key].set(data.get(key, DEFAULTS[key]))
+        if "claim_best_when" in self.widgets:
+            best_when = data.get("claim_best_when")
+            self.widgets["claim_best_when"].set(best_when if best_when in ("last round", "every round") else DEFAULTS["claim_best_when"])
+        if "main_claims_alt_rolls_mode" in self.widgets:
+            self.widgets["main_claims_alt_rolls_mode"].set(
+                normalize_alt_roll_claim_mode(data.get("main_claims_alt_rolls_mode")))
 
         # Populate boolean fields
-        for key in ["rolling", "use_slash_rolls", "pause_on_key_limit", "fast_setup", "auto_perk10", "snipe_mode", "snipe_ignore_min_kakera_reset",
+        for key in ["rolling", "use_slash_rolls", "pause_on_key_limit", "fast_setup", "auto_perk10",
+                    "auto_give_kakera", "auto_give_spheres", "auto_give_harem", "main_claims_alt_rolls", "alts_claim_main_rolls", "snipe_mode", "snipe_ignore_min_kakera_reset",
                     "series_snipe_mode", "series_snipe_only_self_rolls", "kakera_snipe_mode", "kakera_reaction_snipe_mode",
                     "reactive_snipe_on_own_rolls", "key_mode", "only_chaos", "perk_eight_only", "shop_perk_7_only",
                     "auto_free_claim",
@@ -3655,10 +3971,13 @@ class PresetEditor:
                     "bulk_us_enabled",
                     "auto_rolls_enabled", "auto_rolls_in_key_mode", "auto_rolls_only_claim_hour",
                     "autostart", "debug_mode", "auto_mk_enabled", "auto_mk_full_power_only", "lurker_mode", "lurker_final_round_only",
-                    "auto_rt_enabled", "auto_rt_after_claim", "mk_only", "auto_dk_enabled",
+                    "claim_best_when_nothing_qualifies",
+                    "auto_rt_enabled", "auto_rt_after_claim", "rt_valuable_roll_enabled", "mk_only", "auto_dk_enabled",
                     "enable_snipe_chat_reactions", "enable_kakera_snipe_chat_reactions", "op_perk_5_only", "farm_character_enabled", "farm_forcedivorce_before_roll", "farm_forcedivorce_after_claim", "farm_forcedivorce_after_other_claim",
                     "auto_divorce_enabled", "auto_divorce_protect_wishes", "mk_bypass_power_check", "auto_p_enabled", "auto_oh_enabled", "oh_use_individually", "hourly_tu_refresh", "auto_oc_enabled", "oc_collect_after_red", "auto_oq_enabled", "auto_ot_enabled", "sphere_games_daily_only",
-                    "enable_hybrid_panic_claim", "immediate_kakera_click", "collect_purple_kakera", "wish_starwish_kakera_only"]:
+                    "enable_hybrid_panic_claim", "immediate_kakera_click", "collect_purple_kakera", "wish_starwish_kakera_only",
+                    "side_rolls_for_main", "side_claim_leftovers",
+                    "main_rolls_while_alt_can_claim", "accounts_share_kakera_reacts"]:
             if key in self.widgets:
                 var = self.widgets[key]
                 if isinstance(var, tk.BooleanVar):
@@ -3893,7 +4212,8 @@ class PresetEditor:
 
         # Collect text fields
         # [NEW] Include main_account_id and farm_character in text fields collection
-        for key in ["prefix", "mudae_prefix", "channel_id", "command_channel_id", "forcedivorce_channel_id", "roll_command", "main_account_id", "webhook_url", "scrap_target_id", "slash_claim_target", "dk_schedule_time"]:
+        for key in ["prefix", "mudae_prefix", "channel_id", "command_channel_id", "forcedivorce_channel_id", "roll_command", "main_account_id", "webhook_url", "scrap_target_id", "slash_claim_target", "dk_schedule_time",
+                    "harem_give_pages_text"]:
             if key in self.widgets:
                 value = self.widgets[key].get().strip()
                 # Special handling for channel_id
@@ -3913,17 +4233,24 @@ class PresetEditor:
                     "humanization_inactivity_seconds", "reactive_snipe_delay",
                     "claim_interval", "roll_interval", "auto_us_limit",
                     "auto_rolls_limit", "panic_roll_minutes", "max_dk_power", "auto_dk_min_power",
-                    "auto_divorce_max_kakera", "rt_min_kakera", "snipe_chat_delay_min", "snipe_chat_delay_max", "max_claim_rank", "max_like_rank",
+                    "auto_divorce_max_kakera", "rt_min_kakera", "rt_valuable_roll_min_kakera", "claim_best_min_kakera", "snipe_chat_delay_min", "snipe_chat_delay_max", "max_claim_rank", "max_like_rank",
                     "hybrid_panic_instant_claim_min_kakera", "hybrid_panic_instant_claim_max_rank",
                     "oh_unknown_explore_clicks", "sphere_collect_any_last", "kl_amount", "kl_arlp_every", "scrap_amount",
                     "perk10_min_spheres", "perk10_max_characters", "perk10_daily_cap", "perk10_amount",
-                    "loot_min_cooldown", "loot_max_cooldown", "slash_claim_limit", "slash_claim_window_minutes"]
+                    "give_kakera_threshold", "give_kakera_daily_cap", "sphere_give_interval_min", "spheres_keep",
+                    "harem_give_pages", "harem_give_characters", "harem_give_value", "harem_keep_first_pages",
+                    "harem_check_hours", "harem_give_daily_cap",
+                    "loot_min_cooldown", "loot_max_cooldown", "slash_claim_limit", "slash_claim_window_minutes",
+                    "side_rolls_max_per_reset"]
         for key in numeric_keys:
             if key in self.widgets:
                 value = self.widgets[key].get().strip()
                 if value:
                     try:
-                        if key in {"perk10_min_spheres", "perk10_max_characters", "perk10_daily_cap", "perk10_amount"}:
+                        if key in {"perk10_min_spheres", "perk10_max_characters", "perk10_daily_cap", "perk10_amount",
+                                   "give_kakera_threshold", "give_kakera_daily_cap", "sphere_give_interval_min",
+                                   "spheres_keep", "harem_give_pages", "harem_give_characters", "harem_give_value",
+                                   "harem_keep_first_pages", "harem_check_hours", "harem_give_daily_cap"}:
                             data[key] = int(value.replace(",", ""))
                             continue
                         if key in {"kl_amount", "kl_arlp_every", "scrap_amount", "slash_claim_limit", "slash_claim_window_minutes"}:
@@ -3934,9 +4261,9 @@ class PresetEditor:
                                    "humanization_window_minutes", "humanization_inactivity_seconds",
                                    "claim_interval", "roll_interval", "auto_us_limit",
                                    "auto_rolls_limit", "panic_roll_minutes", "max_dk_power", "auto_dk_min_power",
-                                   "auto_divorce_max_kakera", "rt_min_kakera", "max_claim_rank", "max_like_rank",
+                                   "auto_divorce_max_kakera", "rt_min_kakera", "rt_valuable_roll_min_kakera", "claim_best_min_kakera", "max_claim_rank", "max_like_rank",
                                    "hybrid_panic_instant_claim_min_kakera", "hybrid_panic_instant_claim_max_rank",
-                                   "oh_unknown_explore_clicks", "sphere_collect_any_last"]:
+                                   "oh_unknown_explore_clicks", "sphere_collect_any_last", "side_rolls_max_per_reset"]:
                             data[key] = int(float(value))
                         else:
                             data[key] = float(value)
@@ -3990,9 +4317,17 @@ class PresetEditor:
             data["loot_mode"] = self.widgets["loot_mode"].get()
         if "key_limit_pause_scope" in self.widgets:
             data["key_limit_pause_scope"] = self.widgets["key_limit_pause_scope"].get()
+        for key in ("give_kakera_amount_mode", "harem_give_trigger"):
+            if key in self.widgets:
+                data[key] = self.widgets[key].get()
+        if "claim_best_when" in self.widgets:
+            data["claim_best_when"] = self.widgets["claim_best_when"].get()
+        if "main_claims_alt_rolls_mode" in self.widgets:
+            data["main_claims_alt_rolls_mode"] = self.widgets["main_claims_alt_rolls_mode"].get()
 
         # Collect boolean fields
-        for key in ["rolling", "use_slash_rolls", "pause_on_key_limit", "fast_setup", "auto_perk10", "snipe_mode", "snipe_ignore_min_kakera_reset",
+        for key in ["rolling", "use_slash_rolls", "pause_on_key_limit", "fast_setup", "auto_perk10",
+                    "auto_give_kakera", "auto_give_spheres", "auto_give_harem", "main_claims_alt_rolls", "alts_claim_main_rolls", "snipe_mode", "snipe_ignore_min_kakera_reset",
                     "series_snipe_mode", "series_snipe_only_self_rolls", "kakera_snipe_mode", "kakera_reaction_snipe_mode",
                     "reactive_snipe_on_own_rolls", "key_mode", "only_chaos", "perk_eight_only", "shop_perk_7_only",
                     "auto_free_claim",
@@ -4002,10 +4337,13 @@ class PresetEditor:
                     "bulk_us_enabled",
                     "auto_rolls_enabled", "auto_rolls_in_key_mode", "auto_rolls_only_claim_hour",
                     "autostart", "debug_mode", "auto_mk_enabled", "auto_mk_full_power_only", "lurker_mode", "lurker_final_round_only",
-                    "auto_rt_enabled", "auto_rt_after_claim", "mk_only", "auto_dk_enabled",
+                    "claim_best_when_nothing_qualifies",
+                    "auto_rt_enabled", "auto_rt_after_claim", "rt_valuable_roll_enabled", "mk_only", "auto_dk_enabled",
                     "enable_snipe_chat_reactions", "enable_kakera_snipe_chat_reactions", "op_perk_5_only", "farm_character_enabled", "farm_forcedivorce_before_roll", "farm_forcedivorce_after_claim", "farm_forcedivorce_after_other_claim",
                     "auto_divorce_enabled", "auto_divorce_protect_wishes", "mk_bypass_power_check", "auto_p_enabled", "auto_oh_enabled", "oh_use_individually", "hourly_tu_refresh", "auto_oc_enabled", "oc_collect_after_red", "auto_oq_enabled", "auto_ot_enabled", "sphere_games_daily_only",
-                    "enable_hybrid_panic_claim", "immediate_kakera_click", "collect_purple_kakera", "wish_starwish_kakera_only"]:
+                    "enable_hybrid_panic_claim", "immediate_kakera_click", "collect_purple_kakera", "wish_starwish_kakera_only",
+                    "side_rolls_for_main", "side_claim_leftovers",
+                    "main_rolls_while_alt_can_claim", "accounts_share_kakera_reacts"]:
             if key in self.widgets:
                 data[key] = self.widgets[key].get()
 
@@ -4409,6 +4747,9 @@ class PresetEditor:
             self.run_status_label.configure(text=f"Stopped: {preset_name} (exit {exit_code})", fg=COLOR_DANGER)
         if exit_code != 0:
             messagebox.showerror("Bot Stopped", f"'{preset_name}' exited with code {exit_code}. Check the logs folder for details.")
+
+    def open_logs(self):
+        LogViewerDialog(self.root, os.path.join(get_base_path(), bot_logs.LOGS_FOLDER_NAME))
 
     def stop_bot(self):
         if not self.current_preset:

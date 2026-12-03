@@ -1,0 +1,6 @@
+{
+  "name": "mudaremote-ui",
+  "private": true,
+  "type": "module",
+  "description": "Dependency-free web UI (no build step). Tools under ui/tools are .cjs."
+}

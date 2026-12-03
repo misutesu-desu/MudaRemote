@@ -1016,7 +1016,35 @@ def _monitor_workers(session_id):
         time.sleep(0.2)
 
 
-def _start_profile_workers(mudae_bot, profile_names, start_index):
+def _thread_account_index(thread, position):
+    """The account index a worker was started for (its place in the list for older workers)."""
+    value = getattr(thread, "_muda_account_index", None)
+    return value if isinstance(value, int) and not isinstance(value, bool) else position
+
+
+def _running_accounts_locked(name):
+    """Account indexes (1 = the main) of a profile whose workers are alive."""
+    return {_thread_account_index(thread, position)
+            for position, thread in enumerate(_profile_threads.get(name, []), 1)}
+
+
+def _wanted_accounts(raw):
+    """``_run_accounts`` of a start request -> a set of account indexes, or None (= every account)."""
+    if raw is None:
+        return None
+    out = set()
+    for value in raw if isinstance(raw, (list, tuple)) else ():
+        try:
+            if int(value) >= 1:
+                out.add(int(value))
+        except (TypeError, ValueError):
+            continue
+    return out
+
+
+def _start_profile_workers(mudae_bot, profile_names, start_index, only=None):
+    """Start the account workers of ``profile_names``; ``only`` maps a name to the account
+    indexes to start (absent or None = every account of it)."""
     started = {}
     account_index = int(start_index)
     for profile_name in profile_names:
@@ -1025,10 +1053,18 @@ def _start_profile_workers(mudae_bot, profile_names, start_index):
             mudae_bot.presets,
             start_index=account_index,
         )
+        chosen = (only or {}).get(profile_name)
         workers = []
         for account_name, account_data in prepared:
+            index = int(account_data.get("_account_index", 1) or 1)
+            if chosen is not None and index not in chosen:
+                continue
             worker = mudae_bot.start_preset_thread(account_name, account_data)
             if worker is not None:
+                try:
+                    worker._muda_account_index = index
+                except AttributeError:
+                    pass
                 workers.append(worker)
                 account_index += 1
         if workers:
@@ -1043,18 +1079,24 @@ def _status_payload(status, added_profiles=None):
         "added_profiles": list(added_profiles or []),
         "active_profiles": list(_profile_threads.keys()),
         "account_count": len(_threads),
+        # Which accounts of each profile run (the service keeps it for a sticky restart).
+        "profile_accounts": {name: sorted(_running_accounts_locked(name)) for name in _profile_threads},
     }, ensure_ascii=False)
 
 
 def start(profiles_json, tokens_json, files_dir):
     """Start new profiles inside one supervised Android runtime session.
 
-    Repeated calls are additive and idempotent: already-active profiles stay
-    connected, while newly requested profiles receive their own account
-    workers. This avoids overlapping CLI generations and needless reconnects.
+    Repeated calls are additive and idempotent: already-active accounts stay
+    connected, while newly requested profiles (or accounts) receive their own
+    account workers. This avoids overlapping CLI generations and needless reconnects.
+    A profile may carry ``_run_accounts`` (per-account Run on Home): only those
+    accounts are started; without it every account of the profile is.
     """
     global _running, _stopping, _runtime_thread, _runtime_module, _active_generation_dir
     profiles, tokens = _parse_launch_payload(profiles_json, tokens_json)
+    wanted = {name: _wanted_accounts(data.pop("_run_accounts", None)) if isinstance(data, dict) else None
+              for name, data in profiles.items()}
     if not profiles:
         raise ValueError("No profiles were supplied.")
 
@@ -1082,10 +1124,20 @@ def start(profiles_json, tokens_json, files_dir):
             session_id = _tee_session
             mudae_bot = _runtime_module
 
-        requested_names = list(profiles.keys())
-        new_names = [name for name in requested_names if name not in _profile_threads]
-        if not new_names:
+        to_start = {}
+        for name in profiles:
+            if name not in _profile_threads:
+                to_start[name] = wanted[name]
+                continue
+            # An active profile: start only its accounts that do not run yet.
+            total = len(_decode_token_value(tokens.get(name))) if name in tokens else 0
+            want = wanted[name] if wanted[name] is not None else set(range(1, total + 1))
+            missing = set(want) - _running_accounts_locked(name)
+            if missing:
+                to_start[name] = missing
+        if not to_start:
             return _status_payload("already-active")
+        new_names = list(to_start)
 
         for name in new_names:
             _active_profiles[name] = profiles[name]
@@ -1097,11 +1149,11 @@ def start(profiles_json, tokens_json, files_dir):
         _stage_runtime(_active_profiles, _active_tokens)
         _inject_runtime_presets(mudae_bot, str(files_dir), _active_tokens)
         start_index = _worker_count_locked()
-        started = _start_profile_workers(mudae_bot, new_names, start_index)
+        started = _start_profile_workers(mudae_bot, new_names, start_index, only=to_start)
         for name, workers in started.items():
-            _profile_threads[name] = workers
+            _profile_threads.setdefault(name, []).extend(workers)
 
-        skipped = [name for name in new_names if name not in started]
+        skipped = [name for name in new_names if name not in started and name not in _profile_threads]
         for name in skipped:
             _active_profiles.pop(name, None)
             _active_tokens.pop(name, None)
@@ -1249,3 +1301,250 @@ def stop(timeout_seconds=12.0):
             "active_profiles": [],
             "account_count": 0,
         }, ensure_ascii=False)
+
+
+def _account_stop_note(stopped, still_running):
+    try:
+        from mudae_core.account_roles import account_run_note
+    except (ImportError, AttributeError):
+        return None
+    try:
+        return account_run_note(stopped, still_running)
+    except Exception:
+        return None
+
+
+def stop_profiles(names_json, timeout_seconds=12.0):
+    """Stop some profiles, or some accounts of a profile, and keep the rest running.
+
+    Entries: a profile name (per-profile Stop) or ``{"name": …, "accounts": [indexes]}``
+    (per-account Stop on Home; 1 = the main). Stopping every running account of a
+    profile is that profile's Stop, and stopping everything is the same as ``stop``.
+    Answers the usual status payload: ``stopped`` (the named ones are gone), ``stopping``
+    (some of their workers still exit), or ``unsupported`` (an older downloaded engine
+    without this kind of stop; nothing is touched).
+    """
+    names, account_stops = [], {}
+    try:
+        entries = json.loads(str(names_json))
+    except (TypeError, ValueError):
+        entries = []
+    for entry in entries if isinstance(entries, list) else []:
+        if isinstance(entry, dict):
+            name = str(entry.get("name") or "")
+            indexes = _wanted_accounts(entry.get("accounts")) or set()
+            if name and indexes:
+                account_stops.setdefault(name, set()).update(indexes)
+        elif isinstance(entry, str) and entry:
+            names.append(entry)
+    timeout_seconds = max(0.0, float(timeout_seconds))
+    notes = []
+    with _lock:
+        _prune_dead_workers_locked()
+        accounts = {}
+        for name, indexes in account_stops.items():
+            running = _running_accounts_locked(name)
+            chosen = indexes & running
+            if not chosen:
+                continue
+            if running <= chosen:
+                names.append(name)
+            else:
+                accounts[name] = chosen
+        wanted = [name for name in dict.fromkeys(names) if name in _profile_threads]
+        accounts = {name: chosen for name, chosen in accounts.items() if name not in wanted}
+        if not wanted and not accounts:
+            return _status_payload("stopped")
+        full = _stopping or (set(wanted) >= set(_profile_threads) and not accounts)
+        mudae_bot = _runtime_module
+        workers = [thread for name in wanted for thread in _profile_threads.get(name, [])]
+        workers += [thread for name, chosen in accounts.items()
+                    for position, thread in enumerate(_profile_threads.get(name, []), 1)
+                    if _thread_account_index(thread, position) in chosen]
+        notes = [(name, _account_stop_note(chosen, sorted(_running_accounts_locked(name) - chosen)))
+                 for name, chosen in accounts.items()]
+    if full:
+        return stop(timeout_seconds)
+    stopper = getattr(mudae_bot, "stop_mobile_presets", None)
+    account_stopper = getattr(mudae_bot, "stop_mobile_accounts", None)
+    if (wanted and not callable(stopper)) or (accounts and not callable(account_stopper)):
+        _log("This engine version cannot stop one {}; use Stop all.".format(
+            "account" if accounts and callable(stopper) else "profile"), "ANDROID", "WARN")
+        with _lock:
+            return _status_payload("unsupported")
+    deadline = time.monotonic() + timeout_seconds
+    if wanted:
+        try:
+            stopper(wanted, min(8.0, timeout_seconds))
+        except Exception as exc:
+            _log("Stopping {} failed: {}".format(", ".join(wanted), exc), "ANDROID", "ERROR")
+    for name, chosen in accounts.items():
+        try:
+            account_stopper(name, sorted(chosen), min(8.0, timeout_seconds))
+        except Exception as exc:
+            _log("Stopping accounts of {} failed: {}".format(name, exc), "ANDROID", "ERROR")
+    for name, note in notes:
+        if note:
+            _log(note, name, "INFO")
+    for worker in workers:
+        remaining = max(0.0, deadline - time.monotonic())
+        if remaining <= 0:
+            break
+        worker.join(remaining)
+    with _lock:
+        _prune_dead_workers_locked()
+        still = [name for name in wanted if name in _profile_threads]
+        for name in wanted:
+            if name not in still:
+                _active_profiles.pop(name, None)
+                _active_tokens.pop(name, None)
+        waiting = [name for name, chosen in accounts.items() if chosen & _running_accounts_locked(name)]
+        parts = []
+        if wanted:
+            parts.append("{} profile(s)".format(len(wanted) - len(still)))
+        if accounts:
+            parts.append("{} account(s)".format(sum(len(c) for c in accounts.values())))
+        _log("Stopped {}{}.".format(
+            " and ".join(parts), "; still waiting for " + ", ".join(still + waiting) if still or waiting else ""),
+            "ANDROID", "INFO")
+        return _status_payload("stopping" if still or waiting else "stopped")
+
+
+def check_app_update(files_dir, timeout_seconds=8.0, channel=None):
+    """The APK offer of the update manifest, WITHOUT applying an engine update.
+
+    The new interface's «Check now» for the app uses this; the engine has its own check
+    (``check_and_apply_update``). Answers ``{"status": "ok", "apk_update": {...} or null}``
+    or ``{"status": "error", "error": ...}``. The app compares ``version_code`` itself.
+    """
+    with _lock:
+        _configure_storage(files_dir)
+        channel = channel or get_update_channel(files_dir)
+    try:
+        manifest = _download_manifest(timeout_seconds=float(timeout_seconds), channel=channel)
+    except Exception as exc:
+        return json.dumps({"status": "error", "error": str(exc) or exc.__class__.__name__}, ensure_ascii=False)
+    if not isinstance(manifest, dict):
+        return json.dumps({"status": "error", "error": "Invalid update manifest."}, ensure_ascii=False)
+    apk_version = manifest.get("apk_version")
+    apk_url = manifest.get("apk_url") or manifest.get("apk_download_url")
+    apk_update = None
+    if apk_version and apk_url and _apk_download_available(str(apk_url)):
+        apk_update = {"version": str(apk_version), "url": str(apk_url),
+                      "version_code": manifest.get("apk_version_code"),
+                      "notes": str(manifest.get("changelog") or "")[:4000]
+                      if isinstance(manifest.get("changelog"), str) else ""}
+    return json.dumps({"status": "ok", "apk_update": apk_update}, ensure_ascii=False)
+
+
+# ---------------------------------------------------------------- the new interface (WebView host glue)
+# WebUiActivity hands a Kotlin object (UiHost) to ui_init; the page's requests then go
+# through ui_call and its events through ui_poll. The pure contract lives in
+# mudae_core.ui_bridge; profiles and tokens stay in the same vault the classic screen uses.
+
+_ui = None
+
+
+class _VaultStore:
+    """Profiles and tokens in the Android Keystore vault (the classic screen's keys "profiles" and "tokens")."""
+
+    def __init__(self, host):
+        self.host = host
+
+    def load(self):
+        from collections import OrderedDict
+        raw_profiles = self.host.readVault("profiles")
+        raw_tokens = self.host.readVault("tokens")
+        profiles = json.loads(str(raw_profiles), object_pairs_hook=OrderedDict) if raw_profiles else OrderedDict()
+        tokens = json.loads(str(raw_tokens)) if raw_tokens else {}
+        if not isinstance(profiles, dict) or not isinstance(tokens, dict):
+            raise ValueError("vault content is not an object")
+        return profiles, tokens
+
+    def save(self, profiles, tokens):
+        self.host.writeVault("profiles", json.dumps(profiles, ensure_ascii=False))
+        self.host.writeVault("tokens", json.dumps(tokens, ensure_ascii=False))
+
+
+class _ServiceRuntime:
+    """Start/stop go through the foreground service (Kotlin); state is read from this module."""
+
+    def __init__(self, host):
+        self.host = host
+
+    def start(self, profiles, tokens):
+        self.host.startRuntime(json.dumps(profiles, ensure_ascii=False), json.dumps(tokens, ensure_ascii=False))
+
+    def stop(self, names):
+        if names is None:
+            self.host.stopRuntime()
+        else:
+            self.host.stopProfiles(json.dumps(list(names), ensure_ascii=False))
+
+    def stop_accounts(self, name, indexes):
+        # Same service path as a profile Stop; an entry with "accounts" stops only those.
+        self.host.stopProfiles(json.dumps([{"name": name, "accounts": sorted(int(i) for i in indexes)}],
+                                          ensure_ascii=False))
+
+    def apply_live(self, name, data, tokens):
+        return bool(self.host.applyLive(name, json.dumps(data, ensure_ascii=False), json.dumps(list(tokens))))
+
+    def snapshot(self):
+        with _lock:
+            _prune_dead_workers_locked()
+            active = {name: len(workers) for name, workers in _profile_threads.items()} if _running else {}
+            accounts = {name: sorted(_running_accounts_locked(name)) for name in active}
+        try:
+            service = str(self.host.serviceState())
+        except Exception:
+            service = "RUNNING" if active else "STOPPED"
+        return {"service": service, "active": active, "accounts": accounts}
+
+
+def ui_init(host, schema_json, files_dir, app_version="", extra_capabilities_json="[]"):
+    """Create the page bridge once per Activity. Returns the hello payload as JSON."""
+    global _ui
+    from mudae_core.ui_bridge import UiBridge
+    files_dir = str(files_dir)
+    try:
+        schema = json.loads(str(schema_json or "{}"))
+    except ValueError:
+        schema = {}
+    try:
+        extra = [str(x) for x in json.loads(str(extra_capabilities_json or "[]"))]
+    except ValueError:
+        extra = []
+    _ui = UiBridge(
+        _VaultStore(host),
+        _ServiceRuntime(host),
+        schema=schema,
+        platform="android",
+        app_version=str(app_version or ""),
+        engine_version=get_installed_version(files_dir),
+        logs_path=os.path.join(files_dir, "mudaremote_android.log"),
+        state_dir=files_dir,
+        extra_capabilities=extra,
+    )
+    return json.dumps(_ui.handle("hello", {}), ensure_ascii=False)
+
+
+def ui_call(request_json):
+    """One page request (JSON text) -> the reply (JSON text). Never raises."""
+    if _ui is None:
+        try:
+            request_id = json.loads(str(request_json)).get("id")
+        except Exception:
+            request_id = None
+        return json.dumps({"v": 1, "id": request_id, "ok": False,
+                           "error": {"code": "unavailable", "message": "The bridge is not ready."}})
+    return _ui.call(str(request_json))
+
+
+def ui_poll():
+    """Events for the page since the last poll, as a JSON array text."""
+    if _ui is None:
+        return "[]"
+    try:
+        return _ui.poll_json()
+    except Exception:
+        return "[]"

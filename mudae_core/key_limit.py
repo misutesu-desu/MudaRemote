@@ -9,7 +9,13 @@
 
 Claims, snipes and kakera clicks on other people's rolls never waited for the
 key limit, in either scope.
+
+A pause belongs to one client. Each pause gets a generation number, so the
+timer of an earlier pause cannot end a later one, and turning the switch off
+ends a running pause at once.
 """
+
+import datetime
 
 SCOPE_EVERYTHING = "everything"
 SCOPE_ROLLS_ONLY = "rolls only"
@@ -41,7 +47,46 @@ def key_limit_blocks(client, area=AREA_OTHER):
     return normalize_scope(getattr(client, "key_limit_pause_scope", DEFAULT_SCOPE)) == SCOPE_EVERYTHING
 
 
-def key_limit_pause_line(scope):
-    if normalize_scope(scope) == SCOPE_ROLLS_ONLY:
-        return "Key Limit Hit. Pausing rolls for 1h; $tu, $daily, $dk and sphere games go on."
-    return "Key Limit Hit. Pausing 1h."
+def _clock_text(moment):
+    if moment is None:
+        return ""
+    try:
+        local = moment.astimezone() if moment.tzinfo is not None else moment
+    except (ValueError, OverflowError, OSError):
+        local = moment
+    return local.strftime("%H:%M")
+
+
+def key_limit_pause_line(scope, account=None, resume_at=None):
+    rolls_only = normalize_scope(scope) == SCOPE_ROLLS_ONLY
+    if account is None and resume_at is None:
+        if rolls_only:
+            return "Key Limit Hit. Pausing rolls for 1h; $tu, $daily, $dk and sphere games go on."
+        return "Key Limit Hit. Pausing 1h."
+    where = " on {}".format(account) if account else ""
+    until = ", resuming about {}".format(_clock_text(resume_at)) if resume_at is not None else ""
+    what = "rolls for 1h" if rolls_only else "1h"
+    rest = "; $tu, $daily, $dk and sphere games go on" if rolls_only else ""
+    return 'Key Limit Hit{}. Pausing {}{}{}. Turn off "Pause on Key Limit" to resume now.'.format(
+        where, what, until, rest)
+
+
+def start_key_limit_pause(client, seconds, now=None, account=None):
+    """Mark this client paused for ``seconds``; return (generation, line to log)."""
+    now = now or datetime.datetime.now(datetime.timezone.utc)
+    client.key_limit_generation = int(getattr(client, "key_limit_generation", 0)) + 1
+    client.key_limit_hit = True
+    client.key_limit_resume_at = now + datetime.timedelta(seconds=max(0.0, float(seconds)))
+    line = key_limit_pause_line(getattr(client, "key_limit_pause_scope", DEFAULT_SCOPE), account, client.key_limit_resume_at)
+    return client.key_limit_generation, line
+
+
+def end_key_limit_pause(client, generation=None):
+    """End the running pause. A timer passes its own generation: a stale one changes nothing."""
+    if not getattr(client, "key_limit_hit", False):
+        return False
+    if generation is not None and generation != getattr(client, "key_limit_generation", 0):
+        return False
+    client.key_limit_hit = False
+    client.key_limit_resume_at = None
+    return True

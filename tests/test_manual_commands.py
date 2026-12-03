@@ -47,6 +47,22 @@ class CommandTests(unittest.TestCase):
         self.assertEqual(mc.mentioned_ids("$givek <@123> <@!456> 5"), ["123", "456"])
 
 
+class MarriageTests(unittest.TestCase):
+    def test_parse_marriage(self):
+        cases = {
+            "**Maliss** and **Satella** are now married!": ("Maliss", "Satella"),
+            "> **Maliss** and **Yoruichi Shihoin** are now married! <3": ("Maliss", "Yoruichi Shihoin"),
+            "Roll result\n**Maliss** and **Satella** are now married!": ("Maliss", "Satella"),
+            "**Satella** is now married to **Maliss**": None,
+            "$tu": None,
+            "": None,
+            None: None,
+        }
+        for text, expected in cases.items():
+            with self.subTest(text=text):
+                self.assertEqual(mc.parse_marriage(text), expected)
+
+
 class LedgerTests(unittest.TestCase):
     def setUp(self):
         self.clock = Clock()
@@ -256,6 +272,77 @@ class ManualCommandsBotTests(unittest.IsolatedAsyncioTestCase):
             self.tu_reply(), channel=self.roll_channel, author_id=mudae_bot.TARGET_BOT_ID, message_id=9105,
         )
         self.assertIsNone(self.bot._manual_tu_snapshot)
+
+    async def claim_message(self, owner, **extra):
+        self.bot.claim_right_available = True
+        for name, value in extra.items():
+            setattr(self.bot, name, value)
+        await self.receive(
+            f"**{owner}** and **Satella** are now married!",
+            author_id=mudae_bot.TARGET_BOT_ID, message_id=9201,
+        )
+
+    async def test_claim_made_by_hand_marks_the_claim_used(self):
+        await self.claim_message(self.bot.user.name)
+        self.assertFalse(self.bot.claim_right_available)
+        self.log.assert_any_call(
+            "saw your claim of Satella - claim marked used", self.bot.preset_name, "INFO", self.bot,
+        )
+
+    async def test_claim_of_someone_else_is_ignored(self):
+        await self.claim_message("Someone Else")
+        self.assertTrue(self.bot.claim_right_available)
+
+    async def test_claim_while_the_app_claims_is_ignored(self):
+        await self.claim_message(self.bot.user.name, is_claiming=True)
+        self.assertTrue(self.bot.claim_right_available)
+        await self.claim_message(self.bot.user.name, is_claiming=False, pending_claim={"character": "Satella"})
+        self.assertTrue(self.bot.claim_right_available)
+        self.bot.pending_claim = None
+
+    async def test_claim_in_a_server_the_bot_does_not_use_is_ignored(self):
+        # Same rule as the hand-sent $tu: only the server the bot plays in counts.
+        self.bot.claim_right_available = True
+        elsewhere = _Channel(4444, lambda: self.bot)
+        await self.receive(
+            f"**{self.bot.user.name}** and **Satella** are now married!",
+            channel=elsewhere, author_id=mudae_bot.TARGET_BOT_ID, message_id=9203,
+        )
+        self.assertTrue(self.bot.claim_right_available)
+
+    async def test_claim_already_known_to_be_used_logs_nothing(self):
+        self.bot.claim_right_available = False
+        await self.receive(
+            f"**{self.bot.user.name}** and **Satella** are now married!",
+            author_id=mudae_bot.TARGET_BOT_ID, message_id=9202,
+        )
+        self.assertFalse(any("claim marked used" in str(call) for call in self.log.call_args_list))
+
+    def best_roll_board(self):
+        cells = dict(zip(self.bot._runtime_note_best_roll.__code__.co_freevars,
+                         self.bot._runtime_note_best_roll.__closure__))
+        return cells["best_roll_board"].cell_contents
+
+    async def test_hand_claim_stands_an_open_best_roll_round_down(self):
+        # contrib-manual-claim x contrib-best-roll: a claim made by hand ends the round like a bot claim.
+        from mudae_core import best_roll_claim as brc
+        board = self.best_roll_board()
+        board.add(self.bot.preset_name, brc.Candidate(9301, "Rem", 170, self.roll_channel.id, 0.0))
+        self.assertTrue(board.is_open(self.bot.preset_name))
+        await self.claim_message(self.bot.user.name)
+        with board._lock:
+            self.assertEqual(board._rounds[self.bot.preset_name].qualified, "you claimed Satella by hand")
+        decision = board.step(self.bot.preset_name, 1.0, rolling=False, policy_allows=True)
+        self.assertNotEqual(decision.kind, "claim")
+        self.assertFalse(self.bot.claim_right_available)
+
+    async def test_hand_claim_of_someone_else_leaves_the_round(self):
+        from mudae_core import best_roll_claim as brc
+        board = self.best_roll_board()
+        board.add(self.bot.preset_name, brc.Candidate(9302, "Rem", 170, self.roll_channel.id, 0.0))
+        await self.claim_message("Someone Else")
+        with board._lock:
+            self.assertFalse(board._rounds[self.bot.preset_name].qualified)
 
     def slash_tu(self):
         return SimpleNamespace(name="tu", user=SimpleNamespace(id=self.bot.user.id))

@@ -2,3 +2,4 @@ discord.py-self>=2.0.0,<3
 inquirer>=3.1,<4
 keyring>=24,<25
 requests>=2.31,<3
+pywebview>=6.2,<7; sys_platform == "win32" or sys_platform == "darwin"
