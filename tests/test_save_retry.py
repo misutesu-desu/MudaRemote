@@ -132,7 +132,7 @@ class SaveRetryTest(unittest.TestCase):
         calls = []
 
         def replace(source, destination):
-            calls.append(os.access(destination, os.W_OK) or os.geteuid() == 0)
+            calls.append(destination)
             if len(calls) == 1:
                 raise locked(5)
             return real(source, destination)
@@ -212,6 +212,50 @@ class SaveRetryTest(unittest.TestCase):
         with mock.patch.object(config.json, "load", load):
             self.assertEqual(read_json_file(self.target), {"Demo": {"ok": True}})
         self.assertEqual(len(calls), 2)
+
+    def test_missing_destination_that_is_refused_raises_and_never_falls_back(self):
+        # The folder refuses the file (destination does not exist): not "in use", so nothing is written in place.
+        for error, calls in ((PermissionError(13, "denied"), 1), (locked(5), 10)):
+            replace = mock.Mock(side_effect=error)
+            with mock.patch.object(config.os, "replace", replace):
+                with self.assertRaises(PermissionError):
+                    atomic_write_json(self.target, {"a": 1})
+            self.assertEqual(replace.call_count, calls)
+            self.assertFalse(os.path.exists(self.target))
+            self.assertEqual(os.listdir(self.folder.name), [])
+
+    def test_existing_destination_in_use_falls_back_only_for_sharing_errors(self):
+        atomic_write_json(self.target, {"Demo": {"old": True}})
+        with mock.patch.object(config.os, "replace", FlakyReplace(10 ** 6)):
+            atomic_write_json(self.target, {"Demo": {"new": True}})
+        self.assertEqual(self.read(), {"Demo": {"new": True}})
+        # A plain errno-13 without a winerror is a sharing error only on Windows.
+        plain = PermissionError(13, "denied")
+        with mock.patch.object(config.os, "replace", mock.Mock(side_effect=plain)):
+            if config._on_windows():
+                atomic_write_json(self.target, {"Demo": {"again": True}})
+                self.assertEqual(self.read(), {"Demo": {"again": True}})
+            else:
+                with self.assertRaises(PermissionError):
+                    atomic_write_json(self.target, {"Demo": {"again": True}})
+                self.assertEqual(self.read(), {"Demo": {"new": True}})
+        self.assertEqual(sorted(os.listdir(self.folder.name)), ["presets.json", "presets.json.bak"])
+
+
+class SaveRetryAsWindowsTest(SaveRetryTest):
+    """The same tests with the Windows branch of the classifier forced on (so Linux CI runs it)."""
+
+    on_windows = True
+
+    def setUp(self):
+        super().setUp()
+        patch = mock.patch.object(config, "_on_windows", lambda: self.on_windows)
+        patch.start()
+        self.addCleanup(patch.stop)
+
+
+class SaveRetryAsPosixTest(SaveRetryAsWindowsTest):
+    on_windows = False
 
 
 if __name__ == "__main__":

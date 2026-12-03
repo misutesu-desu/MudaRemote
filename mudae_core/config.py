@@ -113,10 +113,15 @@ _REPLACE_RETRY_DELAYS = (0.02, 0.05, 0.1, 0.15, 0.2, 0.25, 0.3, 0.4, 0.5)
 _swept_directories = set()
 
 
+def _on_windows():
+    return os.name == "nt"
+
+
 def _is_sharing_error(error):
+    """Access denied / sharing violation: on Windows any PermissionError counts (the plain errno 13)."""
     if getattr(error, "winerror", None) in (5, 32):
         return True
-    return os.name == "nt" and isinstance(error, PermissionError)
+    return _on_windows() and isinstance(error, PermissionError)
 
 
 def _blocked_error(path):
@@ -141,7 +146,8 @@ def replace_with_retry(temp_path, path):
     """``os.replace`` that retries while another program briefly holds the destination.
 
     Clears a read-only destination once. Raises ``SaveBlockedError`` when the destination stays locked;
-    any other error is raised unchanged."""
+    any other error is raised unchanged. A bare PermissionError for a destination that does not exist is
+    not "in use" (the folder refuses the file) and is raised at once without retries."""
     cleared = False
     for delay in _REPLACE_RETRY_DELAYS + (None,):
         try:
@@ -149,6 +155,8 @@ def replace_with_retry(temp_path, path):
         except OSError as error:
             if not _is_sharing_error(error):
                 raise
+            if getattr(error, "winerror", None) is None and not os.path.exists(path):
+                raise  # a bare refusal with no file to be "in use": the folder says no, fail at once
             if not cleared and _clear_read_only(path):
                 cleared = True
                 continue
@@ -218,6 +226,10 @@ def atomic_write_json(path, data, indent=4, keep_backup=True):
         try:
             replace_with_retry(temp_path, path)
         except SaveBlockedError:
+            # Fall back only for an existing file that is merely in use; a target the folder refuses to
+            # create is a real failure and is raised, never turned into a silent success.
+            if not os.path.isfile(path):
+                raise
             _write_in_place(path, text, keep_backup)
     finally:
         try:
