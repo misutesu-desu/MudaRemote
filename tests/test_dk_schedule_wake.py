@@ -7,7 +7,7 @@ from unittest import mock
 import mudae_bot
 from mudae_core.coordinator import GlobalIntervalCoordinator
 from mudae_core.runtime import get_normal_roll_cycle_state
-from mudae_core.status import clear_status_dirty, mark_status_dirty
+from mudae_core.status import clear_status_dirty, mark_status_dirty, status_dirty_fields
 from tests.test_roll_window_production import _build_runtime, _Channel
 
 
@@ -22,7 +22,7 @@ SNAPSHOT = (
 class ScheduledDkWakeTests(unittest.IsolatedAsyncioTestCase):
     """A scheduled $dk must go out at its minute even while rolls wait for their reset."""
 
-    def waiting_bot(self, last_window=None):
+    def waiting_bot(self, last_window=None, snapshot=SNAPSHOT):
         bot = _build_runtime()
         channel = _Channel(bot.target_channel_id)
         bot._main_channel = channel
@@ -50,7 +50,7 @@ class ScheduledDkWakeTests(unittest.IsolatedAsyncioTestCase):
         async def send(content, **kwargs):
             channel.sent.append(content)
             if content == '$tu':
-                bot._tu_response_future.set_result(SNAPSHOT)
+                bot._tu_response_future.set_result(snapshot)
             return SimpleNamespace(id=len(channel.sent), created_at=datetime.datetime.now(datetime.timezone.utc))
 
         channel.send = send
@@ -78,6 +78,27 @@ class ScheduledDkWakeTests(unittest.IsolatedAsyncioTestCase):
         bot._roll_count_sync_handle = mock.Mock(cancelled=mock.Mock(return_value=False))
         await self.run_status(bot, channel)
         self.assertEqual(channel.sent[:2], ['$tu', '$dk'])
+
+    async def test_due_schedule_checks_tu_when_the_last_tu_showed_no_dk(self):
+        # Reported again on 5.3.12: the last $tu showed the $dk on cooldown, so the
+        # cached stock was 0 and the 20:59 wake was dropped until the 21:25 reset.
+        bot, channel = self.waiting_bot()
+        bot.dk_stock_count = 0
+        await self.run_status(bot, channel)
+        self.assertEqual(channel.sent[:2], ['$tu', '$dk'])
+        self.assertIsNotNone(bot._last_scheduled_dk_window)
+
+    async def test_dk_still_on_cooldown_costs_one_tu_and_rearms_the_wake(self):
+        cooldown = SNAPSHOT.replace('2 $dk available', 'Next $dk in **3h 10** min.')
+        bot, channel = self.waiting_bot(snapshot=cooldown)
+        bot.dk_stock_count = 0
+        await self.run_status(bot, channel)
+        self.assertEqual(channel.sent, ['$tu'])
+        self.assertIsNone(bot._last_scheduled_dk_window)
+        # No "dk" demand is left, so the wake does not force another $tu.
+        self.assertNotIn('dk', status_dirty_fields(bot))
+        self.assertIsNotNone(bot._dk_schedule_wake_handle)
+        bot._dk_schedule_wake_handle.cancel()
 
     async def test_used_schedule_window_keeps_the_routine_tu_muted(self):
         local_now = datetime.datetime.now().astimezone()

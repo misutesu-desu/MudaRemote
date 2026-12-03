@@ -1530,8 +1530,10 @@ def run_bot(preset_name, preset_data, log_function=print_log):
     def scheduled_dk_wake_due():
         # A due Auto $dk time needs its own $tu even while a counted roll
         # action waits for its reset; only the wake's "dk" demand counts, so a
-        # refused $dk is not retried in a loop.
-        if not (client.auto_dk_enabled and client.rolling_enabled and client.dk_stock_count > 0):
+        # refused $dk is not retried in a loop. The stock is not checked: the
+        # last $tu may have shown the $dk on cooldown, and with the roll resets
+        # predicted locally no other $tu tells the bot it is ready again.
+        if not (client.auto_dk_enabled and client.rolling_enabled):
             return False
         if "dk" not in status_dirty_fields(client):
             return False
@@ -5462,8 +5464,14 @@ def run_bot(preset_name, preset_data, log_function=print_log):
                         return
 
                 if client.auto_dk_enabled:
+                    schedule_value = getattr(client, "dk_schedule_time", "")
+                    if client.dk_stock_count <= 0 and schedule_value:
+                        # Keep the next scheduled wake armed while the $dk is
+                        # on cooldown, or the minute passes without a $tu.
+                        schedule = parse_dk_schedule_time(schedule_value)
+                        if schedule is not None:
+                            schedule_dk_schedule_refresh(schedule, datetime.datetime.now().astimezone())
                     if client.dk_stock_count > 0:
-                        schedule_value = getattr(client, "dk_schedule_time", "")
                         scheduled_window = None
                         # Smart Power Refill spends $dk on low power; a
                         # schedule still uses whatever is left at its minute.
