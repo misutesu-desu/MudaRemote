@@ -6,6 +6,9 @@ import re
 import sys
 import urllib.request
 from itertools import zip_longest
+
+from .config import replace_with_retry
+
 CURRENT_VERSION = "5.3.12"
 UPDATE_BRANCH_URL_TEMPLATE = "https://raw.githubusercontent.com/misutesu-desu/MudaRemote/refs/heads/{branch}/version.json"
 STABLE_RELEASE_MANIFEST_URL = "https://github.com/misutesu-desu/MudaRemote/releases/latest/download/version.json"
@@ -107,7 +110,14 @@ def _write_settings(updates, base_path=None):
     tmp_path = path + f".tmp.{os.getpid()}"
     with open(tmp_path, "w", encoding="utf-8") as f:
         json.dump(data, f, ensure_ascii=False, indent=2)
-    os.replace(tmp_path, path)
+    try:
+        replace_with_retry(tmp_path, path)
+    except Exception:
+        try:
+            os.remove(tmp_path)
+        except OSError:
+            pass
+        raise
 
 
 def save_update_channel_setting(channel, base_path=None):

@@ -10,6 +10,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+from .config import replace_with_retry
 from .versioning import (
     CURRENT_VERSION,
     compare_versions,
@@ -372,7 +373,14 @@ def _write_journal(journal_path, data):
     tmp_path = journal_path + ".tmp"
     with open(tmp_path, "w", encoding="utf-8") as handle:
         json.dump(data, handle, ensure_ascii=False, indent=2)
-    os.replace(tmp_path, journal_path)
+    try:
+        replace_with_retry(tmp_path, journal_path)
+    except Exception:
+        try:
+            os.remove(tmp_path)
+        except OSError:
+            pass
+        raise
 
 
 def recover_interrupted_update(base_path):

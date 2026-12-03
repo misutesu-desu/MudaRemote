@@ -4,6 +4,8 @@ import json
 import math
 import os
 import re
+import stat
+import time
 import datetime
 import uuid
 
@@ -64,11 +66,25 @@ def seconds_until_window_end(start_value, end_value, now):
     return (wake - now).total_seconds()
 
 
+def read_json_file(path, attempts=4):
+    """Read a JSON file, riding out the moment another process replaces it.
+
+    On Windows the file can briefly be locked or missing while a save swaps it in, and an in-place save
+    can be seen half written; open, read and close at once and retry a few times before giving up."""
+    for attempt in range(attempts):
+        try:
+            with open(path, "r", encoding="utf-8") as handle:
+                return json.load(handle)
+        except (PermissionError, FileNotFoundError, ValueError):
+            if attempt == attempts - 1:
+                raise
+            time.sleep(0.05 * (attempt + 1))
+
+
 def load_json(path, default=None):
     if not os.path.exists(path):
         return {} if default is None else default
-    with open(path, "r", encoding="utf-8") as handle:
-        return json.load(handle)
+    return read_json_file(path)
 
 
 def _create_temp_file(directory):
@@ -87,24 +103,123 @@ def _create_temp_file(directory):
     raise FileExistsError("Could not find a free temporary file name in {}".format(directory))
 
 
+class SaveBlockedError(PermissionError):
+    """A save was refused because another program holds the file or the folder is protected."""
+
+
+# Windows refuses to replace a file another process has open without delete sharing: access denied (5)
+# or sharing violation (32). Antivirus, indexers, cloud sync and the running bot's own poll cause it.
+_REPLACE_RETRY_DELAYS = (0.02, 0.05, 0.1, 0.15, 0.2, 0.25, 0.3, 0.4, 0.5)
+_swept_directories = set()
+
+
+def _is_sharing_error(error):
+    if getattr(error, "winerror", None) in (5, 32):
+        return True
+    return os.name == "nt" and isinstance(error, PermissionError)
+
+
+def _blocked_error(path):
+    return SaveBlockedError(
+        "{} is open in another program or the folder is protected; close it or move MudaRemote out of "
+        "a protected folder.".format(os.path.basename(path))
+    )
+
+
+def _clear_read_only(path):
+    try:
+        mode = os.stat(path).st_mode
+        if mode & stat.S_IWRITE:
+            return False
+        os.chmod(path, mode | stat.S_IWRITE)
+        return True
+    except OSError:
+        return False
+
+
+def replace_with_retry(temp_path, path):
+    """``os.replace`` that retries while another program briefly holds the destination.
+
+    Clears a read-only destination once. Raises ``SaveBlockedError`` when the destination stays locked;
+    any other error is raised unchanged."""
+    cleared = False
+    for delay in _REPLACE_RETRY_DELAYS + (None,):
+        try:
+            return os.replace(temp_path, path)
+        except OSError as error:
+            if not _is_sharing_error(error):
+                raise
+            if not cleared and _clear_read_only(path):
+                cleared = True
+                continue
+            if delay is None:
+                raise _blocked_error(path) from error
+        time.sleep(delay)
+
+
+def _write_in_place(path, text):
+    """Last resort when the file cannot be swapped: overwrite it, after saving a ``.bak`` copy."""
+    data = text.encode("utf-8")
+    try:
+        _clear_read_only(path)
+        mode = "r+b" if os.path.exists(path) else "wb"
+        with open(path, mode) as handle:
+            if mode == "r+b":
+                previous = handle.read()
+                if previous:
+                    with open(path + ".bak", "wb") as backup:
+                        backup.write(previous)
+                handle.seek(0)
+            handle.write(data)
+            handle.truncate()
+            handle.flush()
+            os.fsync(handle.fileno())
+    except OSError as error:
+        raise _blocked_error(path) from error
+
+
+def _sweep_stale_temp_files(directory, max_age=86400):
+    """Remove ``.mudae-*.tmp`` leftovers of a crashed save, once per folder."""
+    if directory in _swept_directories:
+        return
+    _swept_directories.add(directory)
+    try:
+        names = os.listdir(directory)
+    except OSError:
+        return
+    cutoff = time.time() - max_age
+    for name in names:
+        if name.startswith(".mudae-") and name.endswith(".tmp"):
+            full = os.path.join(directory, name)
+            try:
+                if os.path.getmtime(full) < cutoff:
+                    os.remove(full)
+            except OSError:
+                pass
+
+
 def atomic_write_json(path, data, indent=4):
     """Write JSON beside its destination, fsync it, then atomically replace."""
     directory = os.path.dirname(os.path.abspath(path))
     os.makedirs(directory, exist_ok=True)
+    _sweep_stale_temp_files(directory)
+    text = json.dumps(data, indent=indent, ensure_ascii=False) + "\n"
+    json.loads(text)  # never write text that does not read back
     fd, temp_path = _create_temp_file(directory)
     try:
         with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as handle:
-            json.dump(data, handle, indent=indent, ensure_ascii=False)
-            handle.write("\n")
+            handle.write(text)
             handle.flush()
             os.fsync(handle.fileno())
-        os.replace(temp_path, path)
-    except Exception:
+        try:
+            replace_with_retry(temp_path, path)
+        except SaveBlockedError:
+            _write_in_place(path, text)
+    finally:
         try:
             os.remove(temp_path)
         except OSError:
             pass
-        raise
 
 
 def parse_scheduled_times(values):
