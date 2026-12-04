@@ -28,7 +28,7 @@
     {
       "path": "mudae_core/config.py",
       "url": "https://raw.githubusercontent.com/misutesu-desu/MudaRemote/v5.3.12/mudae_core/config.py",
-      "sha256": "5227dcc73c0eb468441c2b583f626fcf1377972234010ef141a305b7245e27c6"
+      "sha256": "1b985e71cd2b893219c19e63cc45ccece7d6f252d55d79765010cb707969357a"
     },
     {
       "path": "mudae_core/kakera.py",

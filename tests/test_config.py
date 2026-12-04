@@ -233,7 +233,7 @@ class AtomicWriteRetryTests(unittest.TestCase):
         self.addCleanup(self.directory.cleanup)
         self.path = os.path.join(self.directory.name, "presets.json")
         atomic_write_json(self.path, {"old": True})
-        sleep = mock.patch.object(config_module.time, "sleep")
+        sleep = mock.patch.object(config_module, "_pause")
         self.sleep = sleep.start()
         self.addCleanup(sleep.stop)
 

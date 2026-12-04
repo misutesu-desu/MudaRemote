@@ -65,6 +65,11 @@ def seconds_until_window_end(start_value, end_value, now):
     return (wake - now).total_seconds()
 
 
+def _pause(seconds):
+    """Wait between file retries; tests replace this, never the shared time.sleep."""
+    time.sleep(seconds)
+
+
 _READ_ATTEMPTS = 4
 
 
@@ -80,7 +85,7 @@ def read_json_file(path):
         except (PermissionError, FileNotFoundError, ValueError):
             if attempt == _READ_ATTEMPTS - 1:
                 raise
-            time.sleep(0.05 * (attempt + 1))
+            _pause(0.05 * (attempt + 1))
 
 
 def load_json(path, default=None):
@@ -122,7 +127,7 @@ def _replace_with_retry(source, destination):
         except PermissionError:
             if attempt == _REPLACE_ATTEMPTS - 1:
                 raise
-            time.sleep(_REPLACE_RETRY_SECONDS)
+            _pause(_REPLACE_RETRY_SECONDS)
 
 
 def atomic_write_json(path, data, indent=4):
