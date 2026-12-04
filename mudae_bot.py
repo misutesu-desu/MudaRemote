@@ -1660,6 +1660,18 @@ def run_bot(preset_name, preset_data, log_function=print_log):
             or str(channel_id) == str(client.command_channel_id_preset)
         )
 
+    def is_bot_server_channel(channel):
+        """True for any channel of the server this bot rolls in.
+
+        Mudae keeps one status per player and server, so a $tu typed in another
+        channel of that server describes this account just as well."""
+        if channel is None:
+            return False
+        guild_id = getattr(getattr(channel, "guild", None), "id", None)
+        if guild_id is not None and _client_rolls_in_guild(client, guild_id):
+            return True
+        return is_bot_command_channel(getattr(channel, "id", None))
+
     def capture_manual_tu_response(message):
         """Keep the reply to a $tu the player sent, so the bot can use it instead of its own."""
         future = getattr(client, '_tu_response_future', None)
@@ -1674,9 +1686,9 @@ def run_bot(preset_name, preset_data, log_function=print_log):
         slash_tu = interaction_name == "tu" and interaction_user is not None and interaction_user == getattr(client.user, 'id', None)
         if not (typed_tu or slash_tu):
             return False
-        # Mudae's status is per server: a $tu used anywhere else says nothing
-        # about the server this bot plays in.
-        if not is_bot_command_channel(channel_id):
+        # Mudae's status is per server: a $tu used in another server says
+        # nothing about the server this bot plays in.
+        if not is_bot_server_channel(getattr(message, 'channel', None)):
             return False
         # The bot sends /tu itself too, and Mudae's reply to it carries our own
         # user id. Reading that as the player's started a new status pass after
@@ -8836,7 +8848,7 @@ def run_bot(preset_name, preset_data, log_function=print_log):
         user_id = getattr(client.user, "id", None)
         if author_id is None or channel_id is None or user_id is None:
             return
-        if not is_bot_command_channel(channel_id):
+        if not is_bot_server_channel(getattr(message, "channel", None)):
             return
         if author_id == TARGET_BOT_ID:
             client.manual_watch.on_bot_reply(channel_id)

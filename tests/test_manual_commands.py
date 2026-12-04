@@ -262,6 +262,14 @@ class ManualCommandsBotTests(unittest.IsolatedAsyncioTestCase):
         await self.receive(self.tu_reply(), author_id=mudae_bot.TARGET_BOT_ID, message_id=9102)
         self.assertEqual(self.bot._manual_tu_snapshot[0], self.tu_reply())
 
+    async def test_hand_sent_tu_in_another_channel_of_the_same_server_is_kept(self):
+        # Reported: a $tu typed in a channel the bot does not use made the bot send
+        # its own $tu right after, though Mudae's status is the same server-wide.
+        lounge = _Channel(4545, lambda: self.bot)
+        await self.receive("$tu", channel=lounge, message_id=9110)
+        await self.receive(self.tu_reply(), channel=lounge, author_id=mudae_bot.TARGET_BOT_ID, message_id=9111)
+        self.assertEqual(self.bot._manual_tu_snapshot[0], self.tu_reply())
+
     async def test_tu_reply_without_a_hand_sent_tu_is_not_kept(self):
         await self.receive(self.tu_reply(), author_id=mudae_bot.TARGET_BOT_ID, message_id=9103)
         self.assertIsNone(self.bot._manual_tu_snapshot)
@@ -304,6 +312,7 @@ class ManualCommandsBotTests(unittest.IsolatedAsyncioTestCase):
         # Same rule as the hand-sent $tu: only the server the bot plays in counts.
         self.bot.claim_right_available = True
         elsewhere = _Channel(4444, lambda: self.bot)
+        elsewhere.guild = SimpleNamespace(id=888)
         await self.receive(
             f"**{self.bot.user.name}** and **Satella** are now married!",
             channel=elsewhere, author_id=mudae_bot.TARGET_BOT_ID, message_id=9203,
@@ -348,6 +357,7 @@ class ManualCommandsBotTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_slash_tu_in_a_server_the_bot_does_not_use_is_not_kept(self):
         elsewhere = _Channel(4444, lambda: self.bot)
+        elsewhere.guild = SimpleNamespace(id=888)
         await self.receive(
             self.tu_reply(), channel=elsewhere, author_id=mudae_bot.TARGET_BOT_ID, message_id=9109,
             interaction=self.slash_tu(),
