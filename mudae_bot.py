@@ -370,7 +370,7 @@ from mudae_core.perk_upgrade import Perk10Settings, PerkUpgrader, sphere_games_p
 from mudae_core import manual_commands as _manual
 from mudae_core.claiming import CLAIM_WINDOW_SECONDS, hybrid_defers_roll, roll_age_seconds, window_closed_line
 from mudae_core.memory_diag import install_interaction_limit, memory_report, release_free_memory
-from mudae_core.key_limit import AREA_OTHER, key_limit_blocks, key_limit_pause_line
+from mudae_core.key_limit import AREA_OTHER, end_key_limit_pause, key_limit_blocks, start_key_limit_pause
 from mudae_core.totals import KAKERA as TOTAL_KAKERA, SPHERES as TOTAL_SPHERES, SOURCE_MANUAL
 
 from discord.state import ConnectionState as _DiscordConnectionState
@@ -1389,6 +1389,8 @@ def run_bot(preset_name, preset_data, log_function=print_log):
                 schedule_perk10("settings changed")
             if "perk10_now_round" in changed and client.perk10_now_round > previous_perk10_now_round:
                 client.loop.create_task(run_perk10_now())
+            if "pause_on_key_limit" in changed and not client.pause_on_key_limit:
+                finish_key_limit_pause("Pause on Key Limit was turned off")
             wake_status_loop()
         return changed
 
@@ -1448,6 +1450,13 @@ def run_bot(preset_name, preset_data, log_function=print_log):
                 client,
             )
         wake_status_loop()
+
+    def finish_key_limit_pause(why, generation=None):
+        """End this account's key-limit pause (the hour is over, or the switch was turned off)."""
+        if not end_key_limit_pause(client, generation):
+            return
+        BotLogger.log(f"Key-limit pause is over ({why}); rolling again.", preset_name, "INFO")
+        request_status_refresh({"claim", "rolls"}, reason="key-limit-recovery", urgent=True)
 
     def invalidate_rt_after_failed_attempt(message_id=None, reason="rt-attempt-inconclusive"):
         """Stop reusing a stale RT snapshot after Mudae gives no usable result."""
@@ -9273,13 +9282,12 @@ def run_bot(preset_name, preset_data, log_function=print_log):
             if client.pause_on_key_limit and not client.key_limit_hit and re.search(REGEX_PATTERNS["KEY_LIMIT"], desc, re.IGNORECASE):
                 client.interrupt_rolling = True
                 client._roll_interrupt_reason = "key-limit"
-                client.key_limit_hit = True
-                BotLogger.log(key_limit_pause_line(client.key_limit_pause_scope), preset_name, "ERROR")
+                pause_seconds = 3600 + random.randint(0, 600)
+                generation, pause_line = start_key_limit_pause(client, pause_seconds, account=preset_name)
+                BotLogger.log(pause_line, preset_name, "ERROR")
                 async def _key_limit_recovery():
-                    await asyncio.sleep(3600 + random.randint(0, 600))
-                    client.key_limit_hit = False
-                    request_status_refresh({"claim", "rolls"}, reason="key-limit-recovery", urgent=True)
-                    if client._immediate_check_event: client._immediate_check_event.set()
+                    await asyncio.sleep(pause_seconds)
+                    finish_key_limit_pause("the hour is over", generation)
                 client.loop.create_task(_key_limit_recovery())
                 # The notice roll itself still carries collectible Kakera and
                 # spheres, so processing continues instead of returning early.

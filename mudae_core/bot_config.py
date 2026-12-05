@@ -641,6 +641,8 @@ def configure_client(
     client.p_available = False
     client.next_p_claim_at_utc = None
     client.key_limit_hit = False
+    client.key_limit_resume_at = None
+    client.key_limit_generation = 0
     client.is_timing_mode_active = False
     client.kakera_power_thresholds = preset_data.get("kakera_power_thresholds") or {}
     client.debug_mode = preset_data.get("debug_mode", False)
