@@ -183,7 +183,7 @@
     {
       "path": "mudae_core/harem_list.py",
       "url": "https://raw.githubusercontent.com/misutesu-desu/MudaRemote/v5.3.14/mudae_core/harem_list.py",
-      "sha256": "6ef7ad3796a163dc6725b171174678fdf80023396690162324285e121d10b7ac"
+      "sha256": "aff33b933cec8e6a7b6a1e1e8afd3aca8724e8c134ce3fe4480f8646e2dc47eb"
     },
     {
       "path": "mudae_core/perk_upgrade.py",

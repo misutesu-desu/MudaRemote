@@ -216,9 +216,9 @@ class FlowBase(unittest.TestCase):
     def tearDown(self):
         self.tmp.cleanup()
 
-    def make(self, pages=None, store=None, **kwargs):
+    def make(self, pages=None, store=None, fake_class=None, **kwargs):
         ref = [None]
-        fake = FakeMudae(ref, pages, **kwargs)
+        fake = (fake_class or FakeMudae)(ref, pages, **kwargs)
         self.counter += 1
         store = store or AccountStateStore(os.path.join(self.tmp.name, "state{}.json".format(self.counter)))
 
@@ -736,6 +736,45 @@ class UpgradeNowTests(FlowBase):
         outcome = self.run_now(upgrader, self.totals(5000))
         self.assertEqual(outcome.status, "stopped")
         self.assertIn("Perk 10 stopped", upgrader.status)
+
+
+
+SMALL_NAMES = ["Made Up Small Pick {}".format(index) for index in range(1, 6)]
+
+
+class FooterlessMudae(FakeMudae):
+    """A small account's $mmz-: one page of names, no «Page i / N» footer and no buttons."""
+
+    def _list(self, page):
+        embed = NS(author=NS(name="{}'s harem".format(self.owner)), title=None,
+                   description="\n".join(self.pages[0]), footer=None)
+        return NS(id=self.list_id, channel=CHANNEL, embeds=[embed], components=[], reference=None)
+
+
+class FooterlessListTests(FlowBase):
+    def make_small(self, owner):
+        return self.make([list(SMALL_NAMES)], fake_class=FooterlessMudae, owner=owner)
+
+    def test_one_page_list_without_footer_leads_to_oic(self):
+        upgrader, fake = self.make_small("TestUser")
+        outcome = self.run_upgrade(upgrader, self.totals(5000))
+        self.assertEqual(outcome.status, "upgraded", outcome.reason)
+        self.assertEqual(fake.sent[0], "$mmz-")
+        self.assertEqual(fake.sent[1], "$oic " + " $ ".join(SMALL_NAMES) + " $ 10")
+        self.assertEqual(outcome.characters, 5)
+        self.assertEqual(fake.clicks, 0)
+        self.assertFalse(upgrader.active)
+
+    def test_title_case_differs_from_the_name(self):
+        upgrader, fake = self.make_small("testuser")
+        outcome = self.run_upgrade(upgrader, self.totals(5000))
+        self.assertEqual(outcome.status, "upgraded", outcome.reason)
+
+    def test_another_users_one_page_list_is_ignored(self):
+        upgrader, fake = self.make_small("Someone Else Entirely")
+        outcome = self.run_upgrade(upgrader, self.totals(5000))
+        self.assertEqual(outcome.status, "stopped")
+        self.assertEqual(fake.sent, ["$mmz-"])
 
 
 if __name__ == "__main__":

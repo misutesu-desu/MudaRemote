@@ -208,11 +208,12 @@ def parse_harem_page(message, kind) -> Optional[HaremPage]:
         return HaremPage(kind, owner, index, total, names=(name,) if name else (), card_value=value,
                          message_id=message_id, channel_id=channel_id)
 
-    footer = parse_page_footer(parts["footer"])
     owner = owner_from_author(parts["author"])
-    if footer is None or owner is None:
+    if owner is None:
         return None
-    page, pages = footer
+    # A list that fits on one page has no «Page i / N» footer at all (a small account's $mmz-): page 1 of 1.
+    footer = parse_page_footer(parts["footer"])
+    page, pages = footer if footer is not None else (1, 1)
     lines = [clean_line(line) for line in parts["description"].splitlines()]
     if kind == LIST_MMRK:
         total = None

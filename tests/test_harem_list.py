@@ -76,6 +76,15 @@ class ParsingTests(unittest.TestCase):
         self.assertEqual(parse_mmi_footer("Belongs to Side User ~~ 1 / 2655"), ("Side User", 1, 2655))
         self.assertIsNone(parse_page_footer("no footer"))
 
+    def test_one_page_list_without_footer_is_page_one_of_one(self):
+        embed = NS(author=NS(name="made_up_login's harem"), title=None, description="Alpha Made Up\nBeta Made Up",
+                   footer=None)
+        page = parse_harem_page(NS(id=9, channel=CHANNEL, embeds=[embed], components=[]), LIST_MMZ)
+        self.assertEqual((page.owner, page.page, page.pages), ("made_up_login", 1, 1))
+        self.assertEqual(page.names, ("Alpha Made Up", "Beta Made Up"))
+        not_a_list = NS(author=NS(name="Some Character"), title=None, description="x", footer=None)
+        self.assertIsNone(parse_harem_page(NS(id=9, channel=CHANNEL, embeds=[not_a_list], components=[]), LIST_MMZ))
+
     def test_mm_names_whole(self):
         page = parse_harem_page(list_message(10), LIST_MM)
         self.assertEqual(page.owner, "SideUser")
