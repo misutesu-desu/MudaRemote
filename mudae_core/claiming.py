@@ -272,6 +272,96 @@ def can_spend_restore_on_character(
     return int(kakera_value or 0) >= max(0, int(minimum_kakera or 0))
 
 
+# "Use $rt for a valuable roll": off by default. When on, it is the $rt rule:
+# a roll worth at least its minimum is claimed with $rt once the claim is used.
+# When off (or absent in an older preset) auto_rt_enabled / rt_min_kakera apply
+# exactly as before.
+VALUABLE_RT_SETTING = "rt_valuable_roll_enabled"
+VALUABLE_RT_MIN_SETTING = "rt_valuable_roll_min_kakera"
+VALUABLE_RT_DEFAULT_MIN = 300
+VALUABLE_RT_LABEL = "Use $rt for a valuable roll"
+
+
+def valuable_rt_settings(data):
+    """Return (enabled, minimum) of the valuable-roll $rt rule from a preset."""
+    data = data or {}
+    enabled = bool(data.get(VALUABLE_RT_SETTING, False))
+    try:
+        minimum = int(data.get(VALUABLE_RT_MIN_SETTING, VALUABLE_RT_DEFAULT_MIN))
+    except (TypeError, ValueError):
+        minimum = VALUABLE_RT_DEFAULT_MIN
+    return enabled, max(0, minimum)
+
+
+def validate_valuable_rt_settings(data):
+    errors = []
+    data = data or {}
+    if VALUABLE_RT_SETTING in data and not isinstance(data.get(VALUABLE_RT_SETTING), bool):
+        errors.append("Use $rt for a valuable roll must be true or false.")
+    if VALUABLE_RT_MIN_SETTING in data:
+        value = data.get(VALUABLE_RT_MIN_SETTING)
+        if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+            errors.append("Worth at least (kakera) for $rt must be a whole number of at least 0.")
+    return errors
+
+
+def restore_rule(*, auto_rt_enabled, rt_min_kakera, valuable_on=False, valuable_min=VALUABLE_RT_DEFAULT_MIN):
+    """Return (automatic, explicit_minimum): may the bot send $rt by itself, and from what value.
+
+    With the valuable-roll rule on, $rt is sent for a roll worth at least its
+    minimum whatever auto_rt_enabled says. Off: the older rule (an explicit
+    minimum of 0 means Minimum Value to Claim)."""
+    if valuable_on:
+        try:
+            minimum = int(valuable_min)
+        except (TypeError, ValueError):
+            minimum = VALUABLE_RT_DEFAULT_MIN
+        return True, max(0, minimum)
+    try:
+        minimum = int(rt_min_kakera or 0)
+    except (TypeError, ValueError):
+        minimum = 0
+    return bool(auto_rt_enabled), max(0, minimum)
+
+
+def valuable_rt_line(card, kakera_value, minimum):
+    """One log line: why $rt is sent now."""
+    return "Using $rt for {} ({} ka): the claim is used and it is worth at least {} ka ({}).".format(
+        card, int(kakera_value or 0), int(minimum or 0), VALUABLE_RT_LABEL)
+
+
+def restore_skip_reason(
+    *,
+    auto_rt_enabled,
+    rt_available,
+    kakera_value,
+    restore_minimum,
+    is_wishlist_target=False,
+    restore_for_wishlist=False,
+    is_snipe=False,
+    rt_only_self_rolls=False,
+    valuable_rt=False,
+):
+    """Why $rt is not spent on a wanted card while the claim is used, or None."""
+    if not rt_available:
+        return "no $rt available"
+    if not auto_rt_enabled and not valuable_rt:
+        return "Use $rt Automatically is off"
+    if is_snipe and rt_only_self_rolls:
+        return "Private Restore is on and it is not your roll"
+    if not can_spend_restore_on_character(kakera_value, restore_minimum, is_wishlist_target, restore_for_wishlist):
+        if valuable_rt:
+            return "below the Worth at least value of {} ka".format(max(0, int(restore_minimum or 0)))
+        return "below the $rt minimum of {}".format(max(0, int(restore_minimum or 0)))
+    return None
+
+
+def rt_not_used_line(card, kakera_value, reason):
+    """One log line: a wanted card was left because $rt was not used, and why."""
+    return "Not claiming {} ({} ka): the claim is used and $rt was not used: {}.".format(
+        card, int(kakera_value or 0), reason)
+
+
 def snipe_owner_allowed(owner_id, owner_name, only_from, never_from) -> bool:
     """Check a roll owner against the snipe target list and the ignore list."""
     owner = set()

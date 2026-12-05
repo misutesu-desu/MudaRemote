@@ -365,6 +365,7 @@ def _install_discord_login_fallbacks():
 
 _install_discord_login_fallbacks()
 
+from mudae_core.claiming import restore_rule, restore_skip_reason, rt_not_used_line, valuable_rt_line
 from mudae_core.fast_setup import FastSetup
 from mudae_core.perk_upgrade import Perk10Settings, PerkUpgrader, sphere_games_pending
 from mudae_core import manual_commands as _manual
@@ -1535,9 +1536,41 @@ def run_bot(preset_name, preset_data, log_function=print_log):
             True,
         )
 
+    def restore_rule_now():
+        # (automatic, explicit minimum); "Use $rt for a valuable roll" replaces the older pair when on.
+        return restore_rule(
+            auto_rt_enabled=client.auto_rt_enabled,
+            rt_min_kakera=getattr(client, "rt_min_kakera", 0),
+            valuable_on=getattr(client, "rt_valuable_roll_enabled", False),
+            valuable_min=getattr(client, "rt_valuable_roll_min_kakera", 300),
+        )
+
     def restore_min_kakera():
         # $rt has its own threshold; 0 keeps Minimum Value to Claim.
-        return getattr(client, "rt_min_kakera", 0) or client.min_kakera
+        return restore_rule_now()[1] or client.min_kakera
+
+    def valuable_rt_wants(kakera_value):
+        # With the claim used, a roll worth the valuable-roll minimum is wanted even below Minimum Value to Claim.
+        return (
+            getattr(client, "rt_valuable_roll_enabled", False)
+            and client.rt_available
+            and not client.claim_right_available
+            and int(kakera_value or 0) >= restore_rule_now()[1]
+        )
+
+    def log_rt_not_used(message_id, card, kakera_value, reason):
+        """Say once per roll why $rt was not spent on a card the claim rules want."""
+        seen = getattr(client, "_rt_not_used_logged", None)
+        if seen is None:
+            seen = client._rt_not_used_logged = set()
+        if not reason or message_id in seen:
+            return
+        if len(seen) > 1000:
+            seen.clear()
+        seen.add(message_id)
+        # With $rt on cooldown every good roll would log this until the reset.
+        level = "DEBUG" if reason == "no $rt available" else "CLAIM"
+        BotLogger.log(rt_not_used_line(card, kakera_value, reason), preset_name, level, client)
 
     def scheduled_dk_wake_due():
         # A due Auto $dk time needs its own $tu even while a counted roll
@@ -2491,7 +2524,7 @@ def run_bot(preset_name, preset_data, log_function=print_log):
     def bot_may_use_rt() -> bool:
         # With auto $rt off the player sends $rt by hand; the claim after it
         # still goes through the manual $rt acknowledgement path.
-        return client.rt_available and client.auto_rt_enabled
+        return client.rt_available and restore_rule_now()[0]
 
     def is_character_snipe_allowed(is_external_snipe: bool = False) -> bool:
         refresh_predicted_claim_and_rt()
@@ -7615,7 +7648,7 @@ def run_bot(preset_name, preset_data, log_function=print_log):
             is_avoided = c_name in client.avoid_list
 
             if is_wl and not is_avoided: wl_claims.append((msg, c_name, k_v, series))
-            elif k_v >= min_kak_post and not is_avoided: char_claims.append((msg, c_name, k_v, series))
+            elif (k_v >= min_kak_post or valuable_rt_wants(k_v)) and not is_avoided: char_claims.append((msg, c_name, k_v, series))
 
         # Filter claims to exclude messages already claimed/in progress globally
         wl_claims = _claim_coordinator.filter_available(wl_claims)
@@ -8088,6 +8121,11 @@ def run_bot(preset_name, preset_data, log_function=print_log):
                     client.rt_ignore_min_kakera_for_wishlist,
                 ):
                     allow_rt = False
+                    log_rt_not_used(msg.id, char_name, rt_value, restore_skip_reason(
+                        auto_rt_enabled=restore_rule_now()[0], rt_available=True, kakera_value=rt_value,
+                        restore_minimum=restore_min_kakera(), is_wishlist_target=is_wishlist_rt,
+                        restore_for_wishlist=client.rt_ignore_min_kakera_for_wishlist,
+                        valuable_rt=getattr(client, "rt_valuable_roll_enabled", False)))
             # Check lock and register
             needs_rt = (
                 allow_rt
@@ -8162,6 +8200,8 @@ def run_bot(preset_name, preset_data, log_function=print_log):
                         invalidate_rt_after_failed_attempt(msg.id, reason="rt-target-stale")
                         return False
 
+                    if getattr(client, "rt_valuable_roll_enabled", False):
+                        BotLogger.log(valuable_rt_line(char_name, kakera_value, restore_min_kakera()), preset_name, "CLAIM", client)
                     BotLogger.log(f"Using RT for {char_name}", preset_name, "CLAIM")
                     try:
                         if not await send_rt_command(channel):
@@ -9402,10 +9442,10 @@ def run_bot(preset_name, preset_data, log_function=print_log):
                 elif not getattr(client, 'enable_reactive_self_snipe', True):
                     client.collected_rolls.append(message)
                 else:
-                    is_val = k_val >= client.current_min_kakera_for_roll_claim
+                    is_val = k_val >= client.current_min_kakera_for_roll_claim or valuable_rt_wants(k_val)
                     already_in_progress = _claim_coordinator.is_reserved(message.id)
                     if (is_wl or is_val) and not is_avoided and has_claim_option(message, embed, client.claim_emojis) and not already_in_progress:
-                        can_spend_rt = client.auto_rt_enabled and can_spend_restore_on_character(
+                        can_spend_rt = restore_rule_now()[0] and can_spend_restore_on_character(
                             k_val,
                             restore_min_kakera(),
                             is_wl,
@@ -9415,7 +9455,13 @@ def run_bot(preset_name, preset_data, log_function=print_log):
                             is_key_mode_kakera_only()
                             or (not client.claim_right_available and not can_spend_rt)
                         ):
-                            pass
+                            if not is_key_mode_kakera_only() and not client.claim_right_available:
+                                log_rt_not_used(message.id, c_name, k_val, restore_skip_reason(
+                                    auto_rt_enabled=client.auto_rt_enabled, rt_available=client.rt_available,
+                                    kakera_value=k_val, restore_minimum=restore_min_kakera(),
+                                    is_wishlist_target=is_wl,
+                                    restore_for_wishlist=client.rt_ignore_min_kakera_for_wishlist,
+                                    valuable_rt=getattr(client, "rt_valuable_roll_enabled", False)))
                         else:
                             client.interrupt_rolling = True
                             client._roll_interrupt_reason = "claim-attempt"
@@ -9466,16 +9512,24 @@ def run_bot(preset_name, preset_data, log_function=print_log):
                 claims_r, likes_r = parse_mudae_ranks(desc)
                 is_ranked = (client.max_claim_rank > 0 and 0 < claims_r <= client.max_claim_rank) or (client.max_like_rank > 0 and 0 < likes_r <= client.max_like_rank)
                 is_series_wl = await series_wishlist_matches(message, series, known_self_roll=True)
-                is_wanted = c_name in client.wishlist or is_series_wl or is_wished_by_self(message, client.user.id) or is_ranked or k_val >= client.current_min_kakera_for_roll_claim
+                is_wanted = c_name in client.wishlist or is_series_wl or is_wished_by_self(message, client.user.id) or is_ranked or k_val >= client.current_min_kakera_for_roll_claim or valuable_rt_wants(k_val)
                 is_avoided = c_name in client.avoid_list
                 already_in_progress = _claim_coordinator.is_reserved(message.id)
                 if is_wanted and not is_avoided and has_claim_option(message, embed, client.claim_emojis) and not already_in_progress:
-                    can_spend_rt = client.auto_rt_enabled and can_spend_restore_on_character(
+                    is_wl_self = c_name in client.wishlist or is_series_wl or is_wished_by_self(message, client.user.id) or is_ranked
+                    can_spend_rt = restore_rule_now()[0] and can_spend_restore_on_character(
                         k_val,
                         restore_min_kakera(),
-                        c_name in client.wishlist or is_series_wl or is_wished_by_self(message, client.user.id) or is_ranked,
+                        is_wl_self,
                         client.rt_ignore_min_kakera_for_wishlist,
                     )
+                    if not client.claim_right_available and not can_spend_rt and not is_key_mode_kakera_only():
+                        log_rt_not_used(message.id, c_name, k_val, restore_skip_reason(
+                            auto_rt_enabled=client.auto_rt_enabled, rt_available=client.rt_available,
+                            kakera_value=k_val, restore_minimum=restore_min_kakera(),
+                            is_wishlist_target=is_wl_self,
+                            restore_for_wishlist=client.rt_ignore_min_kakera_for_wishlist,
+                            valuable_rt=getattr(client, "rt_valuable_roll_enabled", False)))
                     if (
                         not is_key_mode_kakera_only()
                         and is_character_snipe_allowed(is_external_snipe=False)
