@@ -229,6 +229,44 @@ class ResetAnchor:
         self.confidence = True
         return True, False
 
+    def adopt_minute(self, minute, now_utc, *, tolerance_seconds=125.0):
+        """Pin this schedule to a reset minute learnt while running; returns True on a re-anchor.
+
+        A boundary already within the timer tolerance of that minute is only
+        moved onto it (same anchor, same cycle ids); a farther one starts a new
+        authoritative schedule, as a material ``observe`` disagreement does.
+        """
+        try:
+            minute = int(minute)
+        except (TypeError, ValueError):
+            return False
+        if not 0 <= minute <= 59:
+            return False
+        self.authoritative_minute = minute
+        if self.snap_minute is not None:
+            self.snap_minute = minute
+        if self.anchor_at_utc is None or self.next_boundary_at_utc is None:
+            if now_utc is None:
+                return False
+            self.anchor_at_utc, self.next_boundary_at_utc = self._calculate_authoritative_boundary(now_utc)
+            self.next_boundary_index = 1
+            self.confidence = True
+            return True
+        current = self.next_boundary_at_utc
+        base = current.replace(minute=minute, second=0, microsecond=0)
+        hour = datetime.timedelta(hours=1)
+        nearest = min((base - hour, base, base + hour), key=lambda value: abs((value - current).total_seconds()))
+        if abs((nearest - current).total_seconds()) <= float(tolerance_seconds) and (now_utc is None or nearest > now_utc):
+            self.next_boundary_at_utc = nearest
+            self.confidence = True
+            return False
+        if now_utc is None:
+            return False
+        self.anchor_at_utc, self.next_boundary_at_utc = self._calculate_authoritative_boundary(now_utc)
+        self.next_boundary_index = 1
+        self.confidence = True
+        return True
+
     def advance_through(self, now_utc):
         """Advance locally through passed boundaries and return their cycles."""
         if self.authoritative_minute is not None and (self.anchor_at_utc is None or self.next_boundary_at_utc is None) and now_utc is not None:

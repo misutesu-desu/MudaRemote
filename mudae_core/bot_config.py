@@ -500,6 +500,9 @@ def configure_client(
     else:
         client.server_reset_minute = None
 
+    # «Detect automatically» next to Server Reset Minute (mudae_core.reset_minute).
+    client.auto_reset_minute = bool(preset_data.get("auto_reset_minute", True))
+
     client.roll_reset_anchor = ResetAnchor(
         "roll", client.roll_interval, authoritative_minute=client.server_reset_minute
     )
@@ -730,7 +733,7 @@ LIVE_CONFIG_ATTRIBUTES = frozenset({
     "auto_perk10", "perk10_min_spheres", "perk10_max_characters", "perk10_daily_cap",
     "perk10_amount", "perk10_now_round",
     "oh_use_individually", "oh_priority_order", "oh_unknown_explore_clicks",
-    "oc_reward_priority_order", "oc_collect_after_red",
+    "oc_reward_priority_order", "oc_collect_after_red", "auto_reset_minute",
     "enable_snipe_chat_reactions", "snipe_chat_messages",
     "enable_kakera_snipe_chat_reactions", "kakera_snipe_chat_messages",
     "farm_characters", "farm_character", "farm_character_enabled",
