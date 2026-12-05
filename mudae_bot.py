@@ -790,7 +790,8 @@ async def cache_mudae_emoji_asset(emoji):
         os.replace(temporary, destination)
 
     try:
-        await asyncio.to_thread(download)
+        # run_in_executor, not asyncio.to_thread: Python 3.8 is supported and to_thread is 3.9+.
+        await asyncio.get_running_loop().run_in_executor(None, download)
     except Exception:
         # The picker retains its built-in colour fallback if Discord's CDN is
         # unavailable or a custom emoji has been removed.
