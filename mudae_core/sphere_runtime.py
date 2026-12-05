@@ -13,6 +13,7 @@ import random
 import time
 from datetime import timezone
 
+from .oc_solver import candidates_left as oc_candidates_left
 from .runtime import split_command_batches
 from .spheres import (
     choose_chest_position,
@@ -207,6 +208,7 @@ class SphereRuntime:
         paid_clicks = 0
         total_clicks = 0
         red_found = False
+        chest_colours = []
         # $oh: where the Hidden Ourosphere ($oc use) can be depends on how
         # many buttons were covered at the start and on unveils that fell short.
         _, opening_emojis, opening_disabled, _ = sphere_board_snapshot(message)
@@ -240,6 +242,7 @@ class SphereRuntime:
                     emojis,
                     disabled,
                     reward_priority_order=self._client.oc_reward_priority_order,
+                    clicks_left=max(1, paid_limit - paid_clicks),
                 )
             else:
                 # The exact search can take a few hundred ms on a fresh board.
@@ -352,6 +355,15 @@ class SphereRuntime:
             revealed = normalize_sphere_emoji(
                 revealed_emojis[position] if position < len(revealed_emojis) else ""
             )
+            if kind == "oc":
+                chest_colours.append(revealed or "?")
+                try:
+                    left, mode = oc_candidates_left(revealed_emojis)
+                    self._log("$oc: Red still possible at {} cell(s){}: {}.".format(
+                        len(left), "" if mode == "exact" else f" ({mode} rule)",
+                        ", ".join(f"r{cell // 5 + 1}c{cell % 5 + 1}" for cell in left) or "-"), "DEBUG")
+                except Exception:
+                    pass
             if kind == "oh" and not harvest_hidden_confirmed and harvest_unveil_fell_short(
                 emojis, disabled, revealed_emojis, sphere_board_snapshot(current)[2], position,
             ):
@@ -397,10 +409,11 @@ class SphereRuntime:
                 f"{game_label}: Board finished after {len(clicked_positions)} click(s) ({paid_clicks} paid).",
                 "KAKERA",
             )
-        elif red_found:
-            self._log("$oc: Chest finished after finding red and using all available clicks.", "KAKERA")
         else:
-            self._log("$oc: Board finished without finding the red sphere.", "WARN")
+            # One line per game: clicks, colours got, whether red was found.
+            self._log("$oc: Chest finished: {} click(s), colours {}; red {}.".format(
+                len(clicked_positions), ", ".join(chest_colours) or "-",
+                "found" if red_found else "not found"), "INFO")
         return bool(clicked_positions)
 
     async def find_recent_sphere_game(self, channel, kind, started_at):

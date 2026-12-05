@@ -527,8 +527,15 @@ def choose_chest_position(
     emojis: Sequence[str],
     disabled: Sequence[bool],
     reward_priority_order: Optional[Sequence[str]] = None,
+    clicks_left: Optional[int] = None,
 ) -> Optional[int]:
-    """Choose the next enabled $oc cell: optimal table first, clue heuristic as fallback."""
+    """Choose the next enabled $oc cell.
+
+    Before red: the optimal table, and off the table the exact-odds solver
+    (mudae_core.oc_solver). Once red is found: the user's reward order, or by
+    default orange, yellow, green, teal, blue (nearest ring first). Equal
+    expected spheres to the table over every board (see tests/test_oc_solver.py).
+    """
     board = [normalize_sphere_emoji(value) for value in emojis]
     blocked = [bool(value) for value in disabled]
     if len(board) != BOARD_CELLS or len(blocked) != BOARD_CELLS:
@@ -538,26 +545,36 @@ def choose_chest_position(
     for red_position in red_positions:
         if not blocked[red_position]:
             return red_position
-    # A configured after-red priority is the user's choice of rewards; the
-    # table only maximises the default sphere values.
-    if not (red_positions and any(str(name or "").strip() for name in reward_priority_order or ())):
-        position = _chest_policy_position(board, blocked)
-        if position is not None:
-            return position
+    from . import oc_solver
     if red_positions:
-        return choose_chest_reward_position(
-            board,
-            blocked,
-            red_positions[0],
-            priority_order=reward_priority_order,
-        )
+        try:
+            return oc_solver.after_red_click(board, blocked, red_positions[0], reward_priority_order)
+        except Exception:
+            return choose_chest_reward_position(
+                board, blocked, red_positions[0], priority_order=reward_priority_order)
+    position = _chest_policy_position(board, blocked)
+    if position is not None:
+        return position
+    if clicks_left is None:
+        clicks_left = max(1, 5 - sum(1 for name, off in zip(board, blocked) if off and name != UNKNOWN_SPHERE))
+    try:
+        position = oc_solver.best_click(board, blocked, clicks_left)
+    except Exception:
+        position = None
+    if position is not None:
+        return position
+    return _chest_clue_fallback(board, blocked)
 
+
+def _chest_clue_fallback(board: Sequence[str], blocked: Sequence[bool]) -> Optional[int]:
+    """The earlier clue heuristic: only if the solver itself failed (it never should)."""
     enabled_unknown = [
         index for index, name in enumerate(board)
         if name == UNKNOWN_SPHERE and not blocked[index]
     ]
     if not enabled_unknown:
-        return None
+        enabled = [index for index in range(BOARD_CELLS) if not blocked[index]]
+        return enabled[0] if enabled else None
 
     revealed_clues = any(name != UNKNOWN_SPHERE for name in board)
     center = BOARD_CELLS // 2
