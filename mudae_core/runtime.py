@@ -1994,7 +1994,10 @@ def is_tu_still_required(client, proceed_to_rolls: bool = True, is_maintenance_f
                 schedule_fn(target_cid, now_utc)
         return False, f"policy-{policy}"
 
-    private_count_sync_pending = bool(
+    # An Auto $rolls reconciliation $tu also carries the successor's private
+    # count. Waiting for the private sync here deadlocked: that sync itself
+    # waits while the owner is executing, and the owner waits for this $tu.
+    private_count_sync_pending = policy != "allow-reconciliation" and bool(
         getattr(client, "last_tu_snapshot_complete", False)
         and getattr(client, "_roll_count_sync_cycle_id", None) == current_cid
         and getattr(client, "_roll_count_sync_handle", None) is not None
