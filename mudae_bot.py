@@ -1701,21 +1701,26 @@ def run_bot(preset_name, preset_data, log_function=print_log):
             return False
         if not is_tu_status_snapshot_for_self(message):
             return False
-        client._manual_tu_snapshot = (message.content, time.monotonic())
+        # The power revision lets the status check trust this $tu's power
+        # unless a Kakera click changed it after Mudae answered.
+        client._manual_tu_snapshot = (message.content, time.monotonic(), client.dk_power_revision)
         BotLogger.log("Reading the $tu you sent by hand.", preset_name, "INFO", client)
         request_status_refresh({"claim", "rolls"}, "manual-tu", True)
         return True
 
-    def take_manual_tu_snapshot(consume=False):
+    def take_manual_tu_snapshot(consume=False, with_revision=False):
         saved = getattr(client, '_manual_tu_snapshot', None)
         if saved is None:
             return None
-        content, seen_at = saved
+        content, seen_at = saved[0], saved[1]
+        power_revision = saved[2] if len(saved) > 2 else None
         if time.monotonic() - seen_at > MANUAL_TU_MAX_AGE_SECONDS:
             client._manual_tu_snapshot = None
             return None
         if consume:
             client._manual_tu_snapshot = None
+        if with_revision:
+            return content, power_revision
         return content
 
     def request_forced_status_check():
@@ -5284,9 +5289,10 @@ def run_bot(preset_name, preset_data, log_function=print_log):
                 client._tu_response_future = response_future
                 client._tu_response_channel_id = getattr(cmd_channel, 'id', None)
                 client._tu_request_started_at = request_started_at
-                manual_tu_content = take_manual_tu_snapshot(consume=True)
-                if manual_tu_content:
-                    response_future.set_result(manual_tu_content)
+                manual_tu = take_manual_tu_snapshot(consume=True, with_revision=True)
+                if manual_tu and manual_tu[0]:
+                    response_future.set_result(manual_tu[0])
+                    tu_power_revision = manual_tu[1]
                     BotLogger.log("Using your $tu instead of sending another.", preset_name, "INFO", client)
                 try:
                     for attempt in range(2):

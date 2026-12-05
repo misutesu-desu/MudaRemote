@@ -262,6 +262,13 @@ class ManualCommandsBotTests(unittest.IsolatedAsyncioTestCase):
         await self.receive(self.tu_reply(), author_id=mudae_bot.TARGET_BOT_ID, message_id=9102)
         self.assertEqual(self.bot._manual_tu_snapshot[0], self.tu_reply())
 
+    async def test_hand_sent_tu_keeps_the_power_revision_it_was_read_at(self):
+        await self.receive("$tu", message_id=9106)
+        self.bot.dk_power_revision = 7
+        await self.receive(self.tu_reply(), author_id=mudae_bot.TARGET_BOT_ID, message_id=9107)
+        self.bot.dk_power_revision = 8
+        self.assertEqual(self.bot._manual_tu_snapshot[2], 7)
+
     async def test_hand_sent_tu_in_another_channel_of_the_same_server_is_kept(self):
         # Reported: a $tu typed in a channel the bot does not use made the bot send
         # its own $tu right after, though Mudae's status is the same server-wide.

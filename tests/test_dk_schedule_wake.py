@@ -124,6 +124,30 @@ class PlayerStatusCheckTests(ScheduledDkWakeTests):
         self.assertIsNone(bot._manual_tu_snapshot)
         self.assertEqual(bot.rolls_left, 10)
 
+    async def test_hand_sent_tu_power_is_used_without_another_tu(self):
+        # Reported on 5.3.13: the bot read the player's $tu, then threw its power
+        # away as stale and sent its own $tu two seconds later.
+        bot, channel = self.muted_bot()
+        bot.current_dk_power = 10
+        bot._manual_tu_snapshot = (
+            f'**{bot.user.name}**, ' + SNAPSHOT, time.monotonic(), bot.dk_power_revision,
+        )
+        await self.run_status(bot, channel)
+        self.assertNotIn('$tu', channel.sent)
+        self.assertEqual(bot.current_dk_power, 90)
+        self.assertNotIn('power-changed-during-tu', mudae_bot.status_refresh_reasons(bot))
+
+    async def test_hand_sent_tu_power_is_ignored_after_a_kakera_click(self):
+        bot, channel = self.muted_bot()
+        bot.current_dk_power = 10
+        bot._manual_tu_snapshot = (
+            f'**{bot.user.name}**, ' + SNAPSHOT, time.monotonic(), bot.dk_power_revision,
+        )
+        bot.dk_power_revision += 1
+        await self.run_status(bot, channel)
+        self.assertEqual(bot.current_dk_power, 10)
+        self.assertIn('power-changed-during-tu', mudae_bot.status_refresh_reasons(bot))
+
     async def test_old_hand_sent_tu_is_ignored(self):
         bot, channel = self.muted_bot()
         stale = time.monotonic() - mudae_bot.MANUAL_TU_MAX_AGE_SECONDS - 1
