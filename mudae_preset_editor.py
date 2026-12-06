@@ -619,6 +619,7 @@ DEFAULTS = {
     "claim_interval": 180,
     "roll_interval": 60,
     "server_reset_minute": None,
+    "auto_reset_minute": True,
     "avoid_list": [],
     "auto_us_enabled": False,
     "auto_us_limit": 0,
@@ -766,6 +767,7 @@ BOOL_SETTINGS = [
     ("oh_use_individually", "$oh: Play Every Available Use Separately (one board per use)", False),
     ("auto_oc_enabled", "Auto $oc (Automatically solve Sphere Chest when available)", False),
     ("oc_collect_after_red", "$oc: Keep Collecting Rewards After Finding Red", True),
+    ("auto_reset_minute", "Server Reset Minute: Detect automatically", True),
     ("auto_oq_enabled", "Auto $oq (Automatically play Sphere Quest when available)", False),
     ("auto_ot_enabled", "Auto $ot (Automatically play Sphere Trace when available)", False),
     ("sphere_games_daily_only", "Sphere Games: Daily Uses Only (Leave stored $oh/$oc/$oq/$ot uses for you to play)", False),
@@ -2633,6 +2635,12 @@ class PresetEditor:
             "Server Reset Minute",
             description="Minute of each hour when this server replenishes rolls. Leave empty to auto-detect."
         )
+        self.add_checkbox(
+            roll_sub, "auto_reset_minute", "Detect automatically",
+            description="Reads the minute from the bot's own $tu replies. An empty field is filled in once two "
+                        "replies agree; a value you typed is corrected when 3 replies in a row say otherwise "
+                        "(off: only a warning in the log).",
+        )
         self.add_checkbox(roll_sub, "time_rolls_to_claim_reset", "Smart Timing (Finish rolling exactly when your claim resets)")
         self.add_checkbox(roll_frame.content, "hourly_tu_refresh", "Hourly $tu Refresh", description="Request fresh status after an hour without a complete $tu. Active rolls finish first; normal command pacing still applies.")
 
@@ -3671,7 +3679,7 @@ class PresetEditor:
                     "autostart", "debug_mode", "auto_mk_enabled", "auto_mk_full_power_only", "lurker_mode", "lurker_final_round_only",
                     "auto_rt_enabled", "auto_rt_after_claim", "rt_valuable_roll_enabled", "mk_only", "auto_dk_enabled",
                     "enable_snipe_chat_reactions", "enable_kakera_snipe_chat_reactions", "op_perk_5_only", "farm_character_enabled", "farm_forcedivorce_before_roll", "farm_forcedivorce_after_claim", "farm_forcedivorce_after_other_claim",
-                    "auto_divorce_enabled", "auto_divorce_protect_wishes", "mk_bypass_power_check", "auto_p_enabled", "auto_oh_enabled", "oh_use_individually", "hourly_tu_refresh", "auto_oc_enabled", "oc_collect_after_red", "auto_oq_enabled", "auto_ot_enabled", "sphere_games_daily_only",
+                    "auto_divorce_enabled", "auto_divorce_protect_wishes", "mk_bypass_power_check", "auto_p_enabled", "auto_oh_enabled", "oh_use_individually", "hourly_tu_refresh", "auto_oc_enabled", "oc_collect_after_red", "auto_reset_minute", "auto_oq_enabled", "auto_ot_enabled", "sphere_games_daily_only",
                     "enable_hybrid_panic_claim", "immediate_kakera_click", "collect_purple_kakera", "wish_starwish_kakera_only"]:
             if key in self.widgets:
                 var = self.widgets[key]
@@ -4018,7 +4026,7 @@ class PresetEditor:
                     "autostart", "debug_mode", "auto_mk_enabled", "auto_mk_full_power_only", "lurker_mode", "lurker_final_round_only",
                     "auto_rt_enabled", "auto_rt_after_claim", "rt_valuable_roll_enabled", "mk_only", "auto_dk_enabled",
                     "enable_snipe_chat_reactions", "enable_kakera_snipe_chat_reactions", "op_perk_5_only", "farm_character_enabled", "farm_forcedivorce_before_roll", "farm_forcedivorce_after_claim", "farm_forcedivorce_after_other_claim",
-                    "auto_divorce_enabled", "auto_divorce_protect_wishes", "mk_bypass_power_check", "auto_p_enabled", "auto_oh_enabled", "oh_use_individually", "hourly_tu_refresh", "auto_oc_enabled", "oc_collect_after_red", "auto_oq_enabled", "auto_ot_enabled", "sphere_games_daily_only",
+                    "auto_divorce_enabled", "auto_divorce_protect_wishes", "mk_bypass_power_check", "auto_p_enabled", "auto_oh_enabled", "oh_use_individually", "hourly_tu_refresh", "auto_oc_enabled", "oc_collect_after_red", "auto_reset_minute", "auto_oq_enabled", "auto_ot_enabled", "sphere_games_daily_only",
                     "enable_hybrid_panic_claim", "immediate_kakera_click", "collect_purple_kakera", "wish_starwish_kakera_only"]:
             if key in self.widgets:
                 data[key] = self.widgets[key].get()

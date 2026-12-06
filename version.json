@@ -8,12 +8,12 @@
     {
       "path": "mudae_bot.py",
       "url": "https://raw.githubusercontent.com/misutesu-desu/MudaRemote/v5.3.14/mudae_bot.py",
-      "sha256": "4e04691bbc99e205100111cd72a0869542a72d9bc3965e22a8905920d06adf67"
+      "sha256": "e3ed7576ab49b79444b87b7dc3a564385ed888bc74961212178b1bb7bdb1c988"
     },
     {
       "path": "mudae_preset_editor.py",
       "url": "https://raw.githubusercontent.com/misutesu-desu/MudaRemote/v5.3.14/mudae_preset_editor.py",
-      "sha256": "2a3130ff27762cd9707686fc65160fe55aa3027ef09e721c187901707dd0b6be"
+      "sha256": "703d8af997790f2d254b28f88776231092f0fc162cf79df08e357e6dd95233dd"
     },
     {
       "path": "mudae_core/__init__.py",
@@ -53,7 +53,7 @@
     {
       "path": "mudae_core/status.py",
       "url": "https://raw.githubusercontent.com/misutesu-desu/MudaRemote/v5.3.14/mudae_core/status.py",
-      "sha256": "0d5a353a56ce08b38ea101d0cfe654308c267dad42e0f6732fe87b43b3b08cd3"
+      "sha256": "a801976c216df9d49ade3cbdad707996f504a15be83bff39456c6686a610c436"
     },
     {
       "path": "mudae_core/spheres.py",
@@ -83,7 +83,7 @@
     {
       "path": "mudae_core/bot_config.py",
       "url": "https://raw.githubusercontent.com/misutesu-desu/MudaRemote/v5.3.14/mudae_core/bot_config.py",
-      "sha256": "0b63f074c378a6f373a9da7e5cee5cbbd98652f4d7a6b17b74dc4b16fba0077d"
+      "sha256": "17ac9650a735c2c411100ed09348fc0f58c60e53f4cfe60f2af7441d394d8127"
     },
     {
       "path": "mudae_core/activity_events.py",
@@ -189,6 +189,11 @@
       "path": "mudae_core/perk_upgrade.py",
       "url": "https://raw.githubusercontent.com/misutesu-desu/MudaRemote/v5.3.14/mudae_core/perk_upgrade.py",
       "sha256": "160a36d118c39f422e519af6613a6e082b7703867c4f3684e7f79d7c3147e9f9"
+    },
+    {
+      "path": "mudae_core/reset_minute.py",
+      "url": "https://raw.githubusercontent.com/misutesu-desu/MudaRemote/v5.3.14/mudae_core/reset_minute.py",
+      "sha256": "414dd8dc5d7b89e50426729f81a29299dcc6419c58909efcea49c118051b23b0"
     }
   ],
   "apk_version": "1.2.37",

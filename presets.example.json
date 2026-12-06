@@ -22,6 +22,7 @@
     "claim_interval": 180,
     "roll_interval": 60,
     "server_reset_minute": null,
+    "auto_reset_minute": true,
     "skip_initial_commands": false,
     "hourly_tu_refresh": false,
     "key_mode": false,
