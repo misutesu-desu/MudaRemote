@@ -711,7 +711,7 @@ BOOL_SETTINGS = [
     ("rolling", "Rolling Enabled (Turn off to only snipe without rolling yourself)", True),
     ("use_slash_rolls", "Use /slash commands for rolls and $tu (Earn 10% more Kakera)", False),
     ("pause_on_key_limit", "Pause on Key Limit", True),
-    ("fast_setup", "Fast setup (send a $ta message once so $tu shows what the bot reads)", False),
+    ("fast_setup", "Fast setup (send a $ta message, $setfooter and $perstogglebutton 2 once so $tu shows what the bot reads)", False),
     ("snipe_mode", "Snipe Characters (Claim characters rolled by other people)", False),
     ("snipe_ignore_min_kakera_reset", "Panic Claim (Claim ANY character right before your timer resets)", False),
     ("series_snipe_mode", "Series Sniping (Auto-claim any character from specific shows/games)", False),
@@ -2614,7 +2614,7 @@ class PresetEditor:
             }, description="Only used while Pause on Key Limit is on."
         )
         self.add_checkbox(
-            roll_sub, "fast_setup", "Fast setup (send a $ta message once so $tu shows what the bot reads)",
+            roll_sub, "fast_setup", "Fast setup (send a $ta message, $setfooter and $perstogglebutton 2 once so $tu shows what the bot reads)",
             description="This replaces the account's own $tu layout.",
         )
         fast_setup_entry = self.add_text_field(

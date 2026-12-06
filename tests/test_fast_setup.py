@@ -9,11 +9,18 @@ from unittest import mock
 import mudae_bot
 from mudae_core.account_state import AccountStateStore
 from mudae_core.config import validate_preset
+from mudae_core import fast_setup
 from mudae_core.fast_setup import (
-    DEFAULT_FAST_SETUP_MESSAGE, FastSetup, fast_setup_message, rearm,
+    DEFAULT_FAST_SETUP_MESSAGE, FastSetup, fast_setup_commands, fast_setup_message, rearm,
     validate_fast_setup_settings,
 )
 from tests.test_kakera_snipe_ownership import _Channel, _create_test_client
+
+EXTRA = ["$setfooter", "$perstogglebutton 2"]
+
+
+def round_calls(message, prefix="$"):
+    return [mock.call("channel", text) for _, text in fast_setup_commands(message, prefix)]
 
 
 class FastSetupTests(unittest.IsolatedAsyncioTestCase):
@@ -24,6 +31,10 @@ class FastSetupTests(unittest.IsolatedAsyncioTestCase):
         self.store = AccountStateStore(self.path)
         self.setup = FastSetup(self.store, "7001")
         self.send = mock.AsyncMock(return_value=True)
+        self.sleep = mock.AsyncMock(return_value=True)
+        patch = mock.patch.object(fast_setup, "_sleep", self.sleep)
+        patch.start()
+        self.addCleanup(patch.stop)
 
     def test_default_and_prefix_replacement(self):
         self.assertEqual(
@@ -42,7 +53,9 @@ class FastSetupTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(fresh.effective_enabled(True, 0))
         self.assertFalse(await fresh.run(True, 0, self.send, "channel"))
         self.assertTrue(FastSetup(self.store, "7002").is_due(True, 0))
-        self.send.assert_awaited_once_with("channel", DEFAULT_FAST_SETUP_MESSAGE)
+        self.assertEqual(self.send.await_args_list, round_calls(""))
+        self.assertEqual([call.args[1] for call in self.send.await_args_list], [DEFAULT_FAST_SETUP_MESSAGE] + EXTRA)
+        self.assertEqual(self.sleep.await_count, 2)
 
     async def test_rearm_sends_the_new_round_once(self):
         self.assertTrue(await self.setup.run(True, 0, self.send, "channel"))
@@ -53,8 +66,9 @@ class FastSetupTests(unittest.IsolatedAsyncioTestCase):
             prefix="!", message="$ta claim rolls",
         ))
         self.assertFalse(await self.setup.run(True, 1, self.send, "channel"))
-        self.assertEqual(self.send.await_args_list, [
-            mock.call("channel", DEFAULT_FAST_SETUP_MESSAGE), mock.call("channel", "!ta claim rolls"),
+        self.assertEqual(self.send.await_args_list, round_calls("") + [
+            mock.call("channel", "!ta claim rolls"), mock.call("channel", "!setfooter"),
+            mock.call("channel", "!perstogglebutton 2"),
         ])
 
     async def test_sending_mark_blocks_a_second_send_and_an_exception_leaves_uncertain(self):
@@ -113,6 +127,34 @@ class FastSetupTests(unittest.IsolatedAsyncioTestCase):
         self.send.assert_awaited_once()
         self.assertEqual(self.setup.record(), previous)
 
+    async def test_a_round_cut_short_sends_only_the_missing_commands(self):
+        send = mock.AsyncMock(side_effect=[True, False])
+        self.assertFalse(await self.setup.run(True, 0, send, "channel"))
+        record = FastSetup(AccountStateStore(self.path), "7001").record()
+        self.assertEqual((record["state"], record["steps"]), ("partial", {"ta": "sent"}))
+        self.assertTrue(self.setup.is_due(True, 0))
+        self.assertTrue(await self.setup.run(True, 0, self.send, "channel"))
+        self.assertEqual([call.args[1] for call in self.send.await_args_list], EXTRA)
+        self.assertEqual(self.setup.record()["state"], "sent")
+        self.assertFalse(self.setup.is_due(True, 0))
+
+    async def test_a_failed_later_command_is_not_sent_again(self):
+        send = mock.AsyncMock(side_effect=[True, RuntimeError("connection lost")])
+        log = mock.Mock()
+        self.assertFalse(await self.setup.run(True, 0, send, "channel", log=log))
+        self.assertEqual(self.setup.record()["steps"], {"ta": "sent", "setfooter": "uncertain"})
+        self.assertFalse(await self.setup.run(True, 0, self.send, "channel"))
+        self.send.assert_not_awaited()
+        self.assertIn("$setfooter", log.call_args.args[0])
+
+    async def test_a_stopped_wait_ends_the_run_and_a_record_without_steps_is_finished(self):
+        wait = mock.AsyncMock(return_value=False)
+        self.assertFalse(await self.setup.run(True, 0, self.send, "channel", wait=wait))
+        self.send.assert_awaited_once_with("channel", DEFAULT_FAST_SETUP_MESSAGE)
+        self.assertTrue(self.setup.is_due(True, 0))
+        self.setup.store.put("7001", "fast_setup", {"round": 0, "state": "sent", "at": "2026-01-01T00:00:00+00:00"})
+        self.assertFalse(self.setup.is_due(True, 0))
+
     def test_validation(self):
         for message in ("", " \t", "  $ta claim  ", "$tuarrange " + "x" * 1889):
             with self.subTest(message=message):
@@ -150,10 +192,10 @@ class FastSetupBotTests(unittest.IsolatedAsyncioTestCase):
                     with mock.patch.object(bot.command_pacer, "run", wraps=bot.command_pacer.run) as paced:
                         await bot.events["on_ready"]()
                         await bot.events["on_ready"]()
-                        paced.assert_awaited_once()
+                        self.assertEqual(paced.await_count, 3)  # one paced send per command, the second ready sends none
 
                     self.assertTrue(bot._live_preset_ready)
-                    self.assertEqual(command_channel.sent, [DEFAULT_FAST_SETUP_MESSAGE])
+                    self.assertEqual(command_channel.sent, [DEFAULT_FAST_SETUP_MESSAGE] + EXTRA)
                     self.assertEqual(roll_channel.sent, [])
                     store = AccountStateStore(Path(directory, "account_state.json"))
                     self.assertEqual(store.get(str(bot.user.id), "fast_setup")["state"], "sent")
@@ -169,7 +211,8 @@ class FastSetupBotTests(unittest.IsolatedAsyncioTestCase):
                         await bot._preset_reload.poll_once()
                     self.assertEqual(len(tasks), 1)
                     await tasks[0]
-                    self.assertEqual(command_channel.sent, [DEFAULT_FAST_SETUP_MESSAGE, "$tuarrange claim rolls"])
+                    self.assertEqual(command_channel.sent,
+                                     [DEFAULT_FAST_SETUP_MESSAGE] + EXTRA + ["$tuarrange claim rolls"] + EXTRA)
                     self.assertEqual(bot.fast_setup_runner.record()["round"], 1)
             finally:
                 os.chdir(cwd)
