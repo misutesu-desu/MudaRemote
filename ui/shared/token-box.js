@@ -26,14 +26,15 @@ export function splitTokens(text) { return String(text || '').split(/[\s,]+/).ma
 export function tokenView(profile) {
   const accounts = (profile && profile.accounts) || [];
   const main = accounts.find((a) => a.index === 1) || { index: 1, token: { set: false, last4: '' } };
-  const alts = accounts.filter((a) => a.index > 1).map((a) => ({ index: a.index, set: !!(a.token && a.token.set), last4: (a.token && a.token.last4) || '' }));
+  const alts = accounts.filter((a) => a.index > 1).map((a) => ({ index: a.index, set: !!(a.token && a.token.set), last4: (a.token && a.token.last4) || '', name: a.name || '' }));
   const mainSet = !!(main.token && main.token.set);
   const n = alts.length;
   return {
     mainSet,
     mainLast4: (main.token && main.token.last4) || '',
-    barHint: mainSet ? masked(main.token.last4) : t('tokens.barHint'),
-    alts: alts.map((a, i) => ({ ...a, n: i + 1, text: a.set ? `${t('tokens.chip')} ${masked(a.last4).slice(-8)}` : `${t('tokens.chip')} · ${t('tokens.notSet')}` })),
+    // A Discord username detected at login (account.name) replaces the masked label; never shown with token text.
+    barHint: mainSet ? (main.name || masked(main.token.last4)) : t('tokens.barHint'),
+    alts: alts.map((a, i) => ({ ...a, n: i + 1, text: a.set ? (a.name || `${t('tokens.chip')} ${masked(a.last4).slice(-8)}`) : `${t('tokens.chip')} · ${t('tokens.notSet')}` })),
     summary: !mainSet ? t('tokens.summaryNone') : n === 1 ? t('tokens.summaryOne') : n ? t('tokens.summary', { total: n + 1, n }) : t('tokens.summaryMain'),
   };
 }
@@ -98,6 +99,8 @@ export function tokenBox(profile, deps) {
 
   async function commitMain() {
     let token = String(bar.value || '').trim();
+    // The shown main was erased in the bar: that is a clear (it asks first).
+    if (!token && revealed !== null && v.mainSet && !busy) return clearMain();
     if (!token || busy || (revealed !== null && token === revealed)) return false;
     busy = true;
     try {
@@ -197,6 +200,8 @@ export function tokenBox(profile, deps) {
     el,
     focusBar() { el.scrollIntoView && el.scrollIntoView({ block: 'start' }); bar.focus && bar.focus({ preventScroll: true }); },
     /** Leaving the page, switching profile or re-rendering: drop every token value held here. */
+    /** True while the bar or the adder holds text the user typed (a re-render would drop it). */
+    editing() { return (!!bar.value && bar.value !== revealed) || !!adder.value; },
     destroy() { revealed = null; bar.value = ''; adder.value = ''; setShown(false); },
     // for tests
     _parts: { bar, eyeBtn, pasteBtn, clearBtn, adder, addBtn, chips },

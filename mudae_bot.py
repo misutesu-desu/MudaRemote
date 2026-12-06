@@ -367,6 +367,7 @@ _install_discord_login_fallbacks()
 
 from mudae_core.claiming import restore_rule, restore_skip_reason, rt_not_used_line, valuable_rt_line
 from mudae_core.fast_setup import FastSetup
+from mudae_core import account_names as _account_names
 from mudae_core.perk_upgrade import Perk10Settings, PerkUpgrader, sphere_games_pending
 from mudae_core.auto_give import AutoGiveSettings, MainAccountGiver
 from mudae_core.harem_give import HaremGiveSettings, HaremGiver, MainPartner, main_confirming, main_receiving
@@ -3971,6 +3972,10 @@ def run_bot(preset_name, preset_data, log_function=print_log):
         runtime_mode = "Android" if IS_TERMUX else ("EXE" if getattr(sys, "frozen", False) else "Python")
         BotLogger.log(f"MudaRemote v{CURRENT_VERSION} | {runtime_mode}", preset_name, "INFO")
         BotLogger.log(f"Ready: {client.user}", preset_name, "INFO")
+        try:
+            _account_names.record_login(_get_account_state_store(), str(getattr(client.user, "id", "")), token, client.user)
+        except Exception:
+            pass
         client.loop.create_task(health_monitor_task())
 
         try: target_ch_id = int(target_channel_id)

@@ -66,7 +66,7 @@ export async function settingsPage(app, sectionArg) {
         h('span', {}, h('div', { class: 'list-title', text: t('settings.manageProfiles') }), h('div', { class: 'list-sub', text: t('settings.manageProfilesSub') })),
         icon('chevron', 20))));
   }
-  const offProfiles = bridge.on('profiles', () => { syncChip(); renderTokens(); });
+  const offProfiles = bridge.on('profiles', () => { syncChip(); if (!(box && box.editing())) renderTokens(); });
 
   function rowFor(field, inSearch) {
     const ctl = core.control(field, draft, { snackbar: app.snackbar });

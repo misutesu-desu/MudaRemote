@@ -42,7 +42,7 @@ export async function settingsPage(app, sectionArg) {
     box = tokenBox(p, { bridge, id: 'account-token', importSecrets, notify: (m) => app.snackbar.show(m), refresh: async () => { await core.refreshProfiles(); renderTokens(); } });
     tokenHost.append(box.el);
   }
-  const offProfiles = bridge.on('profiles', () => renderTokens());
+  const offProfiles = bridge.on('profiles', () => { if (!(box && box.editing())) renderTokens(); });
   mainPane.append(tokenHost, fieldsEl, savebar);
   const el = h('div', { class: 'panes' }, mainPane, detailsEl);
 

@@ -49,6 +49,8 @@ import threading
 import time
 from collections import OrderedDict, deque
 
+from . import account_names
+from .account_state import STATE_FILE_NAME
 from . import logs as log_tools
 
 API_VERSION = 1
@@ -230,7 +232,8 @@ def profile_name_error(name, names, ignore=None):
 
 
 def public_values(data):
-    return {k: copy.deepcopy(v) for k, v in (data or {}).items() if k not in SECRET_KEYS}
+    return {k: copy.deepcopy(v) for k, v in (data or {}).items()
+            if k not in SECRET_KEYS and k != account_names.PROFILE_KEY}
 
 
 def values_revision(name, data):
@@ -448,12 +451,13 @@ class UiBridge:
         self.pending = {}          # profile name -> (state, since)
         self.account_pending = {}  # (profile name, account index) -> (state, since)
         self.last_status = None
+        self._names_checked = None  # clock() of the last look for detected Discord usernames
         state_path = os.path.join(state_dir, "ui_bridge_state.json") if state_dir else None
         self.log_tail = LogTail(logs_path, state_path)
         self.methods = {
             "hello": self._hello,
             "schema.get": lambda p: copy.deepcopy(self.schema),
-            "profiles.list": lambda p: self._profiles_list(self._load()),
+            "profiles.list": self._profiles_list_call,
             "profile.get": self._profile_get,
             "profile.save": self._profile_save,
             "profile.create": self._profile_create,
@@ -528,8 +532,43 @@ class UiBridge:
     def emit(self, event, data):
         self.events.append({"v": API_VERSION, "event": event, "data": data})
 
+    NAMES_CHECK_SECONDS = 10.0
+
+    def _store_detected_names(self, force=False):
+        """Copy the Discord usernames running accounts recorded (mudae_core.account_names) into the profiles."""
+        if not self.state_dir:
+            return False
+        now = self.clock()
+        if not force and self._names_checked is not None and now - self._names_checked < self.NAMES_CHECK_SECONDS:
+            return False
+        self._names_checked = now
+        found = account_names.detected_names(os.path.join(self.state_dir, STATE_FILE_NAME))
+        if not found:
+            return False
+        with self.lock:
+            profiles, tokens = self._load()
+            changed = False
+            for name, data in profiles.items():
+                if account_names.merge_into(data, found, all_tokens(name, data, tokens)):
+                    changed = True
+            if changed:
+                self._save(profiles, tokens)
+            return changed
+
+    def _profiles_list_call(self, params):
+        try:
+            self._store_detected_names(force=True)
+        except Exception:
+            pass
+        return self._profiles_list(self._load())
+
     def poll(self):
         """Events since the last poll: new log lines, a changed status, queued events."""
+        try:
+            if self._store_detected_names():
+                self._emit_profiles(self._load())
+        except Exception:
+            pass
         out = []
         while self.events:
             out.append(self.events.popleft())
@@ -610,8 +649,12 @@ class UiBridge:
         accounts = []
         for index, value in enumerate(values or [""], 1):
             info = token_info(value)
-            accounts.append({"index": index, "label": ("…" + info["last4"]) if info["last4"] else ("token set" if info["set"] else "not signed in"),
-                             "token": info})
+            discord_name = account_names.name_for(data, value) if value else ""
+            label = discord_name or (("…" + info["last4"]) if info["last4"] else ("token set" if info["set"] else "not signed in"))
+            account = {"index": index, "label": label, "token": info}
+            if discord_name:
+                account["name"] = discord_name  # the Discord username, detected at login; never the token
+            accounts.append(account)
         role = "main_with_alts" if len(values) > 1 else "main"
         return {"id": name, "name": name, "role": role, "accounts": accounts}
 
@@ -670,7 +713,7 @@ class UiBridge:
     @staticmethod
     def _clean_for_runtime(data):
         clean = copy.deepcopy(data)
-        for key in SECRET_KEYS:
+        for key in SECRET_KEYS | {account_names.PROFILE_KEY}:
             clean.pop(key, None)
         return clean
 
@@ -850,8 +893,13 @@ class UiBridge:
         slot = params.get("slot")
         index = params.get("index")
         if slot == "main" or index == 1:
+            # The bar replaces the main: the old main is dropped, not kept as an alt (it used to be
+            # pushed to alt 1, so clearing the new main brought the old one back).
+            old_main = values[0] if values else None
             if token in values:
                 values.remove(token)
+            if old_main is not None and old_main in values:
+                values.remove(old_main)
             values.insert(0, token)
             new_index = 1
         elif isinstance(index, int) and 2 <= index <= len(values):
