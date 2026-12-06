@@ -58,7 +58,7 @@
     {
       "path": "mudae_core/spheres.py",
       "url": "https://raw.githubusercontent.com/misutesu-desu/MudaRemote/v5.3.14/mudae_core/spheres.py",
-      "sha256": "97bb5d505bf7ebeb2fcafdd5741326f548c94bf3706f6ef396514e54b3efede5"
+      "sha256": "5853577bd72a5cd15e973cc726e61ea4c18a3741b86e3a8759b9babfedd16b87"
     },
     {
       "path": "mudae_core/filters.py",
@@ -123,7 +123,7 @@
     {
       "path": "mudae_core/sphere_runtime.py",
       "url": "https://raw.githubusercontent.com/misutesu-desu/MudaRemote/v5.3.14/mudae_core/sphere_runtime.py",
-      "sha256": "98ad6811761f41a146f11739e8dd6061e90b3317af8b9f8af6c30efb22b93658"
+      "sha256": "559b9d93605af189d596e3655135803fb2d91437c3a1cd3d9a492614954a152b"
     },
     {
       "path": "requirements.txt",
@@ -189,6 +189,11 @@
       "path": "mudae_core/perk_upgrade.py",
       "url": "https://raw.githubusercontent.com/misutesu-desu/MudaRemote/v5.3.14/mudae_core/perk_upgrade.py",
       "sha256": "160a36d118c39f422e519af6613a6e082b7703867c4f3684e7f79d7c3147e9f9"
+    },
+    {
+      "path": "mudae_core/oc_solver.py",
+      "url": "https://raw.githubusercontent.com/misutesu-desu/MudaRemote/v5.3.14/mudae_core/oc_solver.py",
+      "sha256": "a0ef7f7970f76b25d9c99deb815a5e125a1d1f6a652340b1c9f102b001b52d3f"
     }
   ],
   "apk_version": "1.2.37",
