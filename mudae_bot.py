@@ -3460,6 +3460,7 @@ def run_bot(preset_name, preset_data, log_function=print_log):
             lambda channel, message: guarded_send(channel, message, is_allowed=setup_allowed),
             channel, prefix=client.mudae_prefix, message=client.fast_setup_message,
             log=lambda message, level: BotLogger.log(message, preset_name, level),
+            wait=lambda seconds: pause_interruptible_sleep(client, seconds, abort_on_pause=True),
         )
 
     def log_fast_setup_error(error):
