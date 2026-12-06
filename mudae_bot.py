@@ -8807,7 +8807,7 @@ def run_bot(preset_name, preset_data, log_function=print_log):
         if update_event is not None:
             update_event.set()
         upgrader = client.perk_upgrader
-        if upgrader is not None and upgrader.reader.watching(getattr(after, 'id', None)):
+        if upgrader is not None and upgrader.reader.wants_edit(after):
             upgrader.on_edit(after)
         client.sphere_runtime.capture_sphere_game_bonus(after)
         observe_sphere_game_result(after)

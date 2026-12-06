@@ -738,5 +738,150 @@ class UpgradeNowTests(FlowBase):
         self.assertIn("Perk 10 stopped", upgrader.status)
 
 
+LIST_NAMES = ["Made Up List Pick {}".format(index) for index in range(1, 6)]
+
+
+class TitledMudae(FakeMudae):
+    """A one-page $mmz- with a chosen author line; it may reply to the command, stay silent or arrive by an edit."""
+
+    def __init__(self, ref, *, author, reply_to_command=False, silent=False, via_edit=False, **kwargs):
+        super().__init__(ref, [list(LIST_NAMES)], **kwargs)
+        self.author = author
+        self.reply_to_command = reply_to_command
+        self.silent = silent
+        self.via_edit = via_edit
+        self.mmz_id = None
+
+    def _list(self, page):
+        embed = NS(author=NS(name=self.author), title=None, description="\n".join(self.pages[0]),
+                   footer=NS(text="Page 1 / 1"))
+        return NS(id=self.list_id, channel=CHANNEL, embeds=[embed], components=[],
+                  reference=NS(message_id=self.mmz_id) if self.reply_to_command else None)
+
+    async def send(self, channel, text):
+        if text != "$mmz-":
+            return await super().send(channel, text)
+        self.sent.append(text)
+        self.next_id += 1
+        self.mmz_id = self.next_id
+        if self.silent:
+            return NS(id=self.mmz_id)
+        self.next_id += 1
+        self.list_id = self.next_id
+        loop = asyncio.get_running_loop()
+        if self.via_edit:  # posted empty first, then filled in by an edit
+            loop.call_soon(self.ref[0].on_message, NS(id=self.list_id, channel=CHANNEL, embeds=[], components=[],
+                                                      reference=None, content=""), "")
+            loop.call_soon(self.ref[0].on_edit, self._list(1))
+        else:
+            loop.call_soon(self.ref[0].on_message, self._list(1), "")
+        return NS(id=self.mmz_id)
+
+
+class ListReadingTests(FlowBase):
+    OWN_NAMES = ("made_up_login", "Shorty")
+
+    def make_titled(self, **kwargs):
+        ref = [None]
+        fake = TitledMudae(ref, **kwargs)
+        upgrader, _ = self.make()
+        upgrader._send = fake.send
+        upgrader.reader._send = fake.send
+        upgrader.reader._click = fake.click
+        ref[0] = upgrader
+        return upgrader, fake
+
+    def upgrade(self, upgrader):
+        return self.run_upgrade(upgrader, self.totals(5000), own_names=self.OWN_NAMES)
+
+    def test_own_list_leads_to_oic_and_each_step_is_logged(self):
+        upgrader, fake = self.make_titled(author="made_up_login's harem")
+        outcome = self.upgrade(upgrader)
+        self.assertEqual(outcome.status, "upgraded", outcome.reason)
+        self.assertEqual(fake.sent[1], "$oic " + " $ ".join(LIST_NAMES) + " $ 10")
+        logged = "\n".join(text for _level, text in self.logs)
+        self.assertIn("sent $mmz-", logged)
+        self.assertIn("list accepted - 5 name(s)", logged)
+        self.assertIn("sent $oic for 5 character(s)", logged)
+
+    def test_title_forms(self):
+        for author, names in (("Made_Up_Login's harem", self.OWN_NAMES),
+                              ("Fictional Marcus' harem", ("Fictional Marcus",)),
+                              ("Fictional Marcus\u2019 harem", ("Fictional Marcus",)),
+                              ("Fictional Marcus's harem", ("Fictional Marcus",)),
+                              ("Harem de made_up_login", self.OWN_NAMES),
+                              ("Harem von made_up_login", self.OWN_NAMES)):
+            with self.subTest(author=author):
+                upgrader, fake = self.make_titled(author=author)
+                outcome = self.run_upgrade(upgrader, self.totals(5000), own_names=names)
+                self.assertEqual(outcome.status, "upgraded", outcome.reason)
+
+    def test_list_filled_in_by_an_edit(self):
+        upgrader, fake = self.make_titled(author="made_up_login's harem", via_edit=True)
+        self.assertEqual(self.upgrade(upgrader).status, "upgraded")
+
+    def test_reply_to_our_command_is_ours_even_when_the_title_does_not_match(self):
+        upgrader, fake = self.make_titled(author="Unexpected Title's harem", reply_to_command=True)
+        self.assertEqual(self.upgrade(upgrader).status, "upgraded")
+
+    def test_another_users_list_is_ignored_and_the_reason_logged(self):
+        upgrader, fake = self.make_titled(author="someone_else_entirely's harem")
+        outcome = self.upgrade(upgrader)
+        self.assertEqual(outcome.status, "stopped")
+        self.assertEqual(fake.sent, ["$mmz-"])
+        self.assertIn("seen:", outcome.reason)
+        rejected = [text for _level, text in self.logs if "not taken" in text]
+        self.assertEqual(len(rejected), 1)
+        self.assertIn("someone_else_entirely", rejected[0])
+        self.assertIn("made_up_login", rejected[0])
+        self.assertFalse(upgrader.active)
+
+    def test_no_answer_says_no_list_was_seen(self):
+        upgrader, fake = self.make_titled(author="made_up_login's harem", silent=True)
+        outcome = self.upgrade(upgrader)
+        self.assertEqual(outcome.status, "stopped")
+        self.assertIn("no list seen", outcome.reason)
+        self.assertFalse(upgrader.active)
+        self.assertFalse(upgrader.reader.active)
+
+
+class AttemptDeadlineTests(unittest.TestCase):
+    def test_a_hanging_step_is_cut_off_and_the_account_released(self):
+        with tempfile.TemporaryDirectory() as directory:
+            store = AccountStateStore(os.path.join(directory, "state.json"))
+
+            async def never(channel, text):
+                await asyncio.sleep(3600)
+
+            async def wait(seconds):
+                return True
+
+            upgrader = PerkUpgrader(key=OWN_ID, store=store, send=never, click=mock_click, wait=wait,
+                                    log=lambda message, level: None, attempt_deadline=0.3)
+            seen_active = []
+
+            upgrader_totals = AccountTotals("TestUser")
+            upgrader_totals.set_total(SPHERES, 5000, "$tu")
+
+            async def run():
+                task = asyncio.ensure_future(upgrader.maybe_upgrade(
+                    CHANNEL, Perk10Settings(enabled=True), own_id=OWN_ID, own_names=("TestUser",),
+                    totals=upgrader_totals))
+                await asyncio.sleep(0.1)
+                seen_active.append(upgrader.active)
+                return await asyncio.wait_for(task, 5)
+
+            outcome = asyncio.run(run())
+            self.assertEqual(seen_active, [True])
+            self.assertEqual(outcome.status, "stopped")
+            self.assertIn("did not finish within", outcome.reason)
+            self.assertFalse(upgrader.active)
+            self.assertFalse(upgrader.reader.active)
+
+
+async def mock_click(button):
+    return True
+
+
 if __name__ == "__main__":
     unittest.main()
