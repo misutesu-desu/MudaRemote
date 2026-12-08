@@ -278,8 +278,10 @@ def configure_client(
     client.hybrid_panic_instant_claim_min_kakera = int(
         preset_data.get("hybrid_panic_instant_claim_min_kakera", 300) or 300
     )
+    # 0 turns the rank rule off; only an empty field falls back to the default.
+    hybrid_max_rank = preset_data.get("hybrid_panic_instant_claim_max_rank", 200)
     client.hybrid_panic_instant_claim_max_rank = int(
-        preset_data.get("hybrid_panic_instant_claim_max_rank", 200) or 200
+        200 if hybrid_max_rank in (None, "") else hybrid_max_rank
     )
     client.claim_rounds_thresholds = preset_data.get("claim_rounds_thresholds") or []
 
