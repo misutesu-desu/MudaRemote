@@ -3,7 +3,7 @@
   "changelog": "**🆕 MudaRemote v5.3.15**\n\n### 🐛 Bug Fixes\n- **Scheduled `$dk` On Time With Timing Variation:** With Timing Variation on, a time in Auto $dk Daily Schedule could wait until the next roll reset. The `$dk` now goes out at the time you set.\n- **No `$dk` Right After A Restart:** Starting the bot used to spend a stored `$dk` at once for a schedule time that passed hours earlier. Now only a time from the last 10 minutes still counts.\n- **Hybrid Instant Claim Max Rank Limit Can Be Turned Off:** Setting it to 0 used to bring back 200. 0 now turns the rank rule off.\n\n### ⚡ Improvements\n- **Why Auto `$rolls` Was Skipped:** When your rolls run out with a claim ready and the bot does not use `$rolls`, the log now names the setting that held it back.\n\nRestart the bot after updating.",
   "download_url": "https://raw.githubusercontent.com/misutesu-desu/MudaRemote/v5.3.15/mudae_bot.py",
   "exe_download_url": "https://github.com/misutesu-desu/MudaRemote/releases/download/v5.3.15/MudaRemote.exe",
-  "exe_sha256": "pending-github-actions",
+  "exe_sha256": "880aa08fc49adcb1162e471639a682f4ac7390194b32148241ed33b0a1873ee3",
   "source_files": [
     {
       "path": "mudae_bot.py",
