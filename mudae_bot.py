@@ -5318,7 +5318,9 @@ def run_bot(preset_name, preset_data, log_function=print_log):
                 )
             )
             timing_deadline = getattr(client, "_tu_timing_deadline_utc", None)
-            if recovering_claim or forced_status or lurker_panic_window_open(now_utc):
+            # A due Auto $dk time skips Timing Variation too: its random wait
+            # could push the $dk all the way to the next roll reset.
+            if recovering_claim or forced_status or dk_wake_due or lurker_panic_window_open(now_utc):
                 timing_deadline = now_utc
                 client._tu_timing_deadline_utc = timing_deadline
             if timing_deadline is None:
