@@ -80,7 +80,7 @@ class _Channel:
         return SimpleNamespace(id=len(self.sent), created_at=datetime.datetime.now(datetime.timezone.utc))
 
 
-def _build_runtime():
+def _build_runtime(**preset_overrides):
     bot = _Bot()
     mudae_bot._mobile_runtime_stop_event.clear()
     with mock.patch.object(mudae_bot.commands, "Bot", return_value=bot):
@@ -116,6 +116,7 @@ def _build_runtime():
                 "auto_us_limit": 10,
                 "auto_mk_enabled": False,
                 "auto_rolls_limit": 10,
+                **preset_overrides,
             },
             log_function=lambda *_args, **_kwargs: None,
         )
