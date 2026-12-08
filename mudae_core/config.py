@@ -177,6 +177,19 @@ def parse_dk_schedule_time(value):
     return ", ".join(sorted(set(parts))), []
 
 
+DK_SCHEDULE_UTC_OFFSET_LIMIT = 14 * 60
+
+
+def dk_schedule_utc_offset(data):
+    """The user's UTC offset in minutes for the Auto $dk times, or None for the machine's clock."""
+    value = data.get("dk_schedule_utc_offset")
+    if isinstance(value, bool) or not isinstance(value, int):
+        return None
+    if abs(value) > DK_SCHEDULE_UTC_OFFSET_LIMIT:
+        return None
+    return value
+
+
 def parse_inactive_hours(value):
     if isinstance(value, str):
         result = []
@@ -220,6 +233,9 @@ def validate_preset(data, resolved_token=None, require_runtime=True):
     errors = []
     _, dk_schedule_errors = parse_dk_schedule_time(data.get("dk_schedule_time", ""))
     errors.extend(dk_schedule_errors)
+    offset = data.get("dk_schedule_utc_offset")
+    if offset is not None and dk_schedule_utc_offset(data) is None:
+        errors.append("dk_schedule_utc_offset must be whole minutes between -840 and 840.")
     loot_mode = data.get("loot_mode", "off")
     if loot_mode not in ("off", "kl", "scrap"):
         errors.append("Loot mode must be off, kl, or scrap.")

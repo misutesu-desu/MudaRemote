@@ -65,6 +65,36 @@ def next_dk_schedule_at(schedule, local_now):
     return min(upcoming)
 
 
+def dk_schedule_now(utc_offset_minutes=None):
+    """Current time on the clock the Auto $dk times were written in.
+
+    A Cloud bot runs on a server in another time zone, so the desktop app sends
+    the user's UTC offset with the preset; without it the machine's clock is used.
+    """
+    if utc_offset_minutes is None:
+        return datetime.datetime.now().astimezone()
+    zone = datetime.timezone(datetime.timedelta(minutes=int(utc_offset_minutes)))
+    return datetime.datetime.now(zone)
+
+
+DK_SCHEDULE_START_GRACE = datetime.timedelta(minutes=10)
+
+
+def dk_window_passed_before_start(schedule, local_now, grace=DK_SCHEDULE_START_GRACE):
+    """The schedule window that passed well before the bot started, to mark it as used.
+
+    Without this a start or restart spends the $dk at once for a time that
+    passed hours ago. A time within ``grace`` still fires, so a restart right
+    after the minute does not lose it.
+    """
+    window = scheduled_dk_window_if_due(schedule, local_now)
+    if window is None:
+        return None
+    hour, minute = int(window[1][:2]), int(window[1][3:])
+    due = local_now.replace(hour=hour, minute=minute, second=0, microsecond=0)
+    return window if local_now - due > grace else None
+
+
 def _recover_interrupted_source_update(base_path):
     """Pure-stdlib crash recovery executed before any core packages are imported."""
     journal_path = os.path.join(base_path, "update_journal.json")
@@ -1352,6 +1382,11 @@ def run_bot(preset_name, preset_data, log_function=print_log):
         sphere_emojis=SPHERE_EMOJIS,
         slash_available=(Route is not None),
     )
+    _start_dk_schedule = parse_dk_schedule_time(client.dk_schedule_time)
+    if _start_dk_schedule is not None:
+        client._last_scheduled_dk_window = dk_window_passed_before_start(
+            _start_dk_schedule, dk_schedule_now(client.dk_schedule_utc_offset),
+        )
     client._live_preset_ready = False
     client._scheduled_roll_task = None
     client.perk_upgrader = None
@@ -1587,7 +1622,7 @@ def run_bot(preset_name, preset_data, log_function=print_log):
             return False
         return scheduled_dk_window_if_due(
             schedule,
-            datetime.datetime.now().astimezone(),
+            dk_schedule_now(client.dk_schedule_utc_offset),
             getattr(client, "_last_scheduled_dk_window", None),
         ) is not None
 
@@ -5533,7 +5568,7 @@ def run_bot(preset_name, preset_data, log_function=print_log):
                         # on cooldown, or the minute passes without a $tu.
                         schedule = parse_dk_schedule_time(schedule_value)
                         if schedule is not None:
-                            schedule_dk_schedule_refresh(schedule, datetime.datetime.now().astimezone())
+                            schedule_dk_schedule_refresh(schedule, dk_schedule_now(client.dk_schedule_utc_offset))
                     if client.dk_stock_count > 0:
                         scheduled_window = None
                         # Smart Power Refill spends $dk on low power; a
@@ -5545,7 +5580,7 @@ def run_bot(preset_name, preset_data, log_function=print_log):
                                 BotLogger.log("Invalid Auto $dk schedule; expected HH:MM local times separated by commas.", preset_name, "WARN")
                                 eligible = False
                             else:
-                                local_now = datetime.datetime.now().astimezone()
+                                local_now = dk_schedule_now(client.dk_schedule_utc_offset)
                                 scheduled_window = scheduled_dk_window_if_due(
                                     schedule, local_now,
                                     getattr(client, "_last_scheduled_dk_window", None),

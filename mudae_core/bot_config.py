@@ -10,6 +10,7 @@ import datetime
 from datetime import timezone
 from types import SimpleNamespace
 
+from mudae_core.config import dk_schedule_utc_offset
 from mudae_core.claiming import expand_claim_emojis, valuable_rt_settings
 from mudae_core.fast_setup import setup_round
 from mudae_core.perk_upgrade import Perk10Settings
@@ -194,6 +195,7 @@ def configure_client(
     client.auto_dk_enabled = preset_data.get("auto_dk_enabled", True)
     client.dk_power_management = preset_data.get("dk_power_management", False)
     client.dk_schedule_time = preset_data.get("dk_schedule_time", "")
+    client.dk_schedule_utc_offset = dk_schedule_utc_offset(preset_data)
     client._last_scheduled_dk_window = None
     client._dk_schedule_wake_handle = None
     client._dk_schedule_wake_at = None
@@ -708,7 +710,7 @@ LIVE_CONFIG_ATTRIBUTES = frozenset({
     "auto_free_claim_enabled", "humanization_enabled",
     "humanization_window_minutes", "humanization_inactivity_seconds",
     "inactive_hours", "auto_dk_enabled", "dk_power_management",
-    "dk_schedule_time", "max_dk_power", "auto_dk_min_power", "only_chaos",
+    "dk_schedule_time", "dk_schedule_utc_offset", "max_dk_power", "auto_dk_min_power", "only_chaos",
     "perk_eight_only", "shop_perk_7_only", "kakera_filter_match_mode",
     "mk_only", "auto_us_enabled", "auto_us_limit", "auto_us_stop_on_claim",
     "bulk_us_enabled", "auto_mk_enabled", "auto_mk_full_power_only",
