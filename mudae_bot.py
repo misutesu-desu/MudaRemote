@@ -4520,6 +4520,15 @@ def run_bot(preset_name, preset_data, log_function=print_log):
             request_status_refresh({"rolls"}, reason="auto-rolls-command-acknowledged", urgent=True)
             return
 
+        # With the claim still ready a skipped $rolls looks like a fault, so say which setting held it back.
+        rolls_skip_reason = {
+            "key-mode-disabled": "Key Farming Mode is on and Use Daily Rolls for Keys is off",
+            "outside-claim-hour": "Only Use Daily Rolls in Claim Hour is on and this is not the claim hour",
+            "limit-reached": "Maximum times to use daily rolls is reached",
+        }.get(post_batch_rolls_decision)
+        if rolls_skip_reason and client.auto_rolls_enabled and client.claim_right_available:
+            BotLogger.log(f"Auto $rolls not used: {rolls_skip_reason}.", preset_name, "INFO")
+
         if client.collected_rolls:
             try:
                 await handle_mudae_messages(
