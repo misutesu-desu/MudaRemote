@@ -3,7 +3,7 @@
   "changelog": "**🆕 MudaRemote v5.3.16**\n\n### 🐛 Bug Fixes\n- **Rolls Getting Stuck** — The bot now checks your remaining rolls if Mudae doesn’t acknowledge `$rolls` around a roll reset.\n- **Perk 10 on Small Harems** — Automatic Perk 10 upgrades now work with single-page `$mmz-` lists that have no page numbers.\n- **More Reliable Perk 10 Upgrades** — The bot recognizes more harem titles in different languages and can read lists that Mudae fills in by editing a message.\n- **Emoji Artwork on Python 3.8** — Fixed missing emoji images in the emoji picker.\n\n### ⚡ Improvements\n- **Automatic Recovery** — If rolling stalls on one account, the bot can restart that account’s roll loop without interrupting your other accounts.\n- **Clearer Perk 10 Logs** — The logs now explain why a list was skipped. Stuck upgrade attempts time out so your account can continue rolling.\n\nThanks to YoRu72 for the contributions! ❤️\n\nRestart the bot after updating.",
   "download_url": "https://raw.githubusercontent.com/misutesu-desu/MudaRemote/v5.3.16/mudae_bot.py",
   "exe_download_url": "https://github.com/misutesu-desu/MudaRemote/releases/download/v5.3.16/MudaRemote.exe",
-  "exe_sha256": "pending-github-actions",
+  "exe_sha256": "4281dba5ce5a1f84e48c9abd241d648439dfb5c775d4161e5a255324ab76e5d7",
   "source_files": [
     {
       "path": "mudae_bot.py",
