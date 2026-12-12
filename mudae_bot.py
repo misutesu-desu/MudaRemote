@@ -399,6 +399,7 @@ from mudae_core.claiming import restore_rule, restore_skip_reason, rt_not_used_l
 from mudae_core.fast_setup import FastSetup
 from mudae_core.perk_upgrade import Perk10Settings, PerkUpgrader, sphere_games_pending
 from mudae_core import manual_commands as _manual
+from mudae_core import loop_watchdog as _loop_watchdog
 from mudae_core.claiming import CLAIM_WINDOW_SECONDS, hybrid_defers_roll, roll_age_seconds, window_closed_line
 from mudae_core.memory_diag import install_interaction_limit, memory_report, release_free_memory
 from mudae_core.key_limit import AREA_OTHER, end_key_limit_pause, key_limit_blocks, start_key_limit_pause
@@ -460,6 +461,12 @@ TU_GLOBAL_INTERVAL_SECONDS = 2.0
 # rolling) forever; after this much cumulative quiet-channel waiting, send $tu
 # regardless of the last message age.
 TU_INACTIVITY_MAX_TOTAL_WAIT_SECONDS = 120.0
+# Upper bounds for every await of one $tu exchange. Pacing slots and the quiet
+# channel check are bounded on their own; these cover the send itself (pacer
+# lock, Discord HTTP, slash fallback) and the history fallback, so the status
+# loop can never wait on a $tu without a deadline.
+TU_SEND_TIMEOUT_SECONDS = 300.0
+TU_HISTORY_TIMEOUT_SECONDS = 10.0
 
 def _client_rolls_in_guild(client, guild_id):
     """Return whether the client's roll channel is in this server.
@@ -820,7 +827,8 @@ async def cache_mudae_emoji_asset(emoji):
         os.replace(temporary, destination)
 
     try:
-        await asyncio.to_thread(download)
+        # run_in_executor, not asyncio.to_thread: Python 3.8 is supported and to_thread is 3.9+.
+        await asyncio.get_running_loop().run_in_executor(None, download)
     except Exception:
         # The picker retains its built-in colour fallback if Discord's CDN is
         # unavailable or a custom emoji has been removed.
@@ -1473,6 +1481,17 @@ def run_bot(preset_name, preset_data, log_function=print_log):
         event = getattr(client, '_immediate_check_event', None)
         if event is not None:
             event.set()
+
+    client._loop_progress = _loop_watchdog.LoopProgress()
+    client._loop_stall_minutes = _loop_watchdog.stall_minutes_setting(
+        preset_data.get("loop_watchdog_minutes", _loop_watchdog.DEFAULT_STALL_MINUTES)
+    )
+
+    def note_loop_progress(wait_seconds=0.0, reason=None):
+        """The main loop did real work; its next step is due after ``wait_seconds``."""
+        progress = getattr(client, "_loop_progress", None)
+        if progress is not None:
+            progress.mark(wait_seconds, reason)
 
     def request_status_refresh(fields=None, reason="state-change", urgent=False):
         _is_new, is_coalesced = coalesce_status_request(
@@ -3294,6 +3313,9 @@ def run_bot(preset_name, preset_data, log_function=print_log):
                     preset_name,
                     "INFO",
                 )
+                loop_progress = getattr(client, "_loop_progress", None)
+                if loop_progress is not None:
+                    loop_progress.mark(remaining + 0.5, "quiet-channel-wait")
                 waited = True
                 if not await active_delay(remaining + 0.5):
                     return False, waited
@@ -3305,6 +3327,32 @@ def run_bot(preset_name, preset_data, log_function=print_log):
                     "DEBUG",
                 )
                 return True, waited
+
+    def log_no_tu_reply(request_started_at, backoff):
+        """The one WARN line for a $tu that got no usable reply in time."""
+        note_loop_progress(backoff, "tu-retry")
+        waited = (datetime.datetime.now(timezone.utc) - request_started_at).total_seconds()
+        BotLogger.log(
+            f"No reply to $tu after {max(0.0, waited):.0f}s; trying again in {backoff:.0f}s.",
+            preset_name,
+            "WARN",
+        )
+
+    async def find_recent_tu_reply(channel, request_started_at):
+        """Look for a $tu reply the live listener missed, within a deadline."""
+        async def scan():
+            async for msg in channel.history(limit=15):
+                created_at = getattr(msg, 'created_at', None)
+                if created_at is not None and created_at < request_started_at - datetime.timedelta(seconds=1):
+                    continue
+                if is_tu_response_for_self(msg):
+                    return msg.content
+            return None
+
+        try:
+            return await asyncio.wait_for(scan(), timeout=TU_HISTORY_TIMEOUT_SECONDS)
+        except asyncio.TimeoutError:
+            return None
 
     async def send_tu_command(channel):
         if client.is_paused or is_maintenance_active(): return False
@@ -3561,6 +3609,7 @@ def run_bot(preset_name, preset_data, log_function=print_log):
 
     async def main_status_loop(client, channel):
         BotLogger.log("Main status loop started.", preset_name, "INFO")
+        note_loop_progress(0.0, "loop-start")
         while not client.is_closed():
             try:
                 if client.is_paused:
@@ -3574,6 +3623,7 @@ def run_bot(preset_name, preset_data, log_function=print_log):
             except asyncio.CancelledError: break
             except Exception as e:
                 BotLogger.log(f"Main loop error: {e}. Retrying in 60s.", preset_name, "ERROR")
+                note_loop_progress(60.0, "loop-error")
                 await asyncio.sleep(60)
 
     def recover_after_reconnect():
@@ -3753,6 +3803,96 @@ def run_bot(preset_name, preset_data, log_function=print_log):
         clear_pending_mk_roll(reason="discord-disconnect")
         release_roll_count_reconciliation(client)
 
+    def main_loop_watchdog_exempt():
+        """States in which the main loop is meant to be quiet, or is not ours to restart."""
+        return bool(
+            not client.rolling_enabled
+            or client.loot_automation is not None
+            or getattr(client, "_main_loop_task", None) is None
+            or getattr(client, "_runtime_stopping", False)
+            or _mobile_runtime_stop_event.is_set()
+            or client.is_paused
+            or is_maintenance_active()
+            or key_limit_blocks(client, AREA_OTHER)
+            or is_inactive_hour()
+            or getattr(client, "latency", 0.0) == float("inf")
+        )
+
+    def main_loop_known_wait_monotonic():
+        """The latest deadline the loop is quietly and legitimately waiting for."""
+        owner = client.normal_roll_action_owner
+        now_utc = datetime.datetime.now(timezone.utc)
+        timing_wait_until = None
+        claim_reset = getattr(client, "next_claim_reset_at_utc", None)
+        if (getattr(client, "time_rolls_to_claim_reset", False)
+                and not client.claim_right_available and claim_reset is not None):
+            timing_wait_until = claim_reset - datetime.timedelta(minutes=60)
+        deadline_utc = _loop_watchdog.known_wait_deadline_utc(
+            owner_state=owner.state,
+            owner_deadline_utc=owner.deadline_utc,
+            next_claim_reset_at_utc=claim_reset,
+            roll_reset_at_utc=getattr(client, "roll_reset_at_utc", None),
+            manual_sync_at_utc=getattr(client, "_manual_roll_sync_at_utc", None),
+            timing_wait_until_utc=timing_wait_until,
+        )
+        return _loop_watchdog.utc_to_monotonic(deadline_utc, now_utc, client._loop_progress.now())
+
+    def restart_stalled_main_loop(overdue_seconds):
+        """Restart this account's main loop and clear what kept it from asking $tu."""
+        BotLogger.log(_loop_watchdog.stall_warning(overdue_seconds), preset_name, "WARN")
+        owner = client.normal_roll_action_owner
+        reconciling = owner.state == "executing" and owner.cycle_id in {
+            getattr(client, "_auto_rolls_ack_ambiguous_cycle_id", None),
+            getattr(client, "_auto_rolls_reconcile_cycle_id", None),
+        }
+        if owner.state == "executing" and not reconciling:
+            # The batch stopped reporting rolls: treat it like a failed action.
+            action_task = getattr(client, "_owned_normal_action_task", None)
+            if action_task is not None and not action_task.done():
+                action_task.cancel()
+            stalled_cycle = owner.cycle_id
+            owner.defer(stalled_cycle)
+            owner.resume_claim(stalled_cycle)
+            client._normal_roll_transaction_cycle_id = None
+            client.is_actively_rolling = False
+            _schedule_owned_normal_action_callback(stalled_cycle, 10.0, replace_existing=True)
+        sync_handle = getattr(client, "_roll_count_sync_handle", None)
+        if sync_handle is not None and not sync_handle.cancelled():
+            sync_handle.cancel()
+        client._roll_count_sync_handle = None
+        client._roll_count_sync_cycle_id = None
+        client._roll_count_sync_at_utc = None
+        client._roll_count_sync_requested_cycle_id = None
+        client._status_cycle_not_before_monotonic = 0.0
+        request_status_refresh({"claim", "rolls"}, reason="loop-watchdog", urgent=True)
+        old_task = getattr(client, "_main_loop_task", None)
+        if old_task is not None and not old_task.done():
+            old_task.cancel()
+        channel = getattr(client, "_main_channel", None)
+        if channel is not None:
+            client._main_loop_task = client.loop.create_task(main_status_loop(client, channel))
+        note_loop_progress(0.0, "watchdog-restart")
+        return True
+
+    def check_main_loop_progress():
+        """Restart the main loop once it is far past its own announced deadline."""
+        progress = getattr(client, "_loop_progress", None)
+        if progress is None:
+            return False
+        if main_loop_watchdog_exempt():
+            # Quiet by design; the stall clock starts again when this ends.
+            note_loop_progress(0.0, "exempt")
+            return False
+        try:
+            extra_deadline = main_loop_known_wait_monotonic()
+        except Exception:
+            extra_deadline = None
+        if not progress.is_stalled(client._loop_stall_minutes, extra_deadline):
+            return False
+        return restart_stalled_main_loop(progress.overdue_seconds(extra_deadline))
+
+    client._check_main_loop_progress = check_main_loop_progress
+
     async def health_monitor_task():
         unhealthy = 0
         checks = 0
@@ -3765,6 +3905,10 @@ def run_bot(preset_name, preset_data, log_function=print_log):
                 if fast_setup_deferred and manual_busy_reason() is None:
                     await run_live_fast_setup()
             request_hourly_status_refresh()
+            try:
+                check_main_loop_progress()
+            except Exception as e:
+                BotLogger.log(f"Main loop watchdog error: {e}", preset_name, "ERROR")
             checks += 1
             # One minute per check: give freed memory back to the OS every hour.
             if checks % 60 == 5:
@@ -4087,6 +4231,7 @@ def run_bot(preset_name, preset_data, log_function=print_log):
             client._predicted_roll_action_handle = None
             client._predicted_roll_action_cycle_id = None
             task = client.loop.create_task(execute_owned_normal_roll_action(logical_roll_cycle_id))
+            client._owned_normal_action_task = task
             if task is not None:
                 task.add_done_callback(recover_failed_normal_action)
 
@@ -4342,6 +4487,7 @@ def run_bot(preset_name, preset_data, log_function=print_log):
             return 0.0
         hold_seconds = seconds_left - panic_lead_minutes() * 60.0
         BotLogger.log(f"Lurking Mode: Holding the rolls. Panic in {int(hold_seconds // 60)}m.", preset_name, "INFO")
+        note_loop_progress(max(1.0, hold_seconds), "lurker-hold")
         return max(1.0, hold_seconds)
 
     async def play_sphere_boards_before_batch(channel, logical_roll_cycle_id):
@@ -4676,7 +4822,14 @@ def run_bot(preset_name, preset_data, log_function=print_log):
                 if getattr(client, "_roll_count_sync_requested_cycle_id", None) == cycle_id:
                     client._roll_count_sync_requested_cycle_id = None
                 return
-            if client.normal_roll_action_owner.state == "executing":
+            sync_owner = client.normal_roll_action_owner
+            if sync_owner.state == "executing" and sync_owner.cycle_id not in {
+                getattr(client, "_auto_rolls_ack_ambiguous_cycle_id", None),
+                getattr(client, "_auto_rolls_reconcile_cycle_id", None),
+            }:
+                # A running batch reaches its own handoff. An owner that only
+                # waits for its Auto $rolls $tu is not running: re-arming here
+                # forever kept that $tu from ever being sent.
                 client._roll_count_sync_handle = client.loop.call_later(
                     10.0, run_private_roll_count_sync
                 )
@@ -5123,7 +5276,9 @@ def run_bot(preset_name, preset_data, log_function=print_log):
             dk_wake_due = action_status_policy != "defer-executing" and scheduled_dk_wake_due()
             if dk_wake_due:
                 suppress_physical_tu = False
-            private_count_sync_pending = bool(
+            # The reconciliation $tu after an unacknowledged Auto $rolls also
+            # answers the private count; never let that sync hold it back.
+            private_count_sync_pending = action_status_policy != "allow-reconciliation" and bool(
                 getattr(client, "last_tu_snapshot_complete", False)
                 and getattr(client, "_roll_count_sync_cycle_id", None) == client.current_roll_cycle_id
                 and getattr(client, "_roll_count_sync_handle", None) is not None
@@ -5349,6 +5504,7 @@ def run_bot(preset_name, preset_data, log_function=print_log):
                 client._tu_timing_deadline_utc = timing_deadline
                 remaining = (timing_deadline - now_utc).total_seconds()
                 if remaining > 0:
+                    note_loop_progress(remaining, "timing-variation")
                     BotLogger.log(
                         f"Timing Variation: waiting {remaining / 60:.1f}m before $tu. "
                         "Available rolls will start after the response when the channel is quiet.",
@@ -5358,6 +5514,7 @@ def run_bot(preset_name, preset_data, log_function=print_log):
                 return
 
             if not recovering_claim and not forced_status and client.tu_query_count > 0 and client.delay_seconds > 0:
+                note_loop_progress(client.delay_seconds, "configured-delay")
                 await _interruptible_sleep(client.delay_seconds)
             reason_text = skip_reason
             tu_may_reconcile_pending_power = any(
@@ -5391,7 +5548,13 @@ def run_bot(preset_name, preset_data, log_function=print_log):
                             # Include changes arriving while the send awaits
                             # Discord's acknowledgement, not just after it.
                             tu_power_revision = client.dk_power_revision
-                        if not await send_tu_command(cmd_channel):
+                        try:
+                            tu_sent = await asyncio.wait_for(
+                                send_tu_command(cmd_channel), timeout=TU_SEND_TIMEOUT_SECONDS,
+                            )
+                        except asyncio.TimeoutError:
+                            tu_sent = None
+                        if not tu_sent:
                             # A delayed reply can arrive while the retry waits
                             # for channel inactivity or its global pacing slot.
                             if response_future.done():
@@ -5401,6 +5564,10 @@ def run_bot(preset_name, preset_data, log_function=print_log):
                                 client._tu_skipped_stale = False
                                 return
                             backoff = record_tu_failure(client)
+                            if tu_sent is None:
+                                log_no_tu_reply(request_started_at, backoff)
+                                return
+                            note_loop_progress(backoff, "tu-retry")
                             BotLogger.log(
                                 f"Failed to send $tu. Retrying in {backoff:.0f}s.",
                                 preset_name,
@@ -5412,13 +5579,7 @@ def run_bot(preset_name, preset_data, log_function=print_log):
                         try:
                             tu_content = await asyncio.wait_for(asyncio.shield(response_future), timeout=timeout)
                         except asyncio.TimeoutError:
-                            async for msg in cmd_channel.history(limit=15):
-                                created_at = getattr(msg, 'created_at', None)
-                                if created_at is not None and created_at < request_started_at - datetime.timedelta(seconds=1):
-                                    continue
-                                if is_tu_response_for_self(msg):
-                                    tu_content = msg.content
-                                    break
+                            tu_content = await find_recent_tu_reply(cmd_channel, request_started_at)
                         if tu_content:
                             break
                         if attempt == 0 and not await active_delay(2.0):
@@ -5435,10 +5596,11 @@ def run_bot(preset_name, preset_data, log_function=print_log):
 
                 if not tu_content:
                     backoff = record_tu_failure(client)
-                    BotLogger.log(f"Failed to get $tu response. Retrying in {backoff:.0f}s (2-command limit).", preset_name, "ERROR")
+                    log_no_tu_reply(request_started_at, backoff)
                     return
 
                 record_tu_success(client)
+                note_loop_progress(0.0, "tu-answered")
                 # Reset skip reason cache after successful physical $tu
                 client._last_tu_skip_reason_key = None
                 c_lower = tu_content.lower()
@@ -6178,6 +6340,7 @@ def run_bot(preset_name, preset_data, log_function=print_log):
                 if is_inactive_hour():
                     wait_s = seconds_until_active()
                     BotLogger.log("Sleeping until active period (Auto rolls interrupted).", preset_name, "RESET")
+                    note_loop_progress(wait_s, "inactive-hours")
                     await _interruptible_sleep(wait_s)
                     return
 
@@ -6610,6 +6773,7 @@ def run_bot(preset_name, preset_data, log_function=print_log):
 
                 if wait_s > 2:
                     BotLogger.log(f"Timing rolls for claim reset within the safe roll window. Waiting {wait_s/60:.1f}m.", preset_name, "RESET")
+                    note_loop_progress(wait_s, "timed-roll-wait")
                     if not await active_delay(wait_s):
                         mark_status_dirty(client, {"rolls"}, reason="timed-roll-wait-interrupted")
                         return
@@ -6721,6 +6885,7 @@ def run_bot(preset_name, preset_data, log_function=print_log):
             client.rolls_left = remaining_batch_rolls
         consecutive_failures = 0
         while remaining_batch_rolls > 0:
+            note_loop_progress(0.0, "rolling")
             if client.is_paused or is_maintenance_active():
                 mark_status_dirty(client, {"rolls"}, reason="rolling-interrupted")
                 break
@@ -8479,6 +8644,7 @@ def run_bot(preset_name, preset_data, log_function=print_log):
             BotLogger.log(f"Waiting {wait_seconds/60:.1f}m for hard state deadline ({reason}).", preset_name, "RESET")
         else:
             BotLogger.log(f"Waiting {wait_seconds/60:.1f}m ({reason}).", preset_name, "RESET")
+        note_loop_progress(wait_seconds, "announced-wait")
         deadline = time.monotonic() + wait_seconds
         # A fresh $tu defers spheres until claim/roll state is settled. Drain
         # before sleeping: check_status's finally may be a full reset away.
@@ -8531,6 +8697,7 @@ def run_bot(preset_name, preset_data, log_function=print_log):
         if is_inactive_hour():
             wait_s = seconds_until_active()
             BotLogger.log(f"Inactive hours. Sleeping {wait_s/60:.0f}m.", preset_name, "RESET")
+            note_loop_progress(wait_s, "inactive-hours")
             await _interruptible_sleep(wait_s)
             if getattr(client, "_runtime_stopping", False):
                 return
@@ -8853,7 +9020,7 @@ def run_bot(preset_name, preset_data, log_function=print_log):
         if update_event is not None:
             update_event.set()
         upgrader = client.perk_upgrader
-        if upgrader is not None and upgrader.reader.watching(getattr(after, 'id', None)):
+        if upgrader is not None and upgrader.reader.wants_edit(after):
             upgrader.on_edit(after)
         client.sphere_runtime.capture_sphere_game_bonus(after)
         observe_sphere_game_result(after)

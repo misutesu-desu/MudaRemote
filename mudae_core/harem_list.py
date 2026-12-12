@@ -50,7 +50,9 @@ RETRY_DELAY_SECONDS = (1.5, 3.0)
 _CUSTOM_EMOJI = re.compile(r"<a?:[A-Za-z0-9_~]+:\d+>")
 _PAGE_FOOTER = re.compile(r"(?:page|p[aá]gina|seite)\s*(?P<i>\d+)\s*/\s*(?P<n>\d+)", re.IGNORECASE)
 _MMI_FOOTER = re.compile(r"belongs to\s+(?P<owner>.+?)\s*~~\s*(?P<i>\d+)\s*/\s*(?P<n>\d+)", re.IGNORECASE)
-_AUTHOR = re.compile(r"^(?P<owner>.+?)(?:'|’)s\s+harem\b", re.IGNORECASE)
+# «Name's harem», «Names' harem» (a name ending in s), and the localized «Harem de/di/von Name».
+_AUTHOR = re.compile(r"^(?P<owner>.+?)(?:'|’)s?\s+harem\b", re.IGNORECASE)
+_AUTHOR_LOCALIZED = re.compile(r"^har[eé]m\s+(?:de|di|da|do|von|van)\s+(?P<owner>.+?)\s*$", re.IGNORECASE)
 _TOTAL_VALUE = re.compile(r"total value\s*:\s*\**\s*(?P<num>" + NUMBER + r")", re.IGNORECASE)
 _RANK_LINE = re.compile(r"^#(?P<rank>\d+)\s*[-–—]\s*(?P<name>.+?)\s+(?P<num>" + NUMBER + r")\s*ka\s*$", re.IGNORECASE)
 _HEADER_LINE = re.compile(r"^(?:avg|average|top\s*\d+\s*value|total value)\s*:", re.IGNORECASE)
@@ -127,7 +129,8 @@ def has_visible_text(text) -> bool:
 
 
 def owner_from_author(author_text) -> Optional[str]:
-    match = _AUTHOR.match(clean_line(author_text))
+    text = clean_line(author_text)
+    match = _AUTHOR.match(text) or _AUTHOR_LOCALIZED.match(text)
     return match.group("owner").strip() if match else None
 
 
@@ -208,11 +211,14 @@ def parse_harem_page(message, kind) -> Optional[HaremPage]:
         return HaremPage(kind, owner, index, total, names=(name,) if name else (), card_value=value,
                          message_id=message_id, channel_id=channel_id)
 
-    footer = parse_page_footer(parts["footer"])
     owner = owner_from_author(parts["author"])
-    if footer is None or owner is None:
+    if owner is None:
         return None
-    page, pages = footer
+    # A list that fits on one page has no «Page i / N» footer at all (a small account's $mmz-): page 1 of 1.
+    footer = parse_page_footer(parts["footer"])
+    if footer is None and parts["footer"].strip():
+        return None
+    page, pages = footer if footer is not None else (1, 1)
     lines = [clean_line(line) for line in parts["description"].splitlines()]
     if kind == LIST_MMRK:
         total = None
@@ -235,6 +241,7 @@ def parse_harem_page(message, kind) -> Optional[HaremPage]:
 
 
 def owner_matches(owner, own_names) -> bool:
+    """The list's owner is one of this account's names (username, global name, server nick), case-folded."""
     folded = clean_line(owner).casefold()
     return bool(folded) and any(folded == clean_line(name).casefold() for name in own_names or () if name)
 
@@ -580,6 +587,24 @@ class HaremListReader:
     def on_edit(self, message):
         for queue in self._watchers.get(_get(message, "id"), ()):
             queue.put_nowait(message)
+        pending = self._pending
+        if pending is not None:
+            # The answer to our command may first appear empty/loading and be filled in by an edit.
+            channel = _get(message, "channel")
+            channel_id = _get(channel, "id") if channel is not None else _get(message, "channel_id")
+            if channel_id == pending[0]:
+                pending[2].put_nowait(message)
+
+    def wants_edit(self, message) -> bool:
+        """True when an edit of ``message`` must be fed to ``on_edit`` (a turned page, or the answer being read)."""
+        if self.watching(_get(message, "id")):
+            return True
+        pending = self._pending
+        if pending is None:
+            return False
+        channel = _get(message, "channel")
+        channel_id = _get(channel, "id") if channel is not None else _get(message, "channel_id")
+        return channel_id == pending[0]
 
     def _watch(self, message_id):
         queue = asyncio.Queue()
@@ -592,6 +617,12 @@ class HaremListReader:
             queues.remove(queue)
             if not queues:
                 self._watchers.pop(message_id, None)
+
+    def _reject(self, kind, rejected, why):
+        if why in rejected:
+            return
+        rejected.append(why)
+        self.note("{}: not taken - {}.".format(self.tag(kind), why))
 
     # -- reading ---------------------------------------------------------
     async def open(self, channel, kind, own_names, *, prefix="$") -> ListRead:
@@ -610,11 +641,15 @@ class HaremListReader:
                 return ListRead("failed", "the ${} command could not be sent".format(kind))
             sent_id = _get(receipt, "id")
             self._pending = (channel_id, sent_id, queue)
+            self.note("{}: sent {}{}; waiting up to {:.0f} s for this account's list (names: {}).".format(
+                self.tag(kind), prefix or "$", kind, self.reply_timeout, ", ".join(self.own_names) or "none"))
             deadline = self._monotonic() + self.reply_timeout
+            rejected = []  # why each harem list seen while waiting was not taken (no ids)
             while True:
                 remaining = deadline - self._monotonic()
                 if remaining <= 0:
-                    return ListRead("failed", "no ${} list of this account arrived in time".format(kind))
+                    return ListRead("failed", "no ${} list of this account arrived in time{}".format(
+                        kind, " (seen: {})".format("; ".join(rejected[-3:])) if rejected else " (no list seen)"))
                 try:
                     message = await asyncio.wait_for(queue.get(), timeout=min(remaining, 0.5))
                 except asyncio.TimeoutError:
@@ -623,12 +658,21 @@ class HaremListReader:
                     continue
                 reference = _get(message, "reference")
                 replied_to = _get(reference, "message_id") if reference is not None else None
-                if replied_to is not None and sent_id is not None and replied_to != sent_id:
-                    continue  # answers someone else's command
                 page = parse_harem_page(message, kind)
+                if replied_to is not None and sent_id is not None and replied_to != sent_id:
+                    if page is not None:
+                        self._reject(kind, rejected, "a list titled \"{}'s harem\" answers another command".format(page.owner))
+                    continue  # answers someone else's command
                 if page is None:
+                    author = _parts(message) or {}
+                    if "harem" in _text(author.get("author")).casefold():
+                        self._reject(kind, rejected, "an embed \"{}\" is not a ${} list page".format(
+                            clean_line(author.get("author"))[:80], kind))
                     continue
-                if not owner_matches(page.owner, own_names):
+                answers_ours = replied_to is not None and replied_to == sent_id
+                if not owner_matches(page.owner, own_names) and not answers_ours:
+                    self._reject(kind, rejected, "a list titled \"{}'s harem\" is not this account's (expected one of: {})".format(
+                        page.owner, ", ".join(self.own_names) or "no names"))
                     continue  # another user's list in the channel
                 layout = analyze_pager(message)
                 self.note("{}: opened — {}; {}; rule: {}{}".format(

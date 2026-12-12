@@ -73,6 +73,9 @@ ACK_TIMEOUT_SECONDS = 20.0
 # After a Characters not found reply without a question (every name unknown).
 FOLLOWUP_TIMEOUT_SECONDS = 5.0
 EMPTY_RECHECK_SECONDS = 6 * 3600.0
+# One whole upgrade (list read + every command) never keeps the account busy longer than this:
+# rolls wait while ``active``, so a stuck send or wait is cut off and the account released.
+ATTEMPT_DEADLINE_SECONDS = 900.0
 NOT_FOUND_MEMORY_MAX = 1000
 
 STATE_SECTION_UPGRADES = "perk10_upgrades"
@@ -394,7 +397,8 @@ class PerkUpgrader:
     def __init__(self, *, key, store, send, click, wait, log, clock=_now, monotonic=time.monotonic,
                  question_timeout=QUESTION_TIMEOUT_SECONDS, ack_timeout=ACK_TIMEOUT_SECONDS,
                  followup_timeout=FOLLOWUP_TIMEOUT_SECONDS, backoff_steps=BACKOFF_STEPS_SECONDS,
-                 answer_delay=(1.1, 2.6), between_commands=(2.0, 4.0), reader=None):
+                 answer_delay=(1.1, 2.6), between_commands=(2.0, 4.0), reader=None,
+                 attempt_deadline=ATTEMPT_DEADLINE_SECONDS):
         self.key = key
         self.store = store
         self._send = send
@@ -408,6 +412,7 @@ class PerkUpgrader:
         self.backoff_steps = tuple(backoff_steps)
         self.answer_delay = answer_delay
         self.between_commands = between_commands
+        self.attempt_deadline = attempt_deadline
         self.reader = reader or HaremListReader(send=send, click=click, wait=wait, log=self._log, monotonic=monotonic)
         self.state = IDLE
         self.status = "Perk 10: idle."
@@ -546,7 +551,13 @@ class PerkUpgrader:
         )
         self._queue = asyncio.Queue()
         try:
-            outcome = await self._run(channel, settings, prefix, totals, games, busy, manual)
+            try:
+                outcome = await asyncio.wait_for(self._run(channel, settings, prefix, totals, games, busy, manual),
+                                                 timeout=self.attempt_deadline)
+            except asyncio.TimeoutError:
+                await self._answer_no_if_open(channel)
+                outcome = UpgradeOutcome("stopped", "the upgrade did not finish within {:.0f} s (state: {}); released".format(
+                    self.attempt_deadline, self.state))
         except asyncio.CancelledError:
             await self._answer_no_if_open(channel)
             raise
@@ -671,6 +682,8 @@ class PerkUpgrader:
                 break
             page = following
             pages_read += 1
+        self._log("Perk 10: $mmz- list accepted - {} name(s) listed on {} page(s), {} usable, {} wanted.".format(
+            listed, pages_read, len(names), count), "INFO")
         if not names:
             reason = ("$mmz- lists no character without the perk-10 upgrade" if listed == 0 else
                       "every name $mmz- listed was reported not found before")
@@ -756,6 +769,7 @@ class PerkUpgrader:
         if not sent_command:
             return UpgradeOutcome("stopped", "the {} command could not be sent".format(verb))
         command_id = getattr(sent_command, "id", None)
+        self._log("Perk 10: sent {} for {} character(s); waiting for the question.".format(verb, len(chunk)), "INFO")
 
         self.state = AWAITING_QUESTION
         not_found: List[str] = []
