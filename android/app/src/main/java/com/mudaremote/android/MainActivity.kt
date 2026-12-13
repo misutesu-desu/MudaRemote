@@ -1332,7 +1332,8 @@ class MainActivity : ComponentActivity() {
                     container.addView(desc)
                 }
 
-                val chipList = ChipListView(this, key, value) { updatedArray ->
+                val tokenNames: Map<String, String> = if (key == "tokens") AccountNames.load(filesDir) else emptyMap()
+                val chipList = ChipListView(this, key, value, tokenNames) { updatedArray ->
                     profiles[currentProfile]?.put(key, updatedArray)
                 }.apply {
                     tag = key

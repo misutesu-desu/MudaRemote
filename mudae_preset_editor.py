@@ -22,6 +22,8 @@ REPO_URL = "https://github.com/misutesu-desu/MudaRemote"
 
 try:
     from mudae_core import SecretStore, active_stagger_seconds, prepare_active_presets
+    from mudae_core import account_names
+    from mudae_core.account_state import default_state_path
     from mudae_core.config import (
         atomic_write_json,
         load_json,
@@ -49,6 +51,8 @@ except (ModuleNotFoundError, ImportError) as core_error:
         raise
     import mudae_bot  # noqa: F401
     from mudae_core import SecretStore, active_stagger_seconds, prepare_active_presets
+    from mudae_core import account_names
+    from mudae_core.account_state import default_state_path
     from mudae_core.config import atomic_write_json, load_json, parse_inactive_hours, parse_scheduled_times, validate_preset
     from mudae_core.fast_setup import rearm, setup_round
     from mudae_core.filters import split_dollar_names
@@ -2580,6 +2584,12 @@ class PresetEditor:
             "Additional Tokens (Optional, comma-separated; securely encrypted)",
             show="*",
         )
+        # The accounts by Discord username, learned when each one last logged in (never the token).
+        self.account_names_label = tk.Label(
+            core_frame.content, text="", bg=self._get_parent_bg(core_frame.content), fg=TEXT_MUTED,
+            font=("Segoe UI", 9), justify=tk.LEFT, wraplength=600,
+        )
+        self.account_names_label.pack(anchor=tk.W)
         self.add_text_field(core_frame.content, "channel_id", "Discord Channel ID (Where the bot should roll)")
         self.add_text_field(core_frame.content, "command_channel_id", "Command Channel ID (Optional: For $tu, $daily, $dk — leave empty to use roll channel)")
 
@@ -3624,6 +3634,7 @@ class PresetEditor:
             preset_name,
             data.get("tokens") or data.get("token", ""),
         )
+        self._show_account_names(stored_tokens)
         for key in ["token", "additional_tokens", "prefix", "mudae_prefix", "channel_id", "command_channel_id", "forcedivorce_channel_id",
                     "roll_command", "fast_setup_message",
                     "min_kakera", "delay_seconds", "start_delay", "roll_speed",
@@ -3807,6 +3818,21 @@ class PresetEditor:
                 self.preset_listbox.selection_set(i)
                 break
 
+    def _account_names_text(self, tokens):
+        """The preset's accounts in order, by the Discord username each one logged in with."""
+        names = account_names.names_by_fingerprint(default_state_path(get_base_path()))
+        listed = account_names.account_list_text(names, tokens)
+        return "Accounts: " + listed if listed else ""
+
+    def _show_account_names(self, tokens):
+        label = getattr(self, "account_names_label", None)
+        if label is None:
+            return
+        try:
+            label.configure(text=self._account_names_text(tokens))
+        except Exception:
+            pass
+
     def _persist_preset_data(self, data, resolved_tokens, show_success=True, require_runtime=False):
         """Validate and persist a preset draft or a runtime-ready configuration."""
         validation_errors = validate_preset(
@@ -3823,6 +3849,7 @@ class PresetEditor:
         except SecretStoreError as exc:
             messagebox.showerror("Secure Token Storage", str(exc), parent=self.root)
             return False
+        self._show_account_names(resolved_tokens)
 
         data["token"] = ""
         previous_data = self.presets.get(self.current_preset)
