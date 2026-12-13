@@ -399,6 +399,7 @@ from mudae_core.claiming import restore_rule, restore_skip_reason, rt_not_used_l
 from mudae_core.fast_setup import FastSetup
 from mudae_core.perk_upgrade import Perk10Settings, PerkUpgrader, sphere_games_pending
 from mudae_core import manual_commands as _manual
+from mudae_core import account_names as _account_names
 from mudae_core import loop_watchdog as _loop_watchdog
 from mudae_core.claiming import CLAIM_WINDOW_SECONDS, hybrid_defers_roll, roll_age_seconds, window_closed_line
 from mudae_core.memory_diag import install_interaction_limit, memory_report, release_free_memory
@@ -1351,6 +1352,24 @@ def run_bot(preset_name, preset_data, log_function=print_log):
                 log_function(safe, safe_name, log_type)
 
         BotLogger = RuntimeLogger
+
+    # A preset with several tokens: each account's lines start with its Discord username
+    # (the one stored at an earlier login, then the one it logs in with); never the token.
+    account_log_name = [""]
+    if _account_names.labels_logs(preset_data):
+        try:
+            account_log_name[0] = _account_names.name_for(
+                _account_names.names_by_fingerprint(_get_account_state_store().path), preset_data.get("token"))
+        except Exception:
+            pass
+        unnamed_logger = BotLogger
+
+        class NamedLogger:
+            @staticmethod
+            def log(message, *args, **kwargs):
+                return unnamed_logger.log(_account_names.named_message(account_log_name[0], message), *args, **kwargs)
+
+        BotLogger = NamedLogger
 
     token = preset_data.get("token")
     prefix = preset_data.get("prefix", "/////////////")
@@ -3682,6 +3701,12 @@ def run_bot(preset_name, preset_data, log_function=print_log):
         runtime_mode = "Android" if IS_TERMUX else ("EXE" if getattr(sys, "frozen", False) else "Python")
         BotLogger.log(f"MudaRemote v{CURRENT_VERSION} | {runtime_mode}", preset_name, "INFO")
         BotLogger.log(f"Ready: {client.user}", preset_name, "INFO")
+        try:
+            _account_names.record_login(_get_account_state_store(), getattr(client.user, "id", None), token, client.user)
+            if _account_names.labels_logs(preset_data):
+                account_log_name[0] = _account_names.username_of(client.user) or account_log_name[0]
+        except Exception as e:
+            BotLogger.log(f"Could not save the account's Discord username: {e}", preset_name, "DEBUG", client)
         client.loop.create_task(health_monitor_task())
 
         try: target_ch_id = int(target_channel_id)

@@ -8,12 +8,12 @@
     {
       "path": "mudae_bot.py",
       "url": "https://raw.githubusercontent.com/misutesu-desu/MudaRemote/v5.3.16/mudae_bot.py",
-      "sha256": "a46e5e9fbc7b5ae6d64011507df3c79546178445090dbb785b59f9255be120f3"
+      "sha256": "efb46712d53c0abcaab318e25bc545e00c2861c5580c3bffe5c4770632ae3efe"
     },
     {
       "path": "mudae_preset_editor.py",
       "url": "https://raw.githubusercontent.com/misutesu-desu/MudaRemote/v5.3.16/mudae_preset_editor.py",
-      "sha256": "c71872f04baa7cc476346b5b6034024ac14a6cb006de7feeb32d143c623f3457"
+      "sha256": "6186709559780b1d60fd5c85d534c2674e3afa185a8f465f7567af4526e7dead"
     },
     {
       "path": "mudae_core/__init__.py",
@@ -43,7 +43,7 @@
     {
       "path": "mudae_core/runtime.py",
       "url": "https://raw.githubusercontent.com/misutesu-desu/MudaRemote/v5.3.16/mudae_core/runtime.py",
-      "sha256": "0642dc4d6989594feac4377b09e0236da4817ce4b1eafd27c3322cba587b2abe"
+      "sha256": "9b8ef467319822fb716aec19fe91d4821f0860a86021c5c30053c2fbb4906ae0"
     },
     {
       "path": "mudae_core/secrets.py",
@@ -93,7 +93,7 @@
     {
       "path": "mudae_core/bot_runtime.py",
       "url": "https://raw.githubusercontent.com/misutesu-desu/MudaRemote/v5.3.16/mudae_core/bot_runtime.py",
-      "sha256": "6276cf6498a84309dbc5c1f21093dd791825e785c389520825efab7b8f4df968"
+      "sha256": "4dd87d13b4cfead5bad882af4c83cf38dfca89d1dc62f504205d1966a89a237a"
     },
     {
       "path": "mudae_core/worker.py",
@@ -194,6 +194,11 @@
       "path": "mudae_core/loop_watchdog.py",
       "url": "https://raw.githubusercontent.com/misutesu-desu/MudaRemote/v5.3.16/mudae_core/loop_watchdog.py",
       "sha256": "adc048ac16a17d8b5a85e2cf43b75516add7bd2617da3010ebaaf8cbfdeda2f1"
+    },
+    {
+      "path": "mudae_core/account_names.py",
+      "url": "https://raw.githubusercontent.com/misutesu-desu/MudaRemote/v5.3.16/mudae_core/account_names.py",
+      "sha256": "8b17925c8a617ca402046f1eddcb06afc0a2107bff920038181c8ec35dc6195e"
     }
   ],
   "apk_version": "1.2.37",
