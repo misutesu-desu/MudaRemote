@@ -35,7 +35,7 @@ MudaRemote handles the repetitive parts of Mudae for you.
 Rolls, claims, Kakera, wishlists, `$mk`, `$rt`, multiple accounts and a bunch of the annoying little cases that come with trying to automate Mudae reliably.
 
 If you're on Windows you can just download the `.exe`, open it and set everything up from the interface. You don't need Python and you don't need to edit JSON files just to get started.
-
+Want to use the cloud version? [Try MudaRemote Pro for 14 days](https://mudaremote.misutesu.com/pro.html).
 Don't want to leave your PC on all day? There's also an optional cloud version, **MudaRemote Pro**, that runs the bot on a server for you. More about it [further down](https://github.com/misutesu-desu/MudaRemote#mudaremote-pro-closed-beta).
 
 > [!WARNING]
@@ -43,29 +43,23 @@ Don't want to leave your PC on all day? There's also an optional cloud version, 
 >
 > There is no magic "safe mode" that makes a self-bot undetectable. Use it at your own risk and preferably not on an account you aren't willing to lose.
 
-## ❤️ If you use MudaRemote a lot
+## Free, Pro and project support
 
-MudaRemote is free and open source and I want to keep it that way.
+**Free** runs on your own device. The open source app has no time limit.
 
-The app you download here isn't a trial and I'm not planning to lock its features behind a subscription. **MudaRemote Pro** (see below) is a separate, optional cloud add-on on top of it, it doesn't take anything away from the free app.
+**[Try Pro for 14 days](https://mudaremote.misutesu.com/pro.html)** with one cloud bot. After the trial, choose a plan on [GitHub Sponsors](https://github.com/sponsors/misutesu-desu) if you want to keep using cloud features.
 
-I spend quite a bit of my free time fixing weird Mudae behavior, Discord changes, regressions, packaging problems and whatever new edge case somebody manages to find in the Discord server.
+| Plan | Price | What's included |
+| --- | --- | --- |
+| Pro | $5/month | Up to 5 cloud bots while your sponsorship is active |
+| Pro | $10/month | Up to 10 cloud bots while your sponsorship is active |
+| [Founder](https://github.com/sponsors/misutesu-desu?frequency=one-time) | $99 once | Pro access for as long as the service is available |
 
-So if MudaRemote has been useful to you and you feel like helping me keep working on it, you can sponsor me here:
+For a custom monthly amount starting at $5, each dollar covers one cloud bot, up to 20. [Compare plans](https://mudaremote.misutesu.com/pricing.html).
 
-### [❤️ Support MudaRemote on GitHub Sponsors](https://github.com/sponsors/misutesu-desu)
+### [❤️ Support development](https://github.com/sponsors/misutesu-desu)
 
-Even $2 genuinely helps. Monthly support is great but one time support is completely fine too.
-
-And seriously, don't feel like you have to pay to use the project. A star, a useful bug report or helping somebody in the Discord server helps as well.
-
-A few people from the community have already chipped in toward the current goal and I'm really grateful for that ❤️
-
-**Current community goal: $60 / $100**
-
-Sponsors can also ask me for the **Donator** role in the MudaRemote Discord server.
-
-During the closed beta of **MudaRemote Pro** (see below), donors are also the people who can use it.
+The $2 monthly Supporter tier and the $5 and $20 one-time gifts help me maintain the app, fix bugs and ship updates. These contributions don't include Pro. Sponsors can ask for the **Donator** role on Discord.
 
 <details>
 <summary>Prefer crypto?</summary>
@@ -262,7 +256,7 @@ They do **not** make self-botting safe and they do not guarantee protection from
 
 ---
 
-## MudaRemote Pro (closed beta) ☁️
+## MudaRemote Pro ☁️
 
 MudaRemote Pro is for people who'd rather not keep their PC running all day just for Mudae.
 
@@ -278,15 +272,11 @@ What you get:
 
 The bot itself is still the open source MudaRemote. Pro is the hosted part on top of it.
 
-### How do I get in?
+### Start a trial or activate Pro
 
-It's a closed beta for now and during the beta it's available to people who support the project, so donors can use it. If you've sponsored me on GitHub or sent crypto, you're who I'm opening it to first ❤️
-
-Access is by request:
-
-1. Ask for your account in `#pro-request` in the [Discord server](https://discord.gg/4WHXkDzuZx) and mention how you supported MudaRemote. You'll get a login and a key from me.
-2. Grab the app from `#pro-download`.
-3. Sign in and put your key in the **Account** tab.
+1. Open **Account** in the [Windows app](https://mudaremote.misutesu.com/pro.html) and select **Create account**. Your 14-day trial starts at signup and includes one cloud bot and the preset assistant.
+2. To keep using Pro after the trial, choose a [monthly Pro tier or the one-time Founder tier](https://github.com/sponsors/misutesu-desu). Local use stays free.
+3. For monthly Pro, run `/pro` in `#pro-request` on [Discord](https://discord.gg/4WHXkDzuZx), sign in with the GitHub account you used to sponsor, then paste the key into **Account**.
 
 If something breaks, `#pro-support` is the place. Bugs and ideas go in `#pro-feedback` and `#pro-status` tells you whether the server is up.
 
