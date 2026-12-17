@@ -88,7 +88,7 @@
     {
       "path": "mudae_core/activity_events.py",
       "url": "https://raw.githubusercontent.com/misutesu-desu/MudaRemote/v5.3.16/mudae_core/activity_events.py",
-      "sha256": "c23a6319325380ca032e6fdd72379e8322156fa11d1c969adb37b704a3673063"
+      "sha256": "c273cc93f5be36a584e1441c0ec5257508687c40195425b585beea5ffdf41133"
     },
     {
       "path": "mudae_core/bot_runtime.py",
