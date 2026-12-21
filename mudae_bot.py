@@ -2028,12 +2028,17 @@ def run_bot(preset_name, preset_data, log_function=print_log):
             sent = None
             try:
                 sent = await channel.send(content)
-                return sent
-            finally:
-                if sent:
-                    client.app_sends.confirm(token, getattr(sent, "id", None))
-                else:
-                    client.app_sends.cancel(token)
+            except asyncio.CancelledError:
+                # The message may already be on its way. Let the ledger expire it.
+                raise
+            except BaseException:
+                client.app_sends.cancel(token)
+                raise
+            if sent:
+                client.app_sends.confirm(token, getattr(sent, "id", None))
+            else:
+                client.app_sends.cancel(token)
+            return sent
 
         return await paced_mudae_action(send_now, is_allowed=is_allowed)
 
