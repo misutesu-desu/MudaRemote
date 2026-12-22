@@ -243,6 +243,21 @@ class KakeraPowerTests(unittest.TestCase):
         self.assertIsNone(parse_kakera_result(content.replace("($k)", ""), ["player"]))
         self.assertIsNone(parse_kakera_result(content.replace("=>", "->"), ["player"]))
 
+    def test_free_light_breakdown_with_the_marker_before_the_verb(self):
+        # Portuguese wording as received: no spaces, "(Free)" right after the emoji.
+        for verb in ("se divide em", "breaks down into"):
+            with self.subTest(verb=verb):
+                content = (
+                    f"<:kakeraL:123>(Free) {verb}<:kakera:457>+<:kakeraP:456>+<:kakeraT:458>"
+                    " => **player +1.234** ($k)"
+                )
+                self.assertEqual(parse_kakera_result(content, ["player"]), (1234, "kakeraL"))
+                self.assertIsNone(parse_kakera_result(content, ["someone_else"]))
+
+    def test_free_dark_transformation_with_the_marker_on_the_second_line(self):
+        content = "<:kakeraD:123>zorbla<:kakera:457>\n<:kakera:457>(Free) **player +321** ($k)"
+        self.assertEqual(parse_kakera_result(content, ["player"]), (321, "kakeraD"))
+
     def test_translated_breakdown_for_someone_else_does_not_take_our_reward(self):
         content = (
             "<:kakeraL:123> se divide em <:kakeraP:456> + <:kakera:457> "
