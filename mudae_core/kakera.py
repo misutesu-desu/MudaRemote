@@ -13,9 +13,13 @@ _CHARACTER_SPHERE_EMOJIS = frozenset({
 })
 
 
+# The verb follows the server's language ("breaks down into", "se divide em").
+_KAKERA_VERB = r"[^\W\d_][^<>*+=\d\r\n]{0,40}?"
+
+
 _KAKERA_RESULT_RE = re.compile(
     r"<a?:(?P<emoji>kakera[A-Za-z0-9_]*):\d+>\s*"
-    r"(?:breaks down into\s*<a?:kakera[A-Za-z0-9_]*:\d+>"
+    r"(?:" + _KAKERA_VERB + r"\s*<a?:kakera[A-Za-z0-9_]*:\d+>"
     r"(?:\s*\+\s*<a?:kakera[A-Za-z0-9_]*:\d+>)*\s*=>\s*)?"
     r"(?:\(\s*Free\s*\)\s*)?"
     r"\*{0,2}\s*(?P<user>[^*\r\n+]+?)\s*"
@@ -27,7 +31,7 @@ _KAKERA_RESULT_RE = re.compile(
 
 _DARK_KAKERA_TRANSFORMATION_RE = re.compile(
     r"(?:^|\n)[ \t]*<a?:(?P<source>kakeraD2?):\d+>[ \t]*"
-    r"turns into[ \t]*<a?:(?P<reward>kakera[A-Za-z0-9_]*):\d+>\s*\Z",
+    + _KAKERA_VERB + r"[ \t]*<a?:(?P<reward>kakera[A-Za-z0-9_]*):\d+>\s*\Z",
     re.IGNORECASE,
 )
 
