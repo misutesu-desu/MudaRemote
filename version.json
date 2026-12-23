@@ -63,7 +63,7 @@
     {
       "path": "mudae_core/filters.py",
       "url": "https://raw.githubusercontent.com/misutesu-desu/MudaRemote/v5.3.17/mudae_core/filters.py",
-      "sha256": "95d5a15407496e5373a9324caea378a8ff7af52efd5496069eb07eaa304606cd"
+      "sha256": "d5405fe2097f3c6f5d6c7206a966f8436a522bb35b8ee19fef21d6b5687a2dd4"
     },
     {
       "path": "mudae_core/webhooks.py",

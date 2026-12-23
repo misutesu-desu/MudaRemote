@@ -17,9 +17,14 @@ _UNICODE_EMOJI_RE = re.compile(
 )
 
 
+# Counts can be grouped with commas, dots or (no-break) spaces.
+_KEY_COUNT = r"\(\*{0,2}\d[\d,.\s]*\*{0,2}\)"
+# Mudae can put the key count on the series line: "Series  <:bronzekey:1>  (1)".
+_INLINE_KEY_RE = re.compile(r"\s*<a?:[a-z]*key:\d+>\s*" + _KEY_COUNT, re.IGNORECASE)
+
 _SERIES_METADATA_RE = re.compile(
     r"^(?:"
-    r"<a?:[^:>]+:\d+>\s*\(\*{0,2}[\d,]+\*{0,2}\)"
+    r"<a?:[^:>]+:\d+>\s*" + _KEY_COUNT +
     r"|claims?\s*:|likes?\s*:"
     r"|\+?[\d,.]+\s+kakera\b"
     r"|\+?\*{0,2}\+?[\d,.]+\*{0,2}\s*<a?:kakera:"
@@ -48,7 +53,7 @@ def character_series_line(description):
             # we need to recover here. Do not absorb arbitrary value lines.
             if not (_CUSTOM_EMOJI_RE.search(line) or _UNICODE_EMOJI_RE.search(line)):
                 break
-        series_lines.append(line)
+        series_lines.append(_INLINE_KEY_RE.sub("", line))
     return " ".join(series_lines)
 
 
