@@ -466,7 +466,7 @@ class FreeEventCardTests(unittest.IsolatedAsyncioTestCase):
             embeds=[], components=[], interaction=None, reference=None,
         )
 
-    async def test_rolls_granted_by_a_clicked_event_card_are_counted(self):
+    async def test_rolls_granted_by_a_clicked_event_card_are_read_with_tu(self):
         # Reported: the candy was clicked but the extra rolls it gave stayed unused.
         bot, channel = _create_test_client(rolling_enabled=True)
         bot.loop = asyncio.get_running_loop()
@@ -476,10 +476,10 @@ class FreeEventCardTests(unittest.IsolatedAsyncioTestCase):
             await bot.events["on_message"](message)
             button.click.assert_awaited_once()
             await bot.events["on_message"](self._bonus_message(channel, 1104))
-            self.assertEqual(bot.rolls_left, 7)
-            self.assertEqual(bot._local_extra_rolls_pending, 7)
-            await bot.events["on_message"](self._bonus_message(channel, 1105))
-        self.assertEqual(bot.rolls_left, 7, "one click grants one bonus")
+        # $tu already includes the bonus, so the later notice must not add it again.
+        self.assertIn("rolls", bot._status_dirty_fields)
+        self.assertIn("event-card-bonus", bot._status_refresh_reasons)
+        self.assertEqual((bot.rolls_left, bot._local_extra_rolls_pending), (0, 0))
 
     async def test_roll_bonus_text_without_an_event_click_is_ignored(self):
         bot, channel = _create_test_client(rolling_enabled=True)
