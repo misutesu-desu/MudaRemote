@@ -3655,21 +3655,14 @@ def run_bot(preset_name, preset_data, log_function=print_log):
         # Do not let that pre-disconnect monotonic suppression postpone the
         # reconciliation that makes reset-bound state authoritative again.
         client._status_cycle_not_before_monotonic = 0.0
-        anchors_valid = bool(
-            getattr(client.roll_reset_anchor, "confidence", False)
-            and getattr(client.claim_reset_anchor, "confidence", False)
-        )
-        if not anchors_valid or status_dirty_fields(client):
-            request_status_refresh(reason="discord-reconnect", urgent=True)
-        else:
-            BotLogger.log("Gateway resume retained trustworthy reset anchors; no status sync needed.", preset_name, "DEBUG", client)
+        # Reset times can still be accurate even if we missed activity while offline.
+        client._forced_tu_requested = True
+        request_status_refresh({"claim", "rolls"}, reason="discord-reconnect", urgent=True)
         task = client._main_loop_task
         if task is None or task.done():
             c = getattr(client, '_main_channel', None)
             if c:
                 client._main_loop_task = client.loop.create_task(main_status_loop(client, c) if client.rolling_enabled else snipe_only_status_loop(client, c))
-        else:
-            if client._immediate_check_event: client._immediate_check_event.set()
 
     @client.event
     async def on_resumed():
