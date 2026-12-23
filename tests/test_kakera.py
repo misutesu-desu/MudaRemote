@@ -213,6 +213,59 @@ class KakeraPowerTests(unittest.TestCase):
             self.assertEqual(result.emoji_name, "kakeraY")
             self.assertEqual(result.amount, 470)
 
+    def test_light_breakdown_does_not_depend_on_the_language(self):
+        # Portuguese wording as received, and a made-up word.
+        for verb in ("se divide em", "zorbla nak"):
+            with self.subTest(verb=verb):
+                content = (
+                    f"<:kakeraL:123> {verb} <:kakeraP:456> + <:kakera:457> + "
+                    "<:kakeraT:458> + <:kakera:457> => **player +2.002** ($k)"
+                )
+                result = parse_kakera_result(content, ["player"])
+                self.assertEqual(result, (2002, "kakeraL"))
+                ledger = KakeraPowerLedger()
+                ledger.reserve("kakeraL", 40)
+                self.assertEqual(ledger.confirm(result.emoji_name), 40)
+
+    def test_dark_transformation_does_not_depend_on_the_language(self):
+        content = (
+            "<:kakeraD:123> zorbla nak <:kakeraY:456>\n"
+            "<:kakeraY:456> **player +431** ($k)"
+        )
+        self.assertEqual(parse_kakera_result(content, ["player"]), (431, "kakeraD"))
+
+    def test_translated_breakdown_keeps_the_other_requirements(self):
+        content = (
+            "<:kakeraL:123> se divide em <:kakeraP:456> + <:kakera:457> "
+            "=> **player +2.002** ($k)"
+        )
+        self.assertIsNone(parse_kakera_result(content, ["someone_else"]))
+        self.assertIsNone(parse_kakera_result(content.replace("($k)", ""), ["player"]))
+        self.assertIsNone(parse_kakera_result(content.replace("=>", "->"), ["player"]))
+
+    def test_free_light_breakdown_with_the_marker_before_the_verb(self):
+        # Portuguese wording as received: no spaces, "(Free)" right after the emoji.
+        for verb in ("se divide em", "breaks down into"):
+            with self.subTest(verb=verb):
+                content = (
+                    f"<:kakeraL:123>(Free) {verb}<:kakera:457>+<:kakeraP:456>+<:kakeraT:458>"
+                    " => **player +1.234** ($k)"
+                )
+                self.assertEqual(parse_kakera_result(content, ["player"]), (1234, "kakeraL"))
+                self.assertIsNone(parse_kakera_result(content, ["someone_else"]))
+
+    def test_free_dark_transformation_with_the_marker_on_the_second_line(self):
+        content = "<:kakeraD:123>zorbla<:kakera:457>\n<:kakera:457>(Free) **player +321** ($k)"
+        self.assertEqual(parse_kakera_result(content, ["player"]), (321, "kakeraD"))
+
+    def test_translated_breakdown_for_someone_else_does_not_take_our_reward(self):
+        content = (
+            "<:kakeraL:123> se divide em <:kakeraP:456> + <:kakera:457> "
+            "=> **someone_else +2.002** ($k)\n"
+            "<:kakeraY:459> **player +500** ($k)"
+        )
+        self.assertEqual(parse_kakera_result(content, ["player"]), (500, "kakeraY"))
+
     def test_dynamic_dk_refill_requires_authoritative_power(self):
         self.assertFalse(
             should_refill_kakera_power(
