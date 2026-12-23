@@ -167,6 +167,15 @@ class ManualCommandsBotTests(unittest.IsolatedAsyncioTestCase):
         await self.receive(DEFAULT_FAST_SETUP_MESSAGE, message_id=8002)
         self.assertEqual(self.bot.manual_watch.current().kind, mc.OTHER)
 
+    async def test_cancelled_send_can_still_echo_once(self):
+        send = self.bot.sphere_runtime._send
+        with mock.patch.object(self.command_channel, "send", new=mock.AsyncMock(side_effect=asyncio.CancelledError)):
+            with self.assertRaises(asyncio.CancelledError):
+                await send(self.command_channel, "$oic")
+        ledger = self.bot.app_sends
+        self.assertTrue(ledger.is_app_message(1, self.command_channel.id, "$oic"))
+        self.assertFalse(ledger.is_app_message(2, self.command_channel.id, "$oic"))
+
     async def test_guarded_send_cancels_failed_records_and_preserves_outcomes(self):
         send = self.bot.sphere_runtime._send
         for returned, expected in ((False, False), (None, True)):
