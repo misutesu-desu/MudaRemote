@@ -20,6 +20,11 @@ class WishLanguageTests(unittest.TestCase):
         # Mudae set to Spanish writes "Deseado por" instead of "Wished by".
         self.assertTrue(mudae_bot.is_wished_by_self(_wish_message("Deseado por <@7001>", 7001), 7001))
 
+    def test_portuguese_wish_requires_our_mention(self):
+        message = _wish_message("Desejado por", 1)
+        self.assertTrue(mudae_bot.is_wished_by_self(message, 1))
+        self.assertFalse(mudae_bot.is_wished_by_self(message, 2))
+
     def test_spanish_wish_for_someone_else_is_ignored(self):
         self.assertFalse(mudae_bot.is_wished_by_self(_wish_message("Deseado por <@8002>", 8002), 7001))
 
