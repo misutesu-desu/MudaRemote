@@ -3625,6 +3625,12 @@ def run_bot(preset_name, preset_data, log_function=print_log):
                 note_loop_progress(60.0, "loop-error")
                 await asyncio.sleep(60)
 
+    def ensure_main_loop(coro_factory):
+        """Start the main status loop only when no live one is already running."""
+        task = getattr(client, "_main_loop_task", None)
+        if task is None or task.done():
+            client._main_loop_task = client.loop.create_task(coro_factory())
+
     def recover_after_reconnect():
         """Bring the loops back after Discord reconnects or resumes the session."""
         if client.loot_automation is not None:
@@ -3746,7 +3752,7 @@ def run_bot(preset_name, preset_data, log_function=print_log):
 
         if client.loot_automation is not None:
             BotLogger.log(f"Kakera Loot mode: {preset_data['loot_mode']}. Normal rolling and sniping are disabled for this profile.", preset_name, "INFO")
-            client._main_loop_task = client.loop.create_task(client.loot_automation.run(channel))
+            ensure_main_loop(lambda: client.loot_automation.run(channel))
             client._live_preset_ready = True
 
             # Notify runtime instance that client is ready
@@ -3782,11 +3788,11 @@ def run_bot(preset_name, preset_data, log_function=print_log):
                         return
                 except Exception as e:
                     BotLogger.log(f"Setup error: {e}", preset_name, "ERROR"); await client.close(); return
-            client._main_loop_task = client.loop.create_task(main_status_loop(client, channel))
+            ensure_main_loop(lambda: main_status_loop(client, channel))
             if client.scheduled_roll_times and client._scheduled_roll_task is None:
                 client._scheduled_roll_task = client.loop.create_task(scheduled_roll_task(channel))
         else:
-            client._main_loop_task = client.loop.create_task(snipe_only_status_loop(client, channel))
+            ensure_main_loop(lambda: snipe_only_status_loop(client, channel))
         client._live_preset_ready = True
 
         # Notify runtime instance that client is ready
