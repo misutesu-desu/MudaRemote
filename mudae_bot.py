@@ -1569,12 +1569,17 @@ def run_bot(preset_name, preset_data, log_function=print_log):
             "p-reset",
         )
 
-    def schedule_dk_schedule_refresh(schedule, local_now):
+    def schedule_dk_schedule_refresh(schedule, local_now, cooldown_minutes=None):
         # Without this wake the schedule is only checked on the next ordinary
         # $tu, which can be an hour or more after the configured minute.
         due = next_dk_schedule_at(schedule, local_now)
         if due is None:
             return
+        if cooldown_minutes:
+            ready = local_now + datetime.timedelta(minutes=cooldown_minutes)
+            # A window from yesterday cannot be used after midnight.
+            if ready.date() == due.date():
+                due = max(due, ready)
         existing = getattr(client, "_dk_schedule_wake_handle", None)
         if existing is not None and not existing.cancelled():
             if getattr(client, "_dk_schedule_wake_at", None) == due:
@@ -5746,7 +5751,16 @@ def run_bot(preset_name, preset_data, log_function=print_log):
                         # on cooldown, or the minute passes without a $tu.
                         schedule = parse_dk_schedule_time(schedule_value)
                         if schedule is not None:
-                            schedule_dk_schedule_refresh(schedule, dk_schedule_now(client.dk_schedule_utc_offset))
+                            # Only defer a wake with an explicit timer and no stock.
+                            timer = re.search(
+                                r"(?:next|próximo|siguiente|prochain) \$dk\s*(?:in|em|en|dans)?\s*"
+                                r"(?:(\d+)\s*h)?\s*(\d+)\s*min\b",
+                                c_lower.replace("*", ""),
+                            )
+                            hours, minutes = parse_hm(timer)
+                            schedule_dk_schedule_refresh(
+                                schedule, dk_schedule_now(client.dk_schedule_utc_offset), hours * 60 + minutes,
+                            )
                     if client.dk_stock_count > 0:
                         scheduled_window = None
                         # Smart Power Refill spends $dk on low power; a
