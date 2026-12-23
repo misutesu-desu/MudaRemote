@@ -44,6 +44,16 @@ android {
         versionCode = 45
         versionName = "1.2.37"
 
+        // In-app APK updater: only release assets of this repository are downloaded, and the APK
+        // must be signed by this certificate (the same SHA-256 that android-release.yml checks).
+        // A blank signer falls back to "same certificate as the installed app".
+        buildConfigField("String", "UPDATE_REPO", "\"misutesu-desu/MudaRemote\"")
+        buildConfigField(
+            "String",
+            "RELEASE_SIGNER_SHA256",
+            "\"aefcfd68eae4fcddf789a654b90c4818fa128aca9e52bceb2767b39ff6587839\""
+        )
+
         ndk {
             abiFilters += listOf("arm64-v8a", "x86_64")
         }
@@ -75,6 +85,10 @@ android {
             isMinifyEnabled = false
             if (hasReleaseSigning) signingConfig = signingConfigs.getByName("mudaremote")
         }
+    }
+
+    buildFeatures {
+        buildConfig = true
     }
 
     compileOptions {
