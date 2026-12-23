@@ -209,6 +209,18 @@ class CollectionTests(unittest.IsolatedAsyncioTestCase):
                 await self.collect(msg, is_mk_roll=mk)
                 self.assertEqual(btn.click.await_count, int(mode == 'any' or index == 4), (mode, desc, mk))
 
+    async def test_key_count_does_not_pass_the_wish_starwish_filter(self):
+        self.bot.wish_starwish_kakera_only = True
+        for index, (desc, clicks) in enumerate((
+            ('Series  <:bronzekey:123>  (1)', 0),
+            ('Series\n<:chaoskey:123> (**1.234**)', 0),
+            ('Series <:sw:123>  <:bronzekey:123>  (1)', 1),
+        )):
+            self.bot.kakera_power_ledger.clear()
+            msg, btn = self.message(description=desc, message_id=6200 + index)
+            await self.collect(msg)
+            self.assertEqual(btn.click.await_count, clicks, desc)
+
     async def test_context_colors_and_empty_overrides_remain_authoritative(self):
         self.bot.kakera_filter_match_mode = 'any'
         self.bot.shop_perk_7_only = self.bot.op_perk_5_only = True
