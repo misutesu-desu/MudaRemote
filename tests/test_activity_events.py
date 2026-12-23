@@ -35,6 +35,34 @@ class ActivityEventTests(unittest.TestCase):
         assert one(c, "INFO", "Claim attempt: Nobody")[1]["kakera"] is None
 
 
+    def test_missed_claims_distinguish_cooldown_from_ready_claim(self):
+        c = ActivityClassifier()
+        one(c, "CLAIM", "Claim attempt: Rem (350 ka)")
+        kind, data = one(c, "WARN",
+                         "Claim Verification: FAILED. Rem was not claimed and neither a claim right nor $rt is ready.")
+        assert kind == "claim_failed" and data == {
+            "character": "Rem",
+            "kakera": 350,
+            "reason": "cooldown",
+            "message": "Did not get Rem; no claim or $rt was ready",
+        }
+        one(c, "CLAIM", "Claim attempt: Ram (Re:Zero) (1,250 ka)")
+        kind, data = one(c, "WARN",
+                         "Claim Verification: FAILED. Ram (Re:Zero) was not claimed; claim right is still ready.")
+        assert kind == "claim_failed" and data == {
+            "character": "Ram (Re:Zero)",
+            "kakera": 1250,
+            "reason": "claim_ready",
+            "message": "Did not get Ram (Re:Zero); the claim is still available",
+        }
+        kind, data = one(c, "WARN", "Claim Verification: FAILED. Emilia was not claimed.")
+        assert kind == "claim_failed" and data == {
+            "character": "Emilia",
+            "kakera": None,
+            "message": "Did not get Emilia; the claim is still available",
+        }
+
+
     def test_rolls_kakera_divorce_and_wishlist_moments(self):
         c = ActivityClassifier()
         assert one(c, "INFO", "Rolling 10 times (Reactive)") == ("roll", {"rolls": 10, "message": "Rolling 10 times"})
@@ -71,7 +99,8 @@ class ActivityEventTests(unittest.TestCase):
             source = handle.read()
         for fragment in ('lbl = "Snipe Verification" if is_snipe_action else "Claim Verification"',
                          '{lbl}: SUCCESS! We got {char_name}. ({verification_source})',
-                         "Claim Verification: FAILED. {pending['character_name']} was not claimed",
+                         "Claim Verification: FAILED. {pending['character_name']} was not claimed and neither a claim right nor $rt is ready.",
+                         "Claim Verification: FAILED. {pending['character_name']} was not claimed; claim right is still ready.",
                          'Claim attempt: {char_name}{kakera_str}', 'Claiming {char_name}{kakera_str} (Reaction: {reaction_emoji})',
                          'Rolling {rolls_left} times', 'Kakera click sent: {char_name} [{name}]',
                          'Auto-Divorce: Divorced {char_name}', 'Wish detected on edited roll: {embed.author.name}. Checking claim.',

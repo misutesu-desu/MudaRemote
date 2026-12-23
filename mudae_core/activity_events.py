@@ -63,8 +63,15 @@ class ActivityClassifier:
         if found:
             name = found.group("name")
             kakera = self._take(name)
-            return [("claim_failed", {"character": name, "kakera": kakera,
-                                      "message": "Did not get {}; the claim is still available".format(name)})]
+            detail = text[found.end():]
+            data = {"character": name, "kakera": kakera,
+                    "message": "Did not get {}; the claim is still available".format(name)}
+            if detail == " and neither a claim right nor $rt is ready.":
+                data["reason"] = "cooldown"
+                data["message"] = "Did not get {}; no claim or $rt was ready".format(name)
+            elif detail == "; claim right is still ready.":
+                data["reason"] = "claim_ready"
+            return [("claim_failed", data)]
         found = _ATTEMPT.match(text) or _ATTEMPT_REACTION.match(text)
         if found:
             name, kakera = found.group("name"), _number(found.group("ka"))
