@@ -9348,6 +9348,7 @@ def run_bot(preset_name, preset_data, log_function=print_log):
                 created_at_utc=getattr(message, "created_at", None),
                 interaction_owner_id=getattr(interaction_user, "id", None),
                 interaction_command_name=interaction_command_name(interaction),
+                reference_message_id=getattr(getattr(message, "reference", None), "message_id", None),
                 handler=process_correlated_mk,
             ):
                 return

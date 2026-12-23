@@ -857,6 +857,33 @@ class RollCommandCorrelationBehaviorTests(unittest.IsolatedAsyncioTestCase):
         ))
         self.assertEqual(mk_calls, [{"is_mk_roll": True}])
 
+    async def test_text_mk_does_not_consume_an_unrelated_interaction_or_reply(self):
+        tracker = RollCommandCorrelation()
+        operation = self.make_operation()
+        now = datetime.datetime.now(datetime.timezone.utc)
+        token = tracker.prearm(
+            channel_id=10, owner_id=20, owner_name="self", command_name="mk",
+            mode="text", operation=operation, registered_at_utc=now,
+        )
+        tracker.finalize(token, {"mode": "text", "message_id": 100, "sent_at_utc": now}, operation)
+        calls = []
+
+        async def handle(**kwargs):
+            calls.append(kwargs)
+
+        async def route(message_id, **kwargs):
+            return await tracker.route_pending_mk_response(
+                operation=operation, channel_id=10, message_id=message_id,
+                created_at_utc=now + datetime.timedelta(seconds=1), handler=handle, **kwargs,
+            )
+
+        self.assertFalse(await route(101, interaction_owner_id=30, interaction_command_name="mk"))
+        self.assertFalse(await route(102, reference_message_id=99))
+        self.assertFalse(operation.future.done())
+        self.assertEqual(calls, [])
+        self.assertTrue(await route(103, reference_message_id=100))
+        self.assertEqual(operation.future.result(), 103)
+
     async def test_correlated_mk_is_processed_exactly_once_as_mk(self):
         tracker = RollCommandCorrelation()
         operation = self.make_operation()
