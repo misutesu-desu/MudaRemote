@@ -8,8 +8,10 @@ from unittest.mock import Mock, patch, MagicMock, AsyncMock
 import sys
 import os
 import socket
+import ssl
 from contextlib import ExitStack
 from types import SimpleNamespace
+import aiohttp
 import discord
 
 # Add parent to path for imports
@@ -19,6 +21,8 @@ from mudae_core.bot_runtime import (
     BotInstance,
     RuntimeManager,
     InstanceState,
+    connection_retry_delay,
+    is_connection_error,
 )
 import mudae_bot
 from tests.test_snipe_startup import _Bot, _Channel
@@ -586,6 +590,87 @@ class TestOwnedClientStartup(RuntimeTestCase):
             self.assertIn("Max retries exceeded", instance.error)
         finally:
             self.stop_and_join(instance)
+
+    def test_lost_connection_keeps_retrying_until_discord_answers(self):
+        attempts = []
+        ready = threading.Event()
+        connect = self.ready_behavior(ready)
+
+        async def offline_then_ready(client):
+            attempts.append(client)
+            if len(attempts) <= 5:
+                raise ConnectionResetError("Connection reset by peer")
+            await connect(client)
+
+        instance, clients, client_type = self.make_instance(offline_then_ready)
+        states = []
+        instance.event_callback = lambda event: (
+            states.append(event.data["new_state"]) if event.event_type == "state_change" else None)
+        instance.preset_data.update({"_runtime_max_retries": 2, "_runtime_retry_delay": 0.01})
+        try:
+            self.start_with_real_run_bot(instance, clients, client_type)
+            self.assertTrue(ready.wait(5), "the bot gave up while Discord was unreachable")
+            self.assertEqual(len(attempts), 6)
+            self.assertNotIn("failed", states)
+        finally:
+            self.stop_and_join(instance)
+
+    def test_lost_connection_does_not_use_up_crash_retries(self):
+        attempts = []
+        failed = threading.Event()
+
+        async def offline_then_crash(client):
+            attempts.append(client)
+            if len(attempts) <= 3:
+                raise ConnectionResetError("Connection reset by peer")
+            raise RuntimeError("broken")
+
+        instance, clients, client_type = self.make_instance(offline_then_crash)
+        instance.event_callback = lambda event: (
+            failed.set() if event.event_type == "state_change" and event.data["new_state"] == "failed" else None)
+        instance.preset_data.update({"_runtime_max_retries": 2, "_runtime_retry_delay": 0.01})
+        try:
+            self.start_with_real_run_bot(instance, clients, client_type)
+            self.assertTrue(failed.wait(5), "a crash that repeats must still end the instance")
+            self.assertEqual(len(attempts), 5)
+            self.assertIn("Max retries exceeded", instance.error)
+        finally:
+            self.stop_and_join(instance)
+
+    def test_stop_during_a_long_connection_pause_is_immediate(self):
+        waiting = threading.Event()
+
+        async def offline(client):
+            raise ConnectionResetError("Connection reset by peer")
+
+        instance, clients, client_type = self.make_instance(offline)
+        instance.event_callback = lambda event: waiting.set() if event.event_type == "error" else None
+        instance.preset_data.update({"_runtime_retry_delay": 60})
+        try:
+            self.start_with_real_run_bot(instance, clients, client_type)
+            self.assertTrue(waiting.wait(5))
+        finally:
+            self.stop_and_join(instance)
+        self.assertEqual(instance.state, InstanceState.STOPPED)
+
+    def test_only_connection_problems_count_as_lost_connection(self):
+        def http_error(status):
+            return discord.HTTPException(SimpleNamespace(status=status, reason="test"), "test")
+
+        for error in (ConnectionResetError(), socket.gaierror(), asyncio.TimeoutError(), ssl.SSLError(),
+                      aiohttp.ServerDisconnectedError(), aiohttp.ClientOSError(),
+                      http_error(503), discord.GatewayNotFound()):
+            with self.subTest(error=repr(error)):
+                self.assertTrue(is_connection_error(error))
+        for error in (RuntimeError(), FileNotFoundError(), PermissionError(), http_error(403),
+                      discord.LoginFailure()):
+            with self.subTest(error=repr(error)):
+                self.assertFalse(is_connection_error(error))
+
+    def test_connection_retry_delay_grows_to_five_minutes(self):
+        self.assertEqual([connection_retry_delay(60, n) for n in (1, 2, 3, 4, 5000)], [60, 120, 240, 300, 300])
+        self.assertEqual(connection_retry_delay(0, 3), 0)
+        self.assertEqual(connection_retry_delay(900, 2), 900)
 
     def test_watchdog_reconnects_a_client_whose_gateway_went_silent(self):
         clients, events = [], []

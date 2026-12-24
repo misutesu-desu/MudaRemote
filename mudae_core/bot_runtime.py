@@ -18,6 +18,8 @@ Design:
 
 import asyncio
 import copy
+import socket
+import ssl
 import threading
 import time
 import traceback
@@ -29,6 +31,30 @@ from datetime import datetime
 
 from .activity_events import ActivityClassifier
 from .watchdog import ConnectionWatchdog
+
+MAX_CONNECTION_RETRY_DELAY = 300.0
+
+
+def is_connection_error(error):
+    """True when Discord could not be reached, so trying again later can work."""
+    if isinstance(error, (ConnectionError, TimeoutError, asyncio.TimeoutError, socket.timeout,
+                          socket.gaierror, ssl.SSLError)):
+        return True
+    try:
+        import aiohttp
+        import discord
+    except ImportError:
+        return False
+    if isinstance(error, (aiohttp.ClientConnectionError, aiohttp.ClientPayloadError, discord.GatewayNotFound)):
+        return True
+    if isinstance(error, (aiohttp.ClientResponseError, discord.HTTPException)):
+        return (getattr(error, "status", 0) or 0) >= 500
+    return False
+
+
+def connection_retry_delay(base, failures):
+    """Double the pause after every failure in a row, up to MAX_CONNECTION_RETRY_DELAY."""
+    return max(base, min(MAX_CONNECTION_RETRY_DELAY, base * 2 ** min(failures - 1, 10)))
 
 
 def _redact_credentials(obj, known_secrets=None):
@@ -540,6 +566,7 @@ class BotInstance:
             return
 
         retry_count = 0
+        connection_failures = 0
         self._ready_at = None
         try:
             max_retries = max(1, int(self.preset_data.get("_runtime_max_retries", 10)))
@@ -700,14 +727,22 @@ class BotInstance:
                     stable = 600.0
                 if self._ready_at is not None and time.monotonic() - self._ready_at >= stable:
                     retry_count = 0     # it ran fine for a long time: only failures in a row count
+                    connection_failures = 0
                 self._ready_at = None
-                retry_count += 1
+                lost_connection = is_connection_error(e)
+                if lost_connection:
+                    # An outage can last for hours. Giving up would leave the bot off after it ends.
+                    connection_failures += 1
+                    delay = connection_retry_delay(retry_delay, connection_failures)
+                else:
+                    retry_count += 1
+                    delay = retry_delay
                 safe_error_msg = _redact_credentials(error_msg, self._known_secrets)
                 self._emit_event("error", {
                     "message": safe_error_msg,
                     "traceback": str(traceback.format_exc()),
                     "fatal": False,
-                    "retry_count": retry_count,
+                    "retry_count": connection_failures if lost_connection else retry_count,
                 })
 
                 if retry_count >= max_retries:
@@ -717,7 +752,7 @@ class BotInstance:
                 # Do not leave a previously-ready instance reported as running
                 # while its next connection attempt is pending.
                 self._set_state(InstanceState.STARTING)
-                if self._stop_event.wait(retry_delay):
+                if self._stop_event.wait(delay):
                     break
 
         # Clean shutdown
