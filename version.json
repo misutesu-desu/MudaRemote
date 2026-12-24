@@ -3,7 +3,7 @@
   "changelog": "**🆕 MudaRemote v5.3.18**\n\n### 🐛 Bug Fixes\n- **No More `$tu` Spam On Key Limit:** When the key limit pause only stops rolls, the bot no longer sends `$tu` every few seconds until the pause ends.\n- **Bots Come Back After Connection Problems:** If Discord can't be reached for a while, the bot keeps trying and reconnects on its own. It used to stop for good after 10 failed tries.\n\nRestart the bot after updating.",
   "download_url": "https://raw.githubusercontent.com/misutesu-desu/MudaRemote/v5.3.18/mudae_bot.py",
   "exe_download_url": "https://github.com/misutesu-desu/MudaRemote/releases/download/v5.3.18/MudaRemote.exe",
-  "exe_sha256": "pending-github-actions",
+  "exe_sha256": "c27e65d5070e17d1348e5365e312ccc92dbb12e55d23648cd5f15ad9f833c80d",
   "source_files": [
     {
       "path": "mudae_bot.py",
