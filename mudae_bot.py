@@ -3628,6 +3628,10 @@ def run_bot(preset_name, preset_data, log_function=print_log):
                     await asyncio.sleep(15)  # Quietly sleep during maintenance
                     continue
                 await check_status(client, channel, client.mudae_prefix, scheduler_cycle_id=None)
+                if client.key_limit_hit:
+                    # Quiet by design until the pause ends; do not let the
+                    # watchdog take it for a stall and force a $tu.
+                    note_loop_progress(0.0, "key-limit-pause")
                 await asyncio.sleep(1.5)
             except asyncio.CancelledError: break
             except Exception as e:

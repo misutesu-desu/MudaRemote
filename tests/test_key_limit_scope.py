@@ -1,4 +1,5 @@
 """The key limit pause scope: everything (old behaviour) or rolls only."""
+import datetime
 import unittest
 from types import SimpleNamespace
 from unittest import mock
@@ -11,7 +12,9 @@ from mudae_core.key_limit import (
     AREA_OTHER, AREA_ROLLS, SCOPE_EVERYTHING, SCOPE_ROLLS_ONLY, key_limit_blocks, key_limit_pause_line,
     normalize_scope, validate_key_limit_settings,
 )
-from mudae_core.status import clear_status_dirty
+from mudae_core.runtime import is_tu_still_required
+from mudae_core.spheres import SPHERE_GAME_KINDS
+from mudae_core.status import clear_status_dirty, mark_status_dirty
 from tests.test_kakera_snipe_ownership import _Channel, _create_test_client
 
 
@@ -80,6 +83,8 @@ class KeyLimitScopeBotTests(unittest.IsolatedAsyncioTestCase):
         self.bot.last_tu_query_utc = None
         self.bot._tu_next_allowed_monotonic = 0
         self.bot.key_limit_hit = True
+        # Off in the test client, and then no roll work ever asks for a $tu.
+        self.bot.rolling_enabled = True
 
     async def check(self):
         await self.bot._runtime_check_status(self.bot, self.channel, '$', proceed_to_rolls=True)
@@ -97,6 +102,65 @@ class KeyLimitScopeBotTests(unittest.IsolatedAsyncioTestCase):
         roll = '$' + self.bot.roll_command
         self.assertNotIn(roll, self.sent)
         self.assertFalse(any(str(item).startswith(('$us', '$mk')) for item in self.sent), self.sent)
+
+    async def count_tu(self, checks=6):
+        for _ in range(checks):
+            await self.check()
+            self.bot._tu_next_allowed_monotonic = 0
+        return self.sent.count('$tu')
+
+    async def test_rolls_only_scope_does_not_repeat_tu_for_the_rolls_left(self):
+        self.bot.key_limit_pause_scope = SCOPE_ROLLS_ONLY
+        self.assertEqual(await self.count_tu(), 1, self.sent)
+
+    async def test_rolls_only_scope_does_not_repeat_tu_for_saved_rolls(self):
+        self.bot.key_limit_pause_scope = SCOPE_ROLLS_ONLY
+        self.SNAPSHOT = self.SNAPSHOT.replace('**10** rolls', '**0** rolls')
+        self.bot.auto_us_enabled = True
+        self.assertEqual(await self.count_tu(), 1, self.sent)
+
+    async def test_rolls_only_scope_does_not_repeat_tu_for_a_scheduled_roll(self):
+        self.bot.key_limit_pause_scope = SCOPE_ROLLS_ONLY
+        self.bot.scheduled_roll_due = True
+        self.assertEqual(await self.count_tu(), 1, self.sent)
+
+    async def test_new_status_demand_still_sends_tu_during_the_pause(self):
+        self.bot.key_limit_pause_scope = SCOPE_ROLLS_ONLY
+        await self.count_tu(2)
+        mark_status_dirty(self.bot, {"dk"}, reason="dk-schedule")
+        self.assertEqual(await self.count_tu(3), 2, self.sent)
+
+    async def test_an_old_tu_or_a_passed_claim_reset_is_asked_again(self):
+        bot = self.bot
+        bot.key_limit_pause_scope = SCOPE_ROLLS_ONLY
+        await self.check()
+        now = datetime.datetime.now(datetime.timezone.utc)
+        self.assertEqual(is_tu_still_required(bot), (False, "key-limit-pause"))
+        bot.last_tu_query_utc = now - datetime.timedelta(minutes=31)
+        self.assertTrue(is_tu_still_required(bot)[0])
+        bot.last_tu_query_utc = now - datetime.timedelta(minutes=2)
+        self.assertFalse(is_tu_still_required(bot)[0])
+        with mock.patch.object(bot, "_advance_predicted_reset_cycles", None):
+            bot.next_claim_reset_at_utc = now - datetime.timedelta(minutes=1)
+            self.assertTrue(is_tu_still_required(bot)[0])
+
+    async def test_a_waiting_sphere_board_asks_at_most_every_five_minutes(self):
+        bot = self.bot
+        bot.key_limit_pause_scope = SCOPE_ROLLS_ONLY
+        await self.check()
+        kind = SPHERE_GAME_KINDS[0]
+        setattr(bot, f"auto_{kind}_enabled", True)
+        bot.sphere_game_counts[kind] = 1
+        bot._sphere_game_retry_after[kind] = 0.0
+        self.assertFalse(is_tu_still_required(bot)[0])
+        bot.last_tu_query_utc -= datetime.timedelta(minutes=6)
+        self.assertTrue(is_tu_still_required(bot)[0])
+
+    async def test_the_rolls_left_count_again_once_the_pause_ends(self):
+        self.bot.key_limit_pause_scope = SCOPE_ROLLS_ONLY
+        await self.check()
+        self.bot.key_limit_hit = False
+        self.assertTrue(is_tu_still_required(self.bot)[0])
 
     def test_scope_is_applied_live(self):
         bot = self.bot

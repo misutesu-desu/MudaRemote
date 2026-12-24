@@ -1945,6 +1945,38 @@ async def pause_interruptible_sleep(client, seconds: float, abort_on_pause: bool
             return True
 
 
+# How long a $tu answers a waiting sphere board while the key limit pauses rolls.
+KEY_LIMIT_SPHERE_TU_SECONDS = 300.0
+
+
+def _key_limit_pause_needs_tu(client, last_query_utc, now_utc) -> bool:
+    """Whether a complete $tu is too old to use while the key limit pauses rolls.
+
+    Unused rolls, saved $us rolls, $mk and a scheduled roll all wait for the
+    pause to end, so none of them is a reason to ask again.
+    """
+    if last_query_utc is None or tu_cache_seconds_remaining(last_query_utc, now_utc) <= 0:
+        return True
+
+    def passed_since_query(moment):
+        return moment is not None and last_query_utc < moment <= now_utc
+
+    if passed_since_query(getattr(client, "next_claim_reset_at_utc", None)):
+        return True
+    if any_sphere_game_enabled(client) and passed_since_query(getattr(client, "sphere_game_refill_at_utc", None)):
+        return True
+    if (now_utc - last_query_utc).total_seconds() < KEY_LIMIT_SPHERE_TU_SECONDS:
+        return False
+    counts = getattr(client, "sphere_game_counts", {})
+    retry_after = getattr(client, "_sphere_game_retry_after", {})
+    return any(
+        bool(getattr(client, f"auto_{kind}_enabled", False))
+        and int(counts.get(kind, 0) or 0) > 0
+        and time.monotonic() >= float(retry_after.get(kind, 0.0) or 0.0)
+        for kind in SPHERE_GAME_KINDS
+    )
+
+
 def is_tu_still_required(client, proceed_to_rolls: bool = True, is_maintenance_fn=None) -> tuple:
     """Return ``(required, reason)`` checking whether a queued $tu is still needed.
 
@@ -2030,6 +2062,14 @@ def is_tu_still_required(client, proceed_to_rolls: bool = True, is_maintenance_f
     # of {"rolls"}, but it still needs the first private-state reconciliation.
     if not rolling_enabled and last_complete and dirty.issubset({"rolls"}):
         return False, "rolling-disabled"
+
+    if (
+        getattr(client, "key_limit_hit", False)
+        and not dirty
+        and last_complete
+        and not _key_limit_pause_needs_tu(client, last_query_utc, now_utc)
+    ):
+        return False, "key-limit-pause"
 
     if (
         not scheduled_due

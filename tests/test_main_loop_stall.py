@@ -18,7 +18,7 @@ from unittest import mock
 import mudae_bot
 from mudae_core import loop_watchdog
 from mudae_core.runtime import is_tu_still_required
-from mudae_core.status import status_refresh_reasons
+from mudae_core.status import clear_status_dirty, status_refresh_reasons
 from tests.test_private_roll_sync_delay import (
     _advance_at_reset,
     _attach_status_channel,
@@ -394,6 +394,37 @@ class MainLoopWatchdogTests(unittest.IsolatedAsyncioTestCase):
                 self.assertFalse(restarted)
                 self.assertEqual(warnings, [])
                 self.assertEqual(client._loop_progress.overdue_seconds(), 0.0)
+
+    async def test_quiet_loop_during_a_rolls_only_key_limit_pause_is_not_a_stall(self):
+        client, _channel, clock = self._client()
+        client.loop.close_created_tasks = False
+        clock.now += 11 * 60.0
+        self._check(client)
+        loop = next(c for c in client.loop.created_tasks if getattr(c, "__name__", "") == "main_status_loop")
+        client._main_loop_task = _FakeTask()  # the fake loop returns no task
+        client.rolling_enabled = True
+        client.rolls_left = 5
+        client.key_limit_hit = True
+        client.key_limit_pause_scope = "rolls only"
+        clear_status_dirty(client)
+        client.last_tu_snapshot_complete = True
+        client.last_tu_query_utc = _utc_now()
+        queries = client.tu_query_count
+        rounds = []
+
+        async def sleep(_seconds):
+            rounds.append(1)
+            if len(rounds) == 2:
+                raise asyncio.CancelledError
+            clock.now += 11 * 60.0
+
+        with mock.patch.object(mudae_bot.asyncio, "sleep", sleep), \
+                mock.patch.object(mudae_bot.BotLogger, "log"):
+            await loop
+        self.assertEqual(client.tu_query_count, queries)
+        restarted, warnings = self._check(client)
+        self.assertFalse(restarted)
+        self.assertEqual(warnings, [])
 
     def test_loop_that_never_started_is_not_restarted(self):
         client, _channel, clock = self._client()
