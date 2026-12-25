@@ -143,6 +143,12 @@
     "perk10_daily_cap": 3,
     "perk10_amount": 0,
     "perk10_now_round": 0,
+    "auto_shop": false,
+    "shop_auto_pick": true,
+    "shop_perks": [],
+    "shop_save_up": true,
+    "shop_keep_spheres": 0,
+    "shop_now_round": 0,
     "auto_p_enabled": true,
 
     "loot_mode": "off",
