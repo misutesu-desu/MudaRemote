@@ -13,7 +13,7 @@
     {
       "path": "mudae_preset_editor.py",
       "url": "https://raw.githubusercontent.com/misutesu-desu/MudaRemote/v5.3.18/mudae_preset_editor.py",
-      "sha256": "c71872f04baa7cc476346b5b6034024ac14a6cb006de7feeb32d143c623f3457"
+      "sha256": "be5911b516a535c8067d26faa0937170d119cbccbc034c69d5db798af9d8a2fa"
     },
     {
       "path": "mudae_core/__init__.py",
@@ -28,7 +28,7 @@
     {
       "path": "mudae_core/config.py",
       "url": "https://raw.githubusercontent.com/misutesu-desu/MudaRemote/v5.3.18/mudae_core/config.py",
-      "sha256": "cece4236a0057f3c689e984802a3bd845bc06035f172021aea26df5d950fbebd"
+      "sha256": "7c1d22b0e841b7b70ecba6360531cd69fba6c2a961f48df68cc1f54542a1ab4c"
     },
     {
       "path": "mudae_core/kakera.py",
@@ -43,7 +43,7 @@
     {
       "path": "mudae_core/runtime.py",
       "url": "https://raw.githubusercontent.com/misutesu-desu/MudaRemote/v5.3.18/mudae_core/runtime.py",
-      "sha256": "3178ec308b9f393b944a5f481d2d3cd0ad857414ea42b5c31b47b5d4281c14aa"
+      "sha256": "8b18195ba027d5038f96b197be397c50d3decf6e405baa8c022135770c23ba5f"
     },
     {
       "path": "mudae_core/secrets.py",
@@ -83,7 +83,7 @@
     {
       "path": "mudae_core/bot_config.py",
       "url": "https://raw.githubusercontent.com/misutesu-desu/MudaRemote/v5.3.18/mudae_core/bot_config.py",
-      "sha256": "f535814a9d241d830945c87c35f579aee04f6436015a3268a80f79cd96d94faf"
+      "sha256": "d975616c0153fb43b9bf9b0fa19600fd27302e592a1525ccc77074373fa8033e"
     },
     {
       "path": "mudae_core/activity_events.py",
@@ -93,7 +93,7 @@
     {
       "path": "mudae_core/bot_runtime.py",
       "url": "https://raw.githubusercontent.com/misutesu-desu/MudaRemote/v5.3.18/mudae_core/bot_runtime.py",
-      "sha256": "a36146c7e7b94af7e801b750e56c66da72ceb8ef649fe609b0d431a591a67113"
+      "sha256": "1f09ad8f2f6eaf15e62387d06f4bc2391de523bab68cacc13735ae5ed3394fd1"
     },
     {
       "path": "mudae_core/worker.py",
@@ -194,6 +194,11 @@
       "path": "mudae_core/loop_watchdog.py",
       "url": "https://raw.githubusercontent.com/misutesu-desu/MudaRemote/v5.3.18/mudae_core/loop_watchdog.py",
       "sha256": "adc048ac16a17d8b5a85e2cf43b75516add7bd2617da3010ebaaf8cbfdeda2f1"
+    },
+    {
+      "path": "mudae_core/farm_accounts.py",
+      "url": "https://raw.githubusercontent.com/misutesu-desu/MudaRemote/v5.3.18/mudae_core/farm_accounts.py",
+      "sha256": "b67ca8488650c656df311159508f0008a4f4bb8b6e71fc2f8ec3db598216c4df"
     }
   ],
   "apk_version": "1.2.37",

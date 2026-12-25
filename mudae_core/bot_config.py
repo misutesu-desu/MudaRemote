@@ -11,6 +11,7 @@ from datetime import timezone
 from types import SimpleNamespace
 
 from mudae_core.config import dk_schedule_utc_offset
+from mudae_core.farm_accounts import account_index, effective_farm_enabled, normalize_farm_accounts
 from mudae_core.claiming import expand_claim_emojis, valuable_rt_settings
 from mudae_core.fast_setup import setup_round
 from mudae_core.perk_upgrade import Perk10Settings
@@ -431,7 +432,13 @@ def configure_client(
             seen_farm_characters.add(normalized_farm_name)
             client.farm_characters.append(cleaned_farm_name)
     client.farm_character = client.farm_characters[0] if client.farm_characters else ""
-    farm_character_enabled = preset_data.get("farm_character_enabled", False)
+    # "Alts claim normally" (mudae_core.farm_accounts): only the chosen accounts farm. A live
+    # reload gets a preset without the private keys, so the account keeps its known position.
+    client.account_index = account_index(
+        preset_data.get("_account_index", getattr(client, "account_index", 1)))
+    client.farm_alts_claim_normally = bool(preset_data.get("farm_alts_claim_normally", False))
+    client.farm_accounts = normalize_farm_accounts(preset_data.get("farm_accounts"))
+    farm_character_enabled = effective_farm_enabled(preset_data, client.account_index)
     client.farm_character_enabled = farm_character_enabled
     client.farm_forcedivorce_after_claim = bool(
         preset_data.get("farm_forcedivorce_after_claim", False)
@@ -738,7 +745,7 @@ LIVE_CONFIG_ATTRIBUTES = frozenset({
     "enable_kakera_snipe_chat_reactions", "kakera_snipe_chat_messages",
     "farm_characters", "farm_character", "farm_character_enabled",
     "farm_forcedivorce_after_claim", "farm_forcedivorce_before_roll",
-    "farm_forcedivorce_after_other_claim", "op_perk_5_only",
+    "farm_forcedivorce_after_other_claim", "farm_alts_claim_normally", "farm_accounts", "op_perk_5_only",
     "auto_divorce_protect_wishes", "wish_starwish_kakera_only",
     "auto_divorce_enabled", "auto_divorce_max_kakera", "auto_divorce_series",
     "auto_divorce_blacklist", "auto_divorce_blacklist_series",
@@ -762,7 +769,7 @@ def apply_live_config(
     Normalization completes before any live attribute is changed. The caller
     handles validation and recalculation of current threshold overrides.
     """
-    projected = SimpleNamespace()
+    projected = SimpleNamespace(account_index=getattr(client, "account_index", 1))
     configure_client(
         projected,
         client.preset_name,
