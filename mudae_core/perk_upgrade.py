@@ -35,12 +35,13 @@ import asyncio
 import datetime
 import random
 import re
+import threading
 import time
 import unicodedata
 from dataclasses import dataclass, field
 from typing import Callable, List, Optional, Sequence, Tuple
 
-from .bot_reply import BACKOFF_STEPS_SECONDS, BotReply
+from .bot_reply import BACKOFF_STEPS_SECONDS, BotReply, within
 from .harem_list import LIST_MMZ, HaremListReader, has_visible_text, strip_invisible
 from .spheres import SPHERE_GAME_KINDS
 from .totals import NUMBER, SOURCE_UPGRADE, SPHERES, emoji_kind, parse_amount
@@ -226,6 +227,22 @@ def names_problem(names) -> Optional[str]:
     return None
 
 
+def split_names(names: Sequence[str], head, tail="", limit=COMMAND_LENGTH_LIMIT) -> List[List[str]]:
+    """The names in their order, in as few commands head a $ b $ ... tail as the length of a message allows."""
+    chunks: List[List[str]] = []
+    chunk: List[str] = []
+    for name in names:
+        trial = head + " $ ".join(chunk + [name]) + tail
+        if chunk and len(trial) >= limit:
+            chunks.append(chunk)
+            chunk = [name]
+        else:
+            chunk.append(name)
+    if chunk:
+        chunks.append(chunk)
+    return chunks
+
+
 def command_for(chunk: Sequence[str], prefix="$") -> str:
     """One name: $oi Name $ 10 (the owner's rule for a single character); two or more: $oic A $ B $ 10."""
     prefix = prefix or "$"
@@ -247,19 +264,7 @@ def build_commands(names: Sequence[str], prefix="$", limit=COMMAND_LENGTH_LIMIT)
     problem = names_problem(clean) if clean else None
     if problem:
         raise ValueError(problem)
-    head = "{}oic ".format(prefix)
-    tail = " $ {}".format(PERK_NUMBER)
-    chunks: List[List[str]] = []
-    chunk: List[str] = []
-    for name in clean:
-        trial = head + " $ ".join(chunk + [name]) + tail
-        if chunk and len(trial) >= limit:
-            chunks.append(chunk)
-            chunk = [name]
-        else:
-            chunk.append(name)
-    if chunk:
-        chunks.append(chunk)
+    chunks = split_names(clean, "{}oic ".format(prefix), " $ {}".format(PERK_NUMBER), limit)
     commands = [(command_for(item, prefix), tuple(item)) for item in chunks]
     return [item for item in commands if len(item[0]) < limit]
 
@@ -288,7 +293,8 @@ def parse_oic_question(text) -> Optional[OicQuestion]:
     return OicQuestion(cost=cost, count=count)
 
 
-_YES_NO = re.compile(r"y\s*/\s*n|yes\s*/\s*no", re.IGNORECASE)
+# (Whole words: a name such as "Mary/Nora" has "y/N" in it.)
+_YES_NO = re.compile(r"(?<!\w)(?:y\s*/\s*n|yes\s*/\s*no)(?!\w)", re.IGNORECASE)
 _SPEND_RE = re.compile(r"\bspend\s+\**\s*(?P<cost>" + NUMBER + r")", re.IGNORECASE)
 _COST_EMOJI_RE = re.compile(r"\**(?P<cost>" + NUMBER + r")\**\s*" + _EMOJI)
 _COUNT_RE = re.compile(r"\bfor\s+\**\s*(?P<count>" + NUMBER + r")\s*\**\s*characters?", re.IGNORECASE)
@@ -360,7 +366,7 @@ class UpgradeOutcome:
     bot_text: str = ""
 
     def __post_init__(self):
-        self.reason = _ascii_text(self.reason)
+        self.reason = ascii_text(self.reason)
 
 
 @dataclass
@@ -370,11 +376,12 @@ class _Attempt:
     own_names: Tuple[str, ...]
     sent_ids: set = field(default_factory=set)
     question_open: bool = False
+    by_hand: bool = False  # the player answered it
     counted: bool = False
     listed: str = ""  # what $mmz- returned (shortened), for the ERROR log of a refused command
 
 
-def _ascii_text(text):
+def ascii_text(text):
     text = text.replace(" \u2014 ", ", ").translate(str.maketrans({
         "\xab": None, "\xbb": None, "\xb7": ",", "\u2014": ",",
         "\u2026": "...", "\u2705": "ack",
@@ -386,24 +393,67 @@ def _now():
     return datetime.datetime.now(datetime.timezone.utc)
 
 
+def _as_it_is(value):
+    """A setting, or what the function that tells it says at this moment."""
+    return value() if callable(value) else value
+
+
+class _Turns:
+    """Which accounts of this program are upgrading: one run per account, one per channel."""
+
+    def __init__(self):
+        self._lock = threading.Lock()
+        self._held = {}
+
+    def take(self, owner, *names) -> bool:
+        with self._lock:
+            if any(name in self._held for name in names):
+                return False
+            self._held.update({name: owner for name in names})
+            return True
+
+    def taken(self, *names) -> bool:
+        with self._lock:
+            return any(name in self._held for name in names)
+
+    def leave(self, owner):
+        with self._lock:
+            self._held = {name: holder for name, holder in self._held.items() if holder is not owner}
+
+
+TURNS = _Turns()
+CHANNEL_TAKEN = "another account is upgrading in this channel"
+
+
 class PerkUpgrader:
     """One per account, keyed by the caller-provided Discord user ID string.
+
+    ``max_perks`` builds on it: the class attributes and ``list_kind``,
+    ``_free``, ``_held``, ``_why_not``, ``_run`` and ``_success`` say what is bought.
 
     ``send(channel, text)`` returns the sent message (or None/False);
     ``click(button)`` turns ``$mmz-`` pages; ``wait(seconds)`` is the bot's
     interruptible delay (False when paused/stopping).
     """
 
+    LABEL = "Perk 10"  # leads every log line
+    BUTTON = "Upgrade perk 10 now"
+    LEAST = PERK10_COST  # spheres below this buy nothing
+    LEAST_TEXT = "perk 10"
+    LIST_LABEL = ""  # leads the lines of the list reader (perk 10 has its own words there)
+    SECTION_RUNS = STATE_SECTION_UPGRADES
+    SECTION_EMPTY = STATE_SECTION_EMPTY
+
     def __init__(self, *, key, store, send, click, wait, log, clock=_now, monotonic=time.monotonic,
                  question_timeout=QUESTION_TIMEOUT_SECONDS, ack_timeout=ACK_TIMEOUT_SECONDS,
                  followup_timeout=FOLLOWUP_TIMEOUT_SECONDS, backoff_steps=BACKOFF_STEPS_SECONDS,
                  answer_delay=(1.1, 2.6), between_commands=(2.0, 4.0), reader=None,
-                 attempt_deadline=ATTEMPT_DEADLINE_SECONDS):
+                 attempt_deadline=ATTEMPT_DEADLINE_SECONDS, turns=TURNS):
         self.key = key
         self.store = store
         self._send = send
         self._wait = wait
-        self._log = lambda message, level: log(_ascii_text(message), level)
+        self._log = lambda message, level: log(ascii_text(message), level)
         self._clock = clock
         self._monotonic = monotonic
         self.question_timeout = question_timeout
@@ -413,9 +463,11 @@ class PerkUpgrader:
         self.answer_delay = answer_delay
         self.between_commands = between_commands
         self.attempt_deadline = attempt_deadline
-        self.reader = reader or HaremListReader(send=send, click=click, wait=wait, log=self._log, monotonic=monotonic)
+        self._turns = turns
+        self.reader = reader or HaremListReader(send=send, click=click, wait=wait, log=self._log, monotonic=monotonic,
+                                                label=self.LIST_LABEL)
         self.state = IDLE
-        self.status = "Perk 10: idle."
+        self.status = "{}: idle.".format(self.LABEL)
         self._failures = 0
         self._retry_at = None  # monotonic seconds
         self._attempt: Optional[_Attempt] = None
@@ -462,6 +514,7 @@ class PerkUpgrader:
         if attempt is None or not attempt.question_open:
             return False
         attempt.question_open = False
+        attempt.by_hand = True
         return True
 
     # -- persisted state -------------------------------------------------
@@ -469,12 +522,12 @@ class PerkUpgrader:
         return self._clock().date()
 
     def upgrades_today(self) -> int:
-        record = self.store.get(self.key, STATE_SECTION_UPGRADES) or {}
+        record = self.store.get(self.key, self.SECTION_RUNS) or {}
         return int(record.get("count", 0)) if record.get("day") == self.today().isoformat() else 0
 
     def _count_upgrade(self) -> int:
         count = self.upgrades_today() + 1
-        self.store.put(self.key, STATE_SECTION_UPGRADES, {"day": self.today().isoformat(), "count": count})
+        self.store.put(self.key, self.SECTION_RUNS, {"day": self.today().isoformat(), "count": count})
         return count
 
     def not_found_names(self) -> Tuple[str, ...]:
@@ -493,19 +546,23 @@ class PerkUpgrader:
     def forget_not_found(self):
         self.store.put(self.key, STATE_SECTION_NOT_FOUND, None)
 
-    def empty_since(self) -> Optional[datetime.datetime]:
-        record = self.store.get(self.key, STATE_SECTION_EMPTY) or {}
+    def list_kind(self, settings) -> str:
+        """The list the characters are taken from."""
+        return LIST_MMZ
+
+    def empty_since(self, settings=None) -> Optional[datetime.datetime]:
+        record = self.store.get(self.key, self.SECTION_EMPTY) or {}
         try:
             return datetime.datetime.fromisoformat(record.get("at"))
         except (TypeError, ValueError):
             return None
 
     def _record_empty(self, reason):
-        self.store.put(self.key, STATE_SECTION_EMPTY, {"at": self._clock().isoformat(), "reason": reason})
+        self.store.put(self.key, self.SECTION_EMPTY, {"at": self._clock().isoformat(), "reason": reason})
 
     # -- decisions -------------------------------------------------------
-    def blocker(self, settings: Perk10Settings, *, stock, games_reason=None, busy_reason=None) -> Optional[str]:
-        """Why no upgrade may start now (None: one may start)."""
+    def blocker(self, settings, *, stock, games_reason=None, busy_reason=None, held="") -> Optional[str]:
+        """Why no upgrade may start now (None: one may start); ``held`` says what of the stock is set aside."""
         if not settings.enabled:
             return "off"
         if self._attempt is not None or self.state != IDLE:
@@ -517,32 +574,61 @@ class PerkUpgrader:
         if self._retry_at is not None and self._monotonic() < self._retry_at:
             wait_minutes = max(1, int((self._retry_at - self._monotonic()) // 60))
             return "backing off for about {} min after the last failed upgrade".format(wait_minutes)
-        empty_at = self.empty_since()
+        empty_at = self.empty_since(settings)
         if empty_at is not None:
             next_check = empty_at + datetime.timedelta(seconds=EMPTY_RECHECK_SECONDS)
             if self._clock() < next_check:
-                return "$mmz- listed nothing to upgrade; next check after {} UTC".format(
-                    next_check.astimezone(datetime.timezone.utc).strftime("%H:%M"))
+                return "${} listed nothing to upgrade; next check after {} UTC".format(
+                    self.list_kind(settings), next_check.astimezone(datetime.timezone.utc).strftime("%H:%M"))
         if stock is None:
             return "the sphere stock is unknown (it is read from the next $tu or sphere game result)"
         if stock < settings.min_spheres:
-            return "spheres {:,} are below {:,}".format(stock, settings.min_spheres)
+            return "spheres {:,} are below {:,}".format(stock, settings.min_spheres) + held
         if self.upgrades_today() >= settings.daily_cap:
             return "the daily limit of {} upgrade(s) is reached".format(settings.daily_cap)
         return None
 
-    async def maybe_upgrade(self, channel, settings: Perk10Settings, *, own_id, own_names, totals, prefix="$",
+    def _free(self, settings, totals) -> Optional[int]:
+        """The spheres this upgrade may use (None: the stock is not known)."""
+        return totals.spheres if totals is not None else None
+
+    def _held(self, settings, totals) -> str:
+        """What of the stock is set aside, in words for the end of a line."""
+        return getattr(totals, "held_note", "")
+
+    def _why_not(self, settings, totals, games, busy) -> Optional[str]:
+        """Why no run starts by itself now (None: one may)."""
+        return self.blocker(settings, stock=self._free(settings, totals), games_reason=games(), busy_reason=busy(),
+                            held=self._held(settings, totals))
+
+    def others_first(self, channel) -> Optional[str]:
+        """Why this channel has to wait a little (None: it is free)."""
+        return CHANNEL_TAKEN if self._turns.taken(("channel", getattr(channel, "id", None))) else None
+
+    def _take_turn(self, channel, own_id) -> Optional[str]:
+        """Take the channel for a run (None), or say why it has to wait.
+
+        The game bot's questions name no account, so the accounts of this
+        program ask one after the other in a channel.
+        """
+        names = ("user", str(own_id or "") or self.key), ("channel", getattr(channel, "id", None))
+        return None if self._turns.take(self, *names) else CHANNEL_TAKEN
+
+    async def maybe_upgrade(self, channel, settings, *, own_id, own_names, totals, prefix="$",
                             games: Callable[[], Optional[str]] = lambda: None,
                             busy: Callable[[], Optional[str]] = lambda: None) -> UpgradeOutcome:
-        stock = totals.spheres if totals is not None else None
-        reason = self.blocker(settings, stock=stock, games_reason=games(), busy_reason=busy())
+        settings = _as_it_is(settings)
+        reason = self._why_not(settings, totals, games, busy) or self._take_turn(channel, own_id)
         if reason is not None:
             if reason != "off" and self._attempt is None:
-                self.status = "Perk 10 waits: {}.".format(_ascii_text(reason))
+                self.status = "{} waits: {}.".format(self.LABEL, ascii_text(reason))
             elif reason == "off":
-                self.status = "Perk 10: off."
+                self.status = "{}: off.".format(self.LABEL)
             return UpgradeOutcome("skipped", reason)
-        return await self._start(channel, settings, own_id, own_names, totals, prefix, games, busy, manual=False)
+        try:
+            return await self._start(channel, settings, own_id, own_names, totals, prefix, games, busy, manual=False)
+        finally:
+            self._turns.leave(self)
 
     async def _start(self, channel, settings, own_id, own_names, totals, prefix, games, busy, *, manual) -> UpgradeOutcome:
         self._attempt = _Attempt(
@@ -552,8 +638,8 @@ class PerkUpgrader:
         self._queue = asyncio.Queue()
         try:
             try:
-                outcome = await asyncio.wait_for(self._run(channel, settings, prefix, totals, games, busy, manual),
-                                                 timeout=self.attempt_deadline)
+                outcome = await within(self._run(channel, settings, prefix, totals, games, busy, manual),
+                                       self.attempt_deadline)
             except asyncio.TimeoutError:
                 await self._answer_no_if_open(channel)
                 outcome = UpgradeOutcome("stopped", "the upgrade did not finish within {:.0f} s (state: {}); released".format(
@@ -573,10 +659,10 @@ class PerkUpgrader:
 
     # -- Upgrade perk 10 now ----------------------------------------------
     def _manual_note(self, text, level="INFO"):
-        self.status = "Perk 10 (now): " + _ascii_text(text)
-        self._log("Perk 10 Upgrade perk 10 now: " + text, level)
+        self.status = "{} (now): {}".format(self.LABEL, ascii_text(text))
+        self._log("{} {}: {}".format(self.LABEL, self.BUTTON, text), level)
 
-    async def upgrade_now(self, channel, settings: Perk10Settings, *, own_id, own_names, totals, prefix="$",
+    async def upgrade_now(self, channel, settings, *, own_id, own_names, totals, prefix="$",
                           games: Callable[[], Optional[str]] = lambda: None,
                           busy: Callable[[], Optional[str]] = lambda: None,
                           total_wait_seconds=MANUAL_STOCK_WAIT_SECONDS, busy_wait_seconds=MANUAL_BUSY_WAIT_SECONDS,
@@ -584,20 +670,22 @@ class PerkUpgrader:
         """One upgrade pass started by hand.
 
         Ignores the switch, the minimum-spheres trigger and the daily cap; still
-        needs at least 1,000 spheres known (never sends ``$tu``: an unknown stock
+        needs at least ``LEAST`` spheres known (never sends ``$tu``: an unknown stock
         waits up to ``total_wait_seconds`` for the next one), waits for sphere
         games and busy work, keeps the failure back-off and the 6-hour
         $mmz- listed nothing memory (fewer messages), one at a time, at most
-        one press per minute.
+        one press per minute. ``settings`` may be a function, which is asked
+        when the waiting is over: that can take an hour.
         """
         now = self._monotonic()
         if self._manual_in_flight:
-            return UpgradeOutcome("ignored", "an Upgrade perk 10 now request is already running")
+            return UpgradeOutcome("ignored", "an {} request is already running".format(self.BUTTON))
         if self._manual_pressed_at is not None and now - self._manual_pressed_at < MANUAL_COOLDOWN_SECONDS:
             return UpgradeOutcome("ignored", "pressed again too soon; wait {} s".format(
                 int(MANUAL_COOLDOWN_SECONDS - (now - self._manual_pressed_at)) + 1))
         self._manual_pressed_at = now
         self._manual_in_flight = True
+        my_turn = False
         try:
             if totals is None or totals.spheres is None:
                 self._manual_note("the sphere stock is unknown; waiting for the next $tu (up to {} min).".format(
@@ -612,8 +700,10 @@ class PerkUpgrader:
             announced = False
             while True:
                 reason = (busy() or games()
-                          or ("an upgrade is already in progress" if self._attempt is not None or self.state != IDLE else None))
+                          or ("an upgrade is already in progress" if self._attempt is not None or self.state != IDLE else None)
+                          or self._take_turn(channel, own_id))
                 if reason is None:
+                    my_turn = True
                     break
                 if not announced:
                     announced = True
@@ -622,26 +712,30 @@ class PerkUpgrader:
                     return self._manual_stop("still busy ({})".format(reason))
                 if not await self._wait(poll_seconds):
                     return self._manual_stop("paused or stopping")
-            stock = totals.spheres
+            settings = _as_it_is(settings)
+            stock = self._free(settings, totals)
             if stock is None:
                 return self._manual_stop("the sphere stock became unknown")
-            if stock < PERK10_COST:
-                self._manual_note("not run, only {:,} spheres; perk 10 needs at least {:,}.".format(stock, PERK10_COST))
+            if stock < self.LEAST:
+                self._manual_note("not run, only {:,} spheres; {} needs at least {:,}{}.".format(
+                    stock, self.LEAST_TEXT, self.LEAST, self._held(settings, totals)))
                 return UpgradeOutcome("skipped", "only {:,} spheres".format(stock))
             if self._retry_at is not None and self._monotonic() < self._retry_at:
                 minutes = max(1, int((self._retry_at - self._monotonic()) // 60))
                 self._manual_note("not run, backing off for about {} min after the last failed upgrade.".format(minutes))
                 return UpgradeOutcome("skipped", "backing off")
-            empty_at = self.empty_since()
+            empty_at = self.empty_since(settings)
             if empty_at is not None and self._clock() < empty_at + datetime.timedelta(seconds=EMPTY_RECHECK_SECONDS):
-                self._manual_note("not run, $mmz- listed nothing to upgrade less than 6 hours ago.")
-                return UpgradeOutcome("skipped", "$mmz- listed nothing recently")
+                self._manual_note("not run, ${} listed nothing to upgrade less than 6 hours ago.".format(self.list_kind(settings)))
+                return UpgradeOutcome("skipped", "${} listed nothing recently".format(self.list_kind(settings)))
             outcome = await self._start(channel, settings, own_id, own_names, totals, prefix, games, busy, manual=True)
             if outcome.status == "skipped":
                 self._manual_note("not run, {}.".format(outcome.reason))
             return outcome
         finally:
             self._manual_in_flight = False
+            if my_turn:
+                self._turns.leave(self)
 
     def _manual_stop(self, reason) -> UpgradeOutcome:
         self._manual_note("not run, {}.".format(reason), "WARN")
@@ -657,9 +751,9 @@ class PerkUpgrader:
         names: List[str] = []
         listed = 0
         seen = set()
-        page = read.page
-        pages_read = 1
-        while True:
+        pages_read = 0
+        async for page in self._pages_of(read):
+            pages_read += 1
             if not self._attempt.listed:
                 self._attempt.listed = ", ".join(repr(item) for item in page.names[:20])[:600]
             for name in page.names:
@@ -671,17 +765,9 @@ class PerkUpgrader:
                 names.append(name)
             if len(names) >= count:
                 break
-            if page.page >= page.pages or pages_read >= MAX_PAGES_PER_UPGRADE:
-                break
-            self.reader.last_error = ""
-            following = await read.pager.next()
-            if following is None:
-                if self.reader.last_error:
-                    self._log("Perk 10: stopped turning $mmz- pages ({}); using the {} name(s) read.".format(
-                        self.reader.last_error, len(names)), "WARN")
-                break
-            page = following
-            pages_read += 1
+        if self.reader.last_error:
+            self._log("Perk 10: stopped turning $mmz- pages ({}); using the {} name(s) read.".format(
+                self.reader.last_error, len(names)), "WARN")
         self._log("Perk 10: $mmz- list accepted - {} name(s) listed on {} page(s), {} usable, {} wanted.".format(
             listed, pages_read, len(names), count), "INFO")
         if not names:
@@ -750,6 +836,53 @@ class PerkUpgrader:
         if message_id is not None and self._attempt is not None:
             self._attempt.sent_ids.add(message_id)
         return receipt
+
+    async def _pages_of(self, read):
+        """The pages of an opened list, one after the other; ``reader.last_error`` says why it ended too early."""
+        self.reader.last_error = ""
+        page = read.page
+        for turned in range(1, MAX_PAGES_PER_UPGRADE + 1):
+            yield page
+            if page.page >= page.pages or turned >= MAX_PAGES_PER_UPGRADE:
+                return
+            self.reader.last_error = ""
+            page = await read.pager.next()
+            if page is None:
+                return
+
+    async def _say_yes(self, channel, word, problem, busy, text="") -> Tuple[object, Optional[UpgradeOutcome]]:
+        """Answer the open question with ``word`` after a person's delay, unless something speaks against it by then.
+
+        ``problem()`` is asked again right before the answer: the stock can
+        change while the question (``text``) is open. Returns the sent
+        answer, or why there is none.
+        """
+        attempt = self._attempt
+        self.state = ANSWERING
+        low, high = self.answer_delay
+        if not await self._wait(random.uniform(low, high)):
+            await self._answer_no_if_open(channel)
+            return None, UpgradeOutcome("stopped", "paused or stopping before answering")
+        if not attempt.question_open:
+            return None, UpgradeOutcome("stopped", "the question was answered by hand")
+        still_busy = busy()
+        if still_busy:
+            await self._answer_no_if_open(channel)
+            return None, UpgradeOutcome("stopped", "became busy ({}); answered n".format(still_busy))
+        against = problem()
+        if against:
+            await self._answer_no_if_open(channel)
+            return None, UpgradeOutcome("stopped", against + "; answered n", bot_text=text)
+        self._drop_queued_acks()
+        answer = await self._send_tracked(channel, word)
+        if not answer:
+            await self._answer_no_if_open(channel)
+            return None, UpgradeOutcome("stopped", "could not answer " + word)
+        attempt.question_open = False
+        if not attempt.counted:
+            attempt.counted = True
+            self._count_upgrade()
+        return answer, None
 
     async def _one_command(self, channel, command, chunk, totals, busy) -> UpgradeOutcome:
         attempt = self._attempt
@@ -830,31 +963,11 @@ class PerkUpgrader:
             await self._answer_no_if_open(channel)
             return UpgradeOutcome("stopped", problem + "; answered n", bot_text=question_text)
 
-        self.state = ANSWERING
-        low, high = self.answer_delay
-        if not await self._wait(random.uniform(low, high)):
-            await self._answer_no_if_open(channel)
-            return UpgradeOutcome("stopped", "paused or stopping before answering")
-        if not attempt.question_open:
-            return UpgradeOutcome("stopped", "the question was answered by hand")
-        still_busy = busy()
-        if still_busy:
-            await self._answer_no_if_open(channel)
-            return UpgradeOutcome("stopped", "became busy ({}); answered n".format(still_busy))
-        problem = self._stock_problem(question.cost, totals.spheres)
-        if problem:
-            await self._answer_no_if_open(channel)
-            return UpgradeOutcome("stopped", problem + "; answered n", bot_text=question_text)
-        self._drop_queued_acks()
-        answer = await self._send_tracked(channel, "Y")
-        if not answer:
-            await self._answer_no_if_open(channel)
-            return UpgradeOutcome("stopped", "could not answer Y")
-        attempt.question_open = False
+        answer, failed = await self._say_yes(
+            channel, "Y", lambda: self._stock_problem(question.cost, totals.spheres), busy, question_text)
+        if failed is not None:
+            return failed
         answer_id = getattr(answer, "id", None)
-        if not attempt.counted:
-            attempt.counted = True
-            self._count_upgrade()
 
         self.state = AWAITING_ACK
         missing_folded = {normalize_name(name) for name in not_found}
@@ -922,7 +1035,7 @@ class PerkUpgrader:
             if remaining <= 0:
                 return "timeout", None
             try:
-                kind, payload = await asyncio.wait_for(self._queue.get(), timeout=min(remaining, 0.5))
+                kind, payload = await within(self._queue.get(), min(remaining, 0.5))
             except asyncio.TimeoutError:
                 continue
             if kind in ("ack", "refused"):
@@ -934,21 +1047,25 @@ class PerkUpgrader:
                 continue
             return "reply", reply
 
-    def _drop_queued_acks(self):
-        """Forget ack events that arrived before we answered (they cannot be the result of the answer)."""
-        queue = self._queue
+    def _queued(self, keep=lambda item: True) -> list:
+        """What has arrived and was not read yet; what ``keep`` turns down is forgotten."""
+        queue, kept = self._queue, []
         if queue is None:
-            return
-        kept = []
+            return kept
         while True:
             try:
                 item = queue.get_nowait()
             except asyncio.QueueEmpty:
                 break
-            if item[0] != "ack":
+            if keep(item):
                 kept.append(item)
         for item in kept:
             queue.put_nowait(item)
+        return kept
+
+    def _drop_queued_acks(self):
+        """Forget ack events that arrived before we answered (they cannot be the result of the answer)."""
+        self._queued(lambda item: item[0] != "ack")
 
     async def _answer_no_if_open(self, channel):
         attempt = self._attempt
@@ -962,31 +1079,36 @@ class PerkUpgrader:
         except Exception:
             pass
 
+    def _success(self, outcome) -> Tuple[str, str]:
+        """The log line and the status of a run that upgraded something."""
+        names = ", ".join(outcome.names)
+        if len(names) > 600:
+            names = names[:600] + "..."
+        line = "Perk 10: upgraded {} character(s) for {:,} spheres ({} today): {}".format(
+            outcome.characters, outcome.cost, self.upgrades_today(), names)
+        if outcome.reason:
+            line += ", " + outcome.reason
+        return line + ".", "Perk 10: upgraded {} character(s) for {:,} spheres.".format(outcome.characters, outcome.cost)
+
     def _finish(self, outcome: UpgradeOutcome):
         bot_text = (" Bot said: {}".format(outcome.bot_text.strip()[:300])
                     if outcome.bot_text and outcome.status != "upgraded" else "")
         if outcome.status == "upgraded":
             self._failures = 0
             self._retry_at = None
-            self.store.put(self.key, STATE_SECTION_EMPTY, None)
-            names = ", ".join(outcome.names)
-            if len(names) > 600:
-                names = names[:600] + "..."
-            line = "Perk 10: upgraded {} character(s) for {:,} spheres ({} today): {}".format(
-                outcome.characters, outcome.cost, self.upgrades_today(), names)
-            if outcome.reason:
-                line += ", " + outcome.reason
-            self.status = "Perk 10: upgraded {} character(s) for {:,} spheres.".format(outcome.characters, outcome.cost)
-            self._log(line + ".", "SUCCESS")
+            self.store.put(self.key, self.SECTION_EMPTY, None)
+            line, status = self._success(outcome)
+            self.status = ascii_text(status)
+            self._log(line, "SUCCESS")
         elif outcome.status == "empty":
             self._failures = 0
             self._retry_at = None
             self._record_empty(outcome.reason)
-            self.status = "Perk 10: {}; next check in 6 h.".format(outcome.reason)
-            self._log("Perk 10: {}; the list is checked again in 6 hours at the earliest.".format(outcome.reason), "INFO")
+            self.status = "{}: {}; next check in 6 h.".format(self.LABEL, outcome.reason)
+            self._log("{}: {}; the list is checked again in 6 hours at the earliest.".format(self.LABEL, outcome.reason), "INFO")
         elif outcome.status == "stopped":
             self._failures += 1
             step = self.backoff_steps[min(self._failures, len(self.backoff_steps)) - 1]
             self._retry_at = self._monotonic() + step
-            self.status = "Perk 10 stopped: {}. Next try in {} min.".format(outcome.reason, int(step // 60))
+            self.status = "{} stopped: {}. Next try in {} min.".format(self.LABEL, outcome.reason, int(step // 60))
             self._log(self.status + bot_text, "WARN")

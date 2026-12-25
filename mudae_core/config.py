@@ -11,6 +11,7 @@ import uuid
 from .claiming import validate_valuable_rt_settings
 from .fast_setup import validate_fast_setup_settings
 from .key_limit import validate_key_limit_settings
+from .max_perks import validate_max_perks_settings
 from .perk_upgrade import validate_perk10_settings
 
 
@@ -242,6 +243,7 @@ def validate_preset(data, resolved_token=None, require_runtime=True):
     errors.extend(validate_key_limit_settings(data))
     errors.extend(validate_fast_setup_settings(data))
     errors.extend(validate_perk10_settings(data))
+    errors.extend(validate_max_perks_settings(data))
     errors.extend(validate_valuable_rt_settings(data))
     if not isinstance(data.get("auto_perk10", False), bool):
         errors.append("Automatic perk 10 upgrade must be on or off.")
@@ -262,6 +264,7 @@ def validate_preset(data, resolved_token=None, require_runtime=True):
         return result
 
     setting_int("perk10_now_round", 0, 0)
+    setting_int("max_perks_now_round", 0, 0)
 
     slash_limit = setting_int("slash_claim_limit", 0, 0)
     setting_int("slash_claim_window_minutes", 180, 1)
