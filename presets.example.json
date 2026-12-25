@@ -143,6 +143,12 @@
     "perk10_daily_cap": 3,
     "perk10_amount": 0,
     "perk10_now_round": 0,
+    "auto_max_perks": false,
+    "max_perks_min_spheres": 30000,
+    "max_perks_list": "mmz=",
+    "max_perks_keep_spheres": 0,
+    "max_perks_daily_cap": 3,
+    "max_perks_now_round": 0,
     "auto_p_enabled": true,
 
     "loot_mode": "off",

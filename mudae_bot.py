@@ -397,7 +397,8 @@ _install_discord_login_fallbacks()
 
 from mudae_core.claiming import restore_rule, restore_skip_reason, rt_not_used_line, valuable_rt_line
 from mudae_core.fast_setup import FastSetup
-from mudae_core.perk_upgrade import Perk10Settings, PerkUpgrader, sphere_games_pending
+from mudae_core.perk_upgrade import Perk10Settings, PerkUpgrader, ascii_text, sphere_games_pending
+from mudae_core.max_perks_service import MaxPerksService
 from mudae_core import manual_commands as _manual
 from mudae_core import loop_watchdog as _loop_watchdog
 from mudae_core.claiming import CLAIM_WINDOW_SECONDS, hybrid_defers_roll, roll_age_seconds, window_closed_line
@@ -1432,6 +1433,7 @@ def run_bot(preset_name, preset_data, log_function=print_log):
                 schedule_perk10("settings changed")
             if "perk10_now_round" in changed and client.perk10_now_round > previous_perk10_now_round:
                 client.loop.create_task(run_perk10_now())
+            client.max_perks.settings_changed(changed)
             if "pause_on_key_limit" in changed and not client.pause_on_key_limit:
                 finish_key_limit_pause("Pause on Key Limit was turned off")
             wake_status_loop()
@@ -3783,6 +3785,7 @@ def run_bot(preset_name, preset_data, log_function=print_log):
                 send=guarded_send, click=guarded_click, wait=active_delay,
                 log=log_perk10,
             )
+            client.max_perks.signed_in(user_id)
             client.loop.create_task(perk10_schedule_task())
 
         if client.rolling_enabled:
@@ -6732,6 +6735,10 @@ def run_bot(preset_name, preset_data, log_function=print_log):
 
     async def start_roll_commands(client, channel, rolls_left, ignore_limit_for_post_roll, key_mode_only_kakera_for_post_roll, logical_roll_cycle_id=None,
                                   is_us_pull: bool = False):
+        # A max perks run ends before its next step; waiting for that here needs no new $tu.
+        if not await client.max_perks.make_way():
+            mark_status_dirty(client, {"rolls"}, reason="max-perks-busy")
+            return
         if client.is_paused or client.key_limit_hit or is_maintenance_active(): return
         if client.perk_upgrader is not None and client.perk_upgrader.active:
             BotLogger.log("Own roll batch deferred: a perk-10 upgrade is in progress.", preset_name, "DEBUG", client)
@@ -8893,7 +8900,11 @@ def run_bot(preset_name, preset_data, log_function=print_log):
                                     status_seen=client._perk10_sphere_status_seen)
 
     def perk10_busy_reason():
-        return manual_busy_reason() or ("rolling or claiming" if claim_critical_work_pending() else None)
+        return (
+            manual_busy_reason()
+            or ("rolling or claiming" if claim_critical_work_pending() else None)
+            or ("maximizing perks" if client.max_perks.holds else None)
+        )
 
     def auto_perk10_busy_reason():
         # Checked again between commands and right before Y: turning the switch off stops a running pass.
@@ -8913,7 +8924,26 @@ def run_bot(preset_name, preset_data, log_function=print_log):
         detail = message.encode("ascii", "backslashreplace").decode("ascii")
         BotLogger.log(detail, preset_name, level, client)
 
+    def max_perks_busy_reason():
+        upgrader = client.perk_upgrader
+        return perk10_busy_reason() or ("upgrading perk 10" if upgrader is not None and upgrader.active else None)
+
+    def max_perks_spent():
+        BotLogger.log(f"Totals: {client.account_totals.describe()} (after maximizing perks)", preset_name, "INFO")
+
+    client.max_perks = MaxPerksService(
+        client, store=_get_account_state_store(),
+        send=lambda channel, content: guarded_send(channel, content),
+        click=lambda button: guarded_click(button),
+        delay=lambda seconds: active_delay(seconds),
+        log=lambda message, level: BotLogger.log(ascii_text(message), preset_name, level, client),
+        channel=lambda: _resolve_administrative_command_channel(),
+        perk10_first=lambda: client._perk10_task is not None,
+        own_names=own_display_names, games=perk10_games_reason, busy=max_perks_busy_reason, spent=max_perks_spent,
+    )
+
     def schedule_perk10(reason):
+        client.max_perks.schedule(reason)
         upgrader = client.perk_upgrader
         if not client.auto_perk10 or upgrader is None or upgrader.active or client._perk10_task is not None:
             return
@@ -8934,6 +8964,11 @@ def run_bot(preset_name, preset_data, log_function=print_log):
             channel = await _resolve_administrative_command_channel()
             if channel is None:
                 return
+            waited = 0.0
+            while client.auto_perk10 and upgrader.others_first(channel) and waited < 180.0:
+                if not await active_delay(3.0):
+                    return
+                waited += 3.0
             outcome = await upgrader.maybe_upgrade(
                 channel, perk10_settings(), own_id=str(client.user.id), own_names=own_display_names(),
                 totals=client.account_totals, prefix=client.mudae_prefix,
@@ -9045,9 +9080,9 @@ def run_bot(preset_name, preset_data, log_function=print_log):
         update_event = client._sphere_board_update_events.get(getattr(after, 'id', None))
         if update_event is not None:
             update_event.set()
-        upgrader = client.perk_upgrader
-        if upgrader is not None and upgrader.reader.wants_edit(after):
-            upgrader.on_edit(after)
+        for upgrader in (client.perk_upgrader, client.max_perks.upgrader):
+            if upgrader is not None and upgrader.reader.wants_edit(after):
+                upgrader.on_edit(after)
         client.sphere_runtime.capture_sphere_game_bonus(after)
         observe_sphere_game_result(after)
         schedule_farm_release_after_other_claim(after, previous_message=before)
@@ -9062,6 +9097,7 @@ def run_bot(preset_name, preset_data, log_function=print_log):
         if mudae_command_rejection_matches(payload, message_id, TARGET_BOT_ID):
             if client.perk_upgrader is not None:
                 client.perk_upgrader.on_refused(message_id)
+            client.max_perks.upgrader.on_refused(message_id)
             client._recent_mudae_command_rejections[message_id] = time.monotonic()
             while len(client._recent_mudae_command_rejections) > 200:
                 client._recent_mudae_command_rejections.pop(next(iter(client._recent_mudae_command_rejections)))
@@ -9073,6 +9109,7 @@ def run_bot(preset_name, preset_data, log_function=print_log):
             return
         if client.perk_upgrader is not None:
             client.perk_upgrader.on_ack(message_id)
+        client.max_perks.upgrader.on_ack(message_id)
         client._recent_mudae_command_acks[message_id] = time.monotonic()
         while len(client._recent_mudae_command_acks) > 500:
             client._recent_mudae_command_acks.pop(next(iter(client._recent_mudae_command_acks)))
@@ -9095,8 +9132,8 @@ def run_bot(preset_name, preset_data, log_function=print_log):
         if getattr(payload, 'cached_message', None) is not None:
             return
         channel_id = getattr(payload, 'channel_id', None)
-        upgrader = client.perk_upgrader
-        watches_page = upgrader is not None and upgrader.reader.watching(getattr(payload, 'message_id', None))
+        watching = [upgrader for upgrader in (client.perk_upgrader, client.max_perks.upgrader)
+                    if upgrader is not None and upgrader.reader.watching(getattr(payload, 'message_id', None))]
         data = getattr(payload, 'data', {})
         author_id = data.get('author', {}).get('id')
         check_wish = (
@@ -9104,14 +9141,14 @@ def run_bot(preset_name, preset_data, log_function=print_log):
             and any(key in data for key in ('content', 'embeds', 'components'))
             and (author_id is None or str(author_id) == str(TARGET_BOT_ID))
         )
-        if not watches_page and not check_wish:
+        if not watching and not check_wish:
             return
         try:
             channel = client.get_channel(channel_id) or await client.fetch_channel(channel_id)
             message = await channel.fetch_message(payload.message_id)
         except (discord.HTTPException, AttributeError):
             return
-        if watches_page:
+        for upgrader in watching:
             upgrader.on_edit(message)
         if check_wish:
             await process_edited_wish(message)
@@ -9160,6 +9197,10 @@ def run_bot(preset_name, preset_data, log_function=print_log):
             return
         client.manual_watch.begin(kind, word, channel_id, message_id, content)
         if kind == _manual.ANSWER:
+            if client.max_perks.upgrader.user_answered():
+                # The player's answer may have spent them: unknown until the next $tu.
+                client.account_totals.set_total(TOTAL_SPHERES, None, SOURCE_MANUAL)
+                BotLogger.log(_manual.saw_command_line(word, "it answers the max perks question"), preset_name, "INFO", client)
             return
 
         total = None
@@ -9195,6 +9236,8 @@ def run_bot(preset_name, preset_data, log_function=print_log):
                     upgrader.on_message(message, bot_message_text(message))
                 except Exception as error:
                     log_perk10(f"Perk 10 message error: {error}", "WARN")
+            if message.author.id == TARGET_BOT_ID:
+                client.max_perks.on_message(message, bot_message_text(message))
         try:
             observe_manual_activity(message)
         except Exception as error:
