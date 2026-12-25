@@ -9,6 +9,7 @@ import datetime
 import uuid
 
 from .claiming import validate_valuable_rt_settings
+from .farm_accounts import invalid_farm_accounts
 from .fast_setup import validate_fast_setup_settings
 from .key_limit import validate_key_limit_settings
 from .perk_upgrade import validate_perk10_settings
@@ -378,6 +379,11 @@ def validate_preset(data, resolved_token=None, require_runtime=True):
         errors.append("Forcedivorce Before Rolling requires the Kakera Farming Loop.")
     if farm_enabled and not (farm_before_roll or farm_after_claim or farm_after_other_claim):
         errors.append("Kakera Farming Loop requires at least one forcedivorce timing option.")
+    # "Accounts that farm": accounts in token order (1 = the first token); empty means the first.
+    invalid_farm_entries = invalid_farm_accounts(data.get("farm_accounts"))
+    if invalid_farm_entries:
+        errors.append("Accounts that farm must list accounts (1 = first token, 2 = second token, ...), not {}.".format(
+            ", ".join(repr(item) for item in invalid_farm_entries)))
 
     non_negative = [
         "min_kakera", "delay_seconds", "start_delay", "roll_speed", "snipe_delay",

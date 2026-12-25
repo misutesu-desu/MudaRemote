@@ -655,6 +655,8 @@ DEFAULTS = {
     "farm_forcedivorce_before_roll": False,
     "farm_forcedivorce_after_claim": False,
     "farm_forcedivorce_after_other_claim": False,
+    "farm_alts_claim_normally": False,
+    "farm_accounts": [1],
     "op_perk_5_only": False,
     "kakera_filter_match_mode": "all",
     "auto_divorce_enabled": False,
@@ -755,6 +757,7 @@ BOOL_SETTINGS = [
     ("farm_forcedivorce_before_roll", "Forcedivorce Before Rolling (Solo/Startup Cleanup)", False),
     ("farm_forcedivorce_after_claim", "Forcedivorce After Own Verified Claim", False),
     ("farm_forcedivorce_after_other_claim", "Forcedivorce After Another Account Claims (Shared Server Mode)", False),
+    ("farm_alts_claim_normally", "Alts claim normally", False),
     ("auto_divorce_enabled", "Auto-Divorce (Automatically separate characters after claiming them)", False),
     ("auto_divorce_protect_wishes", "Protect Wished/Starwished Characters and Series from Auto-Divorce", True),
     ("mk_bypass_power_check", "Force $mk Rolls (Use $mk even when power is too low for normal kakera)", False),
@@ -823,6 +826,7 @@ TEXT_SETTINGS = [
     ("avoid_list", "Blacklisted Characters (Names of characters to NEVER claim)", [], True),
     ("kakera_reaction_snipe_targets", "Target User IDs (Only steal Kakera from these specific users)", [], True),
     ("farm_characters", "Kakera Farm Characters (comma-separated)", [], True),
+    ("farm_accounts", "Accounts that farm", [1], True),
     ("kakera_snipe_chat_messages", "Kakera Snipe Chat Messages", ["nice", "free kakera"], True),
     ("oh_priority_order", "$oh Reward Priority (highest first)", [], True),
     ("oc_reward_priority_order", "$oc Reward Priority After Red (highest first)", [], True),
@@ -2895,6 +2899,19 @@ class PresetEditor:
             "Forcedivorce After Another Account Claims (Shared Server Mode)",
             description="Optionally releases the configured farm character when another account claims it in the target channel.",
         )
+        alts_normal_var = self.add_checkbox(
+            farm_sub,
+            "farm_alts_claim_normally",
+            "Alts claim normally",
+            description="For a config with additional tokens. On: only the accounts in 'Accounts that farm' farm and send $forcedivorce; every other account claims, divorces and uses $rt as if farming were off. Off: every account of the config farms.",
+        )
+        farm_accounts_sub = self.create_subframe(farm_sub, alts_normal_var, "farm_alts_claim_normally")
+        self.add_list_field(
+            farm_accounts_sub,
+            "farm_accounts",
+            "Accounts that farm",
+            description="In token order: 1 = the account token, 2 = the first additional token, 3 = the second, and so on. Empty = 1.",
+        )
 
         # --- Auto-Divorce ---
         divorce_var = self.add_checkbox(list_frame.content, "auto_divorce_enabled", "Auto-Divorce (Automatically separate low-value characters after claiming)")
@@ -3670,7 +3687,7 @@ class PresetEditor:
                     "auto_rolls_enabled", "auto_rolls_in_key_mode", "auto_rolls_only_claim_hour",
                     "autostart", "debug_mode", "auto_mk_enabled", "auto_mk_full_power_only", "lurker_mode", "lurker_final_round_only",
                     "auto_rt_enabled", "auto_rt_after_claim", "rt_valuable_roll_enabled", "mk_only", "auto_dk_enabled",
-                    "enable_snipe_chat_reactions", "enable_kakera_snipe_chat_reactions", "op_perk_5_only", "farm_character_enabled", "farm_forcedivorce_before_roll", "farm_forcedivorce_after_claim", "farm_forcedivorce_after_other_claim",
+                    "enable_snipe_chat_reactions", "enable_kakera_snipe_chat_reactions", "op_perk_5_only", "farm_character_enabled", "farm_forcedivorce_before_roll", "farm_forcedivorce_after_claim", "farm_forcedivorce_after_other_claim", "farm_alts_claim_normally",
                     "auto_divorce_enabled", "auto_divorce_protect_wishes", "mk_bypass_power_check", "auto_p_enabled", "auto_oh_enabled", "oh_use_individually", "hourly_tu_refresh", "auto_oc_enabled", "oc_collect_after_red", "auto_oq_enabled", "auto_ot_enabled", "sphere_games_daily_only",
                     "enable_hybrid_panic_claim", "immediate_kakera_click", "collect_purple_kakera", "wish_starwish_kakera_only"]:
             if key in self.widgets:
@@ -3684,7 +3701,7 @@ class PresetEditor:
         # [NEW] Include randomized_claim_reactions and kakera_priority_order in list field population
         for key in ["wishlist", "series_wishlist", "avoid_list", "kakera_reaction_snipe_targets",
                     "randomized_claim_reactions", "kakera_priority_order",
-                    "snipe_chat_messages", "kakera_snipe_chat_messages", "farm_characters",
+                    "snipe_chat_messages", "kakera_snipe_chat_messages", "farm_characters", "farm_accounts",
                     "auto_divorce_series", "auto_divorce_blacklist", "auto_divorce_blacklist_series",
                     "snipe_channels", "kakera_snipe_channels", "sphere_click_targets", "oh_priority_order", "oc_reward_priority_order",
                     "webhook_log_types", "debug_log_categories", "character_snipe_targets",
@@ -3696,7 +3713,7 @@ class PresetEditor:
                     if key == "farm_characters" and not value and data.get("farm_character"):
                         value = [data["farm_character"]]
                     if isinstance(value, list):
-                        serialized = ", ".join(value)
+                        serialized = ", ".join(str(item) for item in value)
                         if isinstance(widget, ChipListWidget):
                             widget.replace(serialized)
                         else:
@@ -4017,7 +4034,7 @@ class PresetEditor:
                     "auto_rolls_enabled", "auto_rolls_in_key_mode", "auto_rolls_only_claim_hour",
                     "autostart", "debug_mode", "auto_mk_enabled", "auto_mk_full_power_only", "lurker_mode", "lurker_final_round_only",
                     "auto_rt_enabled", "auto_rt_after_claim", "rt_valuable_roll_enabled", "mk_only", "auto_dk_enabled",
-                    "enable_snipe_chat_reactions", "enable_kakera_snipe_chat_reactions", "op_perk_5_only", "farm_character_enabled", "farm_forcedivorce_before_roll", "farm_forcedivorce_after_claim", "farm_forcedivorce_after_other_claim",
+                    "enable_snipe_chat_reactions", "enable_kakera_snipe_chat_reactions", "op_perk_5_only", "farm_character_enabled", "farm_forcedivorce_before_roll", "farm_forcedivorce_after_claim", "farm_forcedivorce_after_other_claim", "farm_alts_claim_normally",
                     "auto_divorce_enabled", "auto_divorce_protect_wishes", "mk_bypass_power_check", "auto_p_enabled", "auto_oh_enabled", "oh_use_individually", "hourly_tu_refresh", "auto_oc_enabled", "oc_collect_after_red", "auto_oq_enabled", "auto_ot_enabled", "sphere_games_daily_only",
                     "enable_hybrid_panic_claim", "immediate_kakera_click", "collect_purple_kakera", "wish_starwish_kakera_only"]:
             if key in self.widgets:
@@ -4027,7 +4044,7 @@ class PresetEditor:
         # [NEW] Include randomized_claim_reactions and kakera_priority_order in list collection
         for key in ["wishlist", "series_wishlist", "avoid_list", "kakera_reaction_snipe_targets",
                     "randomized_claim_reactions", "kakera_priority_order",
-                    "snipe_chat_messages", "kakera_snipe_chat_messages", "farm_characters",
+                    "snipe_chat_messages", "kakera_snipe_chat_messages", "farm_characters", "farm_accounts",
                     "auto_divorce_series", "auto_divorce_blacklist", "auto_divorce_blacklist_series",
                     "snipe_channels", "kakera_snipe_channels", "sphere_click_targets", "oh_priority_order", "oc_reward_priority_order",
                     "webhook_log_types", "debug_log_categories", "character_snipe_targets",
@@ -4039,6 +4056,8 @@ class PresetEditor:
                 else:
                     data[key] = []
         data["farm_character"] = data.get("farm_characters", [""])[0] if data.get("farm_characters") else ""
+        if "farm_accounts" in data:
+            data["farm_accounts"] = [int(item) if item.isdigit() else item for item in data["farm_accounts"]]
 
         # Collect optional emoji fields
         # Key rule:

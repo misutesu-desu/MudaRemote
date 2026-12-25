@@ -159,6 +159,8 @@
     "farm_forcedivorce_before_roll": false,
     "farm_forcedivorce_after_claim": false,
     "farm_forcedivorce_after_other_claim": false,
+    "farm_alts_claim_normally": false,
+    "farm_accounts": [1],
     "auto_divorce_enabled": false,
     "auto_divorce_protect_wishes": true,
     "auto_divorce_max_kakera": 50,
