@@ -26,6 +26,7 @@ from mudae_core.bot_runtime import (
 )
 import mudae_bot
 from tests.test_snipe_startup import _Bot, _Channel
+from tests.fresh_state import forget_everything
 
 
 _socket_connect = socket.socket.connect
@@ -440,6 +441,7 @@ class TestOwnedClientStartup(RuntimeTestCase):
         return start
 
     def start_with_real_run_bot(self, instance, clients, client_type):
+        forget_everything()
         mudae_bot._mobile_runtime_stop_event.clear()
         stack = ExitStack()
         self.patch_stacks.append(stack)
@@ -448,7 +450,7 @@ class TestOwnedClientStartup(RuntimeTestCase):
         stack.enter_context(patch.object(mudae_bot, "IS_TERMUX", False))
         stack.enter_context(patch.object(discord, "TextChannel", self.channel_type))
         async def no_delay(_client, _seconds, *_args, **_kwargs):
-            await asyncio.sleep(0)     # let the stop request in between background loop rounds
+            await asyncio.sleep(0.001)  # the tasks that wake every few minutes must leave the loop a turn
             return True
         stack.enter_context(patch.object(mudae_bot, "pause_interruptible_sleep", no_delay))
         instance.start()

@@ -562,7 +562,6 @@ def configure_client(
     client._daily_rolls_observed_claim_reset_utc = None
     client._rolls_item_limit_reset_at_utc = None
     client._rolls_ack_retry_after = 0.0
-    client._auto_rolls_ack_ambiguous_cycle_id = None
     client._auto_rolls_reconcile_cycle_id = None
     client._deferred_independent_known_work = False
     client._independent_work_between_batches = False
@@ -572,6 +571,7 @@ def configure_client(
     client._normal_roll_deferred_cycle_id = None
     client._confirmed_kakera_c_bonus_until = 0.0
     client._confirmed_kakera_c_discount_until = 0.0
+    client._confirmed_kakera_c_cost = 0.0
     client._confirmed_kakera_c_discount_channel_id = None
     client.collected_kakera_rolls = []
     client._pending_mk_roll = None
@@ -619,8 +619,6 @@ def configure_client(
     client.current_dk_power = None
     client.dk_power_revision = 0
     client._us_lock = None
-    client._us_in_flight = False
-    client._us_pending_amount = 0
     client._us_retry_after = 0.0
     client.us_failed_this_cycle = False
     client.dk_consumption = 35

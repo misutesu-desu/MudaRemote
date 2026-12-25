@@ -16,6 +16,7 @@ from mudae_core.claiming import (
     has_free_claim_button,
     is_claim_announcement_for_character,
 )
+from tests.fresh_state import forget_everything
 
 
 class _Style:
@@ -245,6 +246,7 @@ class _MockBot:
 
 def _build_test_bot():
     bot = _MockBot()
+    forget_everything()
     mudae_bot._mobile_runtime_stop_event.clear()
     with mock.patch.object(mudae_bot.commands, "Bot", return_value=bot):
         mudae_bot.run_bot(

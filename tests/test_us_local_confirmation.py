@@ -1,10 +1,12 @@
 """Mudae answers `$us N` with a ✅ when it used exactly N stacked rolls, or with a text
-("You don't have any/enough rolls stacked!") when it used none. A ✅ therefore settles the
-count, and the confirmation $tu is only needed when no ✅ arrives."""
+("You don't have any/enough rolls stacked!") when it used none. Without either the rolls are
+tried: «limited» at the first of them says there were none. No $tu is asked for it."""
+import datetime
 import unittest
 from types import SimpleNamespace
 from unittest import mock
 
+import mudae_bot
 from mudae_core.status import clear_status_dirty, status_dirty_fields, status_refresh_reasons
 from tests.test_kakera_snipe_ownership import _create_test_client
 
@@ -14,7 +16,10 @@ def _closure(function):
 
 
 def _send_auto_us(bot, acks):
-    """Return (send_auto_us, sent_commands) with Discord and the ✅ wait replaced."""
+    """Return (send_auto_us, sent_commands) with Discord and Mudae's answers replaced.
+
+    An answer is True (✅), False (refused in words) or None (no word at all).
+    """
     check_rolls = _closure(bot._runtime_check_status)['check_rolls_left_tu'].cell_contents
     cells = _closure(check_rolls)['send_auto_us'].cell_contents
     inner = _closure(cells)
@@ -26,7 +31,7 @@ def _send_auto_us(bot, acks):
 
     answers = iter(acks)
     inner['guarded_send'].cell_contents = send
-    inner['await_mudae_command_ack'].cell_contents = mock.AsyncMock(side_effect=lambda *a, **k: next(answers))
+    inner['stock_answer'].cell_contents = mock.AsyncMock(side_effect=lambda *a, **k: next(answers))
     inner['active_delay'].cell_contents = mock.AsyncMock(return_value=True)
     return cells, sent
 
@@ -46,7 +51,7 @@ class UsLocalConfirmationTests(unittest.IsolatedAsyncioTestCase):
         bot = self.bot
         self.assertEqual(sent, [bot.mudae_prefix + 'us 10'])
         self.assertEqual((bot.rolls_left, bot._local_extra_rolls_pending, bot.us_pulled_this_cycle), (10, 10, 10))
-        self.assertFalse(bot._us_in_flight)
+        self.assertEqual(bot._us_unconfirmed, 0)
         self.assertEqual(status_dirty_fields(bot), set(), status_refresh_reasons(bot))
 
     def test_panic_lead_leaves_room_for_the_saved_rolls(self):
@@ -63,33 +68,45 @@ class UsLocalConfirmationTests(unittest.IsolatedAsyncioTestCase):
         bot.us_pulled_this_cycle = 100
         self.assertEqual(lead(), without_saved_rolls)
 
-    async def test_unacknowledged_us_still_asks_tu(self):
-        send_auto_us, _ = _send_auto_us(self.bot, [False])
+    async def test_us_without_an_answer_is_tried_by_rolling(self):
+        send_auto_us, _ = _send_auto_us(self.bot, [None])
         self.assertTrue(await send_auto_us(10, self.channel))
         bot = self.bot
-        self.assertEqual((bot.rolls_left, bot._local_extra_rolls_pending, bot.us_pulled_this_cycle), (0, 0, 0))
-        self.assertTrue(bot._us_in_flight)
-        self.assertEqual(bot._us_pending_amount, 10)
-        self.assertIn('rolls', status_dirty_fields(bot))
-        self.assertIn('auto-us-sent', status_refresh_reasons(bot))
+        self.assertEqual((bot.rolls_left, bot._local_extra_rolls_pending, bot.us_pulled_this_cycle), (10, 10, 10))
+        self.assertEqual(bot._us_unconfirmed, 10)
+        self.assertEqual(status_dirty_fields(bot), set(), status_refresh_reasons(bot))
+        # «Limited» at the first of them: nothing was given, and $us rests until the reset.
+        await bot.events['on_message'](SimpleNamespace(
+            id=9100, channel=self.channel, guild=None, author=SimpleNamespace(id=mudae_bot.TARGET_BOT_ID),
+            content=f'**{bot.user.name}**, the roulette is limited to 10 uses per hour. **30** min left.',
+            embeds=[], components=[], interaction=None, interaction_metadata=None,
+            created_at=datetime.datetime.now(datetime.timezone.utc),
+        ))
+        self.assertEqual((bot._us_unconfirmed, bot._local_extra_rolls_pending, bot.us_pulled_this_cycle), (0, 0, 0))
+        self.assertTrue(bot.us_failed_this_cycle)
 
-    async def test_bulk_us_is_local_only_when_every_chunk_is_acknowledged(self):
+    async def test_refused_us_costs_nothing_and_rests_until_the_reset(self):
+        send_auto_us, _ = _send_auto_us(self.bot, [False])
+        self.assertFalse(await send_auto_us(10, self.channel))
+        bot = self.bot
+        self.assertEqual((bot.rolls_left, bot._local_extra_rolls_pending, bot.us_pulled_this_cycle), (0, 0, 0))
+        self.assertTrue(bot.us_failed_this_cycle)
+        self.assertEqual(status_dirty_fields(bot), set(), status_refresh_reasons(bot))
+
+    async def test_bulk_us_is_counted_chunk_by_chunk(self):
         self.bot.bulk_us_enabled = True
         send_auto_us, sent = _send_auto_us(self.bot, [True, True, True])
         self.assertTrue(await send_auto_us(45, self.channel))
         self.assertEqual([c.rsplit(' ', 1)[1] for c in sent], ['20', '20', '5'])
         self.assertEqual((self.bot.rolls_left, self.bot.us_pulled_this_cycle), (45, 45))
-        self.assertFalse(self.bot._us_in_flight)
 
-    async def test_one_missing_acknowledgement_falls_back_to_the_tu_for_the_whole_request(self):
+    async def test_a_missing_answer_stops_the_bulk_request_there(self):
         self.bot.bulk_us_enabled = True
-        send_auto_us, _ = _send_auto_us(self.bot, [True, False, True])
+        send_auto_us, sent = _send_auto_us(self.bot, [True, None, True])
         self.assertTrue(await send_auto_us(45, self.channel))
         bot = self.bot
-        self.assertEqual((bot.rolls_left, bot._local_extra_rolls_pending, bot.us_pulled_this_cycle), (0, 0, 0))
-        self.assertTrue(bot._us_in_flight)
-        self.assertEqual(bot._us_pending_amount, 45)
-        self.assertIn('auto-us-sent', status_refresh_reasons(bot))
+        self.assertEqual(len(sent), 2)
+        self.assertEqual((bot.rolls_left, bot.us_pulled_this_cycle, bot._us_unconfirmed), (40, 40, 20))
 
 
 if __name__ == '__main__':
@@ -99,7 +116,6 @@ if __name__ == '__main__':
 class UsLocalRollingTests(unittest.IsolatedAsyncioTestCase):
     async def test_confirmed_us_rolls_start_without_a_tu(self):
         import asyncio
-        import mudae_bot
         from tests.test_roll_window_production import _build_runtime, _Channel
 
         bot = _build_runtime()
@@ -111,6 +127,13 @@ class UsLocalRollingTests(unittest.IsolatedAsyncioTestCase):
         bot.rolls_left = 3
         bot._local_extra_rolls_pending = 3
         clear_status_dirty(bot)
+        send = channel.send
+
+        async def send_with_picture(content, **kwargs):
+            bot._rolls_received += content.startswith('$wa')
+            return await send(content, **kwargs)
+
+        channel.send = send_with_picture
         with mock.patch.object(mudae_bot, 'pause_interruptible_sleep', mock.AsyncMock(return_value=True)):
             await asyncio.wait_for(bot._runtime_check_status(bot, channel, '$', proceed_to_rolls=True), 20)
         self.assertNotIn('$tu', channel.sent)

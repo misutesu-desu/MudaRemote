@@ -1,5 +1,6 @@
 import asyncio
 import datetime
+import time
 from types import SimpleNamespace
 import unittest
 from unittest import mock
@@ -7,6 +8,8 @@ from unittest import mock
 import mudae_bot
 from mudae_core.runtime import get_normal_roll_cycle_state
 from mudae_core.status import mark_status_dirty, status_refresh_reasons
+from mudae_core.status_keeper import HourlyQuestion
+from tests.fresh_state import forget_everything
 
 
 class _MockHandle:
@@ -81,6 +84,7 @@ def _create_test_client(
     humanization_window_minutes=30,
 ):
     bot = _MockBot(preset_name=preset_name, user_id=user_id)
+    forget_everything()
     mudae_bot._mobile_runtime_stop_event.clear()
     with mock.patch.object(mudae_bot.commands, "Bot", return_value=bot):
         mudae_bot.run_bot(
@@ -220,7 +224,7 @@ class PrivateRollSyncDelayTests(unittest.IsolatedAsyncioTestCase):
             await client._runtime_check_status(client, channel, "$")
             client._predicted_roll_action_handle.fire()
             await client.loop.created_tasks.pop()
-        self.assertEqual(channel.sent, ["$tu", "$tu", "$wa"])
+        self.assertEqual(channel.sent, ["$tu", "$wa"])
 
     async def test_key_limit_mid_batch_stops_rolls_and_does_not_spend_refill(self):
         client = _create_test_client(
@@ -322,7 +326,7 @@ class PrivateRollSyncDelayTests(unittest.IsolatedAsyncioTestCase):
             await client._runtime_check_status(client, channel, "$")
             client._predicted_roll_action_handle.fire()
             await client.loop.created_tasks.pop()
-        self.assertEqual(channel.sent, ["$tu", "$tu", "$wa"])
+        self.assertEqual(channel.sent, ["$tu", "$wa"])
 
     async def test_auto_rolls_reconciliation_resumes_the_executing_batch(self):
         client = _create_test_client(
@@ -343,12 +347,12 @@ class PrivateRollSyncDelayTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(client.normal_roll_action_owner.state, "completed")
         self.assertIsNone(client._auto_rolls_reconcile_cycle_id)
 
-    async def test_auto_rolls_ack_timeout_reconciles_once_without_immediate_retry(self):
+    async def test_auto_rolls_without_an_answer_is_settled_by_rolling(self):
         async def ack_timeout(_awaitable, timeout):
             raise asyncio.TimeoutError
 
-        for returned_rolls in (0, 1):
-            with self.subTest(returned_rolls=returned_rolls):
+        for given in (False, True):
+            with self.subTest(given=given):
                 client = _create_test_client(
                     server_reset_minute=None,
                     last_tu_snapshot_complete=False,
@@ -359,7 +363,21 @@ class PrivateRollSyncDelayTests(unittest.IsolatedAsyncioTestCase):
                 status = client._runtime_check_status
                 wait_cell = status.__closure__[status.__code__.co_freevars.index("humanized_wait_and_proceed")]
                 wait_cell.cell_contents = mock.AsyncMock()
+                send = channel.send
 
+                async def limited_send(content, **kwargs):
+                    if content == "$wa" and "$rolls" in channel.sent and not given:
+                        channel.sent.append(content)
+                        await client.events["on_message"](SimpleNamespace(
+                            id=9000 + len(channel.sent), channel=channel, guild=None,
+                            author=SimpleNamespace(id=mudae_bot.TARGET_BOT_ID),
+                            content=f"**{client.user.name}**, the roulette is limited to 10 uses per hour. **59** min left.",
+                            embeds=[], components=[], interaction=None, interaction_metadata=None,
+                        ))
+                        return SimpleNamespace(id=len(channel.sent), created_at=datetime.datetime.now(datetime.timezone.utc))
+                    return await send(content, **kwargs)
+
+                channel.send = limited_send
                 with mock.patch.object(mudae_bot._tu_interval_coordinator, "reserve", return_value=0), \
                         mock.patch.object(mudae_bot, "pause_interruptible_sleep", new=mock.AsyncMock(return_value=True)):
                     await client._runtime_check_status(client, channel, "$")
@@ -368,30 +386,20 @@ class PrivateRollSyncDelayTests(unittest.IsolatedAsyncioTestCase):
                     client._predicted_roll_action_handle.fire()
                     with mock.patch.object(mudae_bot.asyncio, "wait_for", new=ack_timeout):
                         await client.loop.created_tasks.pop()
-
                     self.assertEqual(channel.sent, ["$tu", "$wa", "$rolls"])
-                    self.assertEqual(client._auto_rolls_ack_ambiguous_cycle_id, cycle)
-                    self.assertGreater(client._rolls_ack_retry_after, 0)
                     self.assertEqual(client.rolls_used_cycle_id, cycle)
-                    self.assertEqual(client.rolls_item_used_count, 0)
 
-                    channel.snapshot = channel.snapshot.replace(
-                        "You have **1** rolls left.",
-                        f"You have **{returned_rolls}** rolls left.",
-                    )
-                    await client._runtime_check_status(client, channel, "$")
                     client._predicted_roll_action_handle.fire()
                     await client.loop.created_tasks.pop()
                     client.loop.close_created_tasks = True
-                    client._rolls_ack_retry_after = 0.0
                     for _ in range(3):
                         await client._runtime_check_status(client, channel, "$")
 
                 self.assertEqual(channel.sent.count("$rolls"), 1)
-                self.assertEqual(channel.sent.count("$tu"), 2)
-                self.assertEqual(channel.sent.count("$wa"), 1 + returned_rolls)
+                self.assertEqual(channel.sent.count("$tu"), 1)
+                self.assertEqual(channel.sent.count("$wa"), 1 + (10 if given else 1))
+                self.assertEqual(client.status_keeper.item_blocked(time.time()), not given)
                 self.assertEqual(client.normal_roll_action_owner.state, "completed")
-                self.assertIsNone(client._auto_rolls_ack_ambiguous_cycle_id)
 
     async def test_auto_rolls_reconciliation_hands_off_changed_cycle_without_status_loop(self):
         async def ack_timeout(_awaitable, timeout):
@@ -442,7 +450,10 @@ class PrivateRollSyncDelayTests(unittest.IsolatedAsyncioTestCase):
                         with mock.patch.object(mudae_bot.asyncio, "wait_for", new=ack_timeout):
                             await client.loop.created_tasks.pop()
                     self.assertEqual(channel.sent, ["$tu", "$wa", "$rolls"])
-                    self.assertEqual(client.rolls_item_used_count, int(reset_minutes == 5))
+                    self.assertEqual(client.rolls_item_used_count, 1)
+                    # The rolls reset before those of the item went out: a new hour, its own $tu.
+                    client.status_keeper.question = HourlyQuestion()
+                    _advance_at_reset(client, datetime.datetime.now(datetime.timezone.utc))
 
                     channel.snapshot = channel.snapshot.replace(
                         "**1** rolls", "**{}** rolls".format(returned_rolls),
@@ -483,7 +494,6 @@ class PrivateRollSyncDelayTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(channel.sent.count("$rolls"), 1)
                 self.assertEqual(channel.sent.count("$wa"), 1 + returned_rolls)
                 self.assertEqual(client.normal_roll_action_owner.state, "completed")
-                self.assertIsNone(client._auto_rolls_ack_ambiguous_cycle_id)
                 self.assertIsNone(client._auto_rolls_reconcile_cycle_id)
 
     async def test_exhausted_rolls_wait_through_cache_expiry_for_imminent_reset(self):
@@ -733,8 +743,6 @@ class PrivateRollSyncDelayTests(unittest.IsolatedAsyncioTestCase):
         channel = _attach_status_channel(client)
         client.tu_query_count = 2
         client.persistent_stagger_seconds = 40
-        client._us_in_flight = True
-        client._us_pending_amount = 2
         channel.snapshot = channel.snapshot.replace(
             "**1** rolls left", "**0** rolls (+**2** $us) left",
         )
@@ -747,8 +755,6 @@ class PrivateRollSyncDelayTests(unittest.IsolatedAsyncioTestCase):
                 client._predicted_roll_action_handle.fire()
                 await client.loop.created_tasks.pop()
         self.assertEqual(channel.sent, ["$tu", "$wa", "$wa"])
-        self.assertFalse(client._us_in_flight)
-        self.assertEqual(client.us_pulled_this_cycle, 2)
 
     async def test_stale_same_cycle_status_refresh_does_not_delay_roll_again(self):
         client = _create_test_client(
@@ -767,7 +773,7 @@ class PrivateRollSyncDelayTests(unittest.IsolatedAsyncioTestCase):
                 mudae_bot.random, "uniform", side_effect=lambda low, high: (low + high) / 2,
             ) as draw:
                 await client.loop.created_tasks.pop()
-            self.assertEqual(channel.sent, ["$tu", "$tu", "$wa"])
+            self.assertEqual(channel.sent, ["$tu", "$wa"])
             self.assertNotIn(mock.call(0, 30 * 60), draw.call_args_list)
 
     async def test_clients_keep_independent_tu_deadlines(self):
@@ -813,11 +819,12 @@ class PrivateRollSyncDelayTests(unittest.IsolatedAsyncioTestCase):
             await client._runtime_check_status(client, channel, "$")
             for _ in range(3):
                 await client._runtime_check_status(client, channel, "$")
-            self.assertEqual(channel.sent, ["$tu", "$tu"])
+            self.assertEqual(channel.sent, ["$tu"])
             self.assertIsNone(client._predicted_roll_action_handle)
 
             # The next actual reset must release the wait and allow rolling.
             boundary = client.roll_reset_anchor.next_boundary_at_utc
+            client.status_keeper.question = HourlyQuestion()
             with mock.patch.object(mudae_bot.datetime, "datetime", wraps=datetime.datetime) as clock:
                 clock.now.return_value = boundary + datetime.timedelta(seconds=1)
                 client._runtime_advance_predicted_reset_cycles(clock.now())
@@ -847,9 +854,7 @@ class PrivateRollSyncDelayTests(unittest.IsolatedAsyncioTestCase):
                     client._predicted_roll_action_handle.cancel()
                     client._predicted_roll_action_handle = None
                     if key_mode:
-                        channel.snapshot = channel.snapshot.replace(
-                            "You can claim now!", "You can't claim for **60** min."
-                        ).replace("$rt is available!", "$rt is available in **120** min.")
+                        client.claim_right_available = client.rt_available = False
                     mark_status_dirty(client, {"claim", "rolls"}, reason="fresh-rolls")
                     await client._runtime_check_status(client, channel, "$")
                     self.assertFalse(client.auto_us_enabled)
@@ -857,7 +862,7 @@ class PrivateRollSyncDelayTests(unittest.IsolatedAsyncioTestCase):
                     client.loop.close_created_tasks = False
                     client._predicted_roll_action_handle.fire()
                     await client.loop.created_tasks.pop()
-                    self.assertEqual(channel.sent.count("$tu"), 2)
+                    self.assertEqual(channel.sent.count("$tu"), 1)
                     self.assertEqual(channel.sent.count("$wa"), 30)
                     self.assertEqual(owner.state, "completed")
 
@@ -960,5 +965,5 @@ class PrivateRollSyncDelayTests(unittest.IsolatedAsyncioTestCase):
             client.loop.close_created_tasks = False
             client._predicted_roll_action_handle.fire()
             await client.loop.created_tasks.pop()
-        self.assertEqual(channel.sent, ["$tu", "$tu", "$wa"])
+        self.assertEqual(channel.sent, ["$tu", "$wa"])
         self.assertFalse(client._runtime_is_tu_still_required(client)[0])

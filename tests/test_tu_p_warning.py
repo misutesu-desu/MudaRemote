@@ -5,6 +5,7 @@ from unittest import mock
 import mudae_bot
 from mudae_core.coordinator import GlobalIntervalCoordinator
 from mudae_core.status import clear_status_dirty
+from mudae_core.status_keeper import HourlyQuestion
 from tests.test_kakera_snipe_ownership import _Channel, _create_test_client
 
 
@@ -45,6 +46,7 @@ class MissingPointsLineWarningTests(unittest.IsolatedAsyncioTestCase):
             return SimpleNamespace(id=len(self.command_channel.sent))
 
         self.command_channel.send = send
+        bot.status_keeper.question = HourlyQuestion()  # each of these is an hour of its own
         bot.last_tu_snapshot_complete = False
         bot.last_tu_query_utc = None
         bot._tu_next_allowed_monotonic = 0
