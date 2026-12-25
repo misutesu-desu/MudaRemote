@@ -1182,6 +1182,34 @@ def apply_authoritative_roll_remaining(
             client.normal_roll_replenishment_capacity_confidence = True
 
 
+def settle_roll_count(client, cycle_id, remaining):
+    """Take a counted number for a cycle whose count was in doubt.
+
+    Not Mudae's word: nothing is learnt from it, and a boundary roll whose
+    result is still outstanding keeps its own doubt.
+    """
+    state = get_normal_roll_cycle_state(client, cycle_id)
+    if state is None:
+        return None
+    state.remaining = max(0, int(remaining or 0))
+    state.uncertainty_reasons.intersection_update(unresolved_pending_roll_uncertainty_keys(client, cycle_id))
+    refresh_legacy_uncertainty_view(client)
+    release_roll_count_reconciliation(client)
+    counts = getattr(client, "_normal_roll_action_roll_counts", None)
+    if counts is not None:
+        counts[cycle_id] = state.remaining
+    client.rolls_left = state.remaining + max(0, int(getattr(client, "_local_extra_rolls_pending", 0) or 0))
+    if getattr(client, "_roll_count_sync_cycle_id", None) == cycle_id:
+        handle = getattr(client, "_roll_count_sync_handle", None)
+        if handle is not None and not handle.cancelled():
+            handle.cancel()
+        client._roll_count_sync_handle = None
+        client._roll_count_sync_cycle_id = None
+        client._roll_count_sync_at_utc = None
+        client._roll_count_sync_requested_cycle_id = None
+    return state.remaining
+
+
 def reconcile_authoritative_current_roll_count(
     client,
     remaining,
@@ -2014,10 +2042,7 @@ def is_tu_still_required(client, proceed_to_rolls: bool = True, is_maintenance_f
         current_roll_cycle_id=current_cid,
         owner_state=owner_state,
         state_dirty=roll_state_dirty,
-        reconciliation_cycle_ids={
-            getattr(client, "_auto_rolls_ack_ambiguous_cycle_id", None),
-            getattr(client, "_auto_rolls_reconcile_cycle_id", None),
-        },
+        reconciliation_cycle_ids={getattr(client, "_auto_rolls_reconcile_cycle_id", None)},
     )
 
     # A due Auto $dk time is not routine work: it needs this $tu now.

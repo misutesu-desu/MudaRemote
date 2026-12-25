@@ -78,7 +78,14 @@ class ServerResetCoordinator:
 SNAP_RESET_MINUTE_SECONDS = 5 * 60
 
 
-def snap_to_reset_minute(boundary_utc, minute, now_utc=None, max_offset_seconds=SNAP_RESET_MINUTE_SECONDS):
+def _at_minute(moment_utc, minute, skew_seconds=0.0):
+    """``minute`` of Discord's hour around ``moment_utc``; ``skew_seconds``: Discord's clock minus this device's."""
+    skew = datetime.timedelta(seconds=skew_seconds)
+    return (moment_utc + skew).replace(minute=int(minute), second=0, microsecond=0) - skew
+
+
+def snap_to_reset_minute(boundary_utc, minute, now_utc=None, max_offset_seconds=SNAP_RESET_MINUTE_SECONDS,
+                         skew_seconds=0.0):
     """Move a minute-rounded ``$tu`` deadline onto the server's configured reset minute.
 
     Only a nearby, still-future boundary is moved; anything else is returned as is.
@@ -91,7 +98,7 @@ def snap_to_reset_minute(boundary_utc, minute, now_utc=None, max_offset_seconds=
         return boundary_utc
     if not 0 <= minute <= 59:
         return boundary_utc
-    base = boundary_utc.replace(minute=minute, second=0, microsecond=0)
+    base = _at_minute(boundary_utc, minute, skew_seconds)
     hour = datetime.timedelta(hours=1)
     snapped = min((base - hour, base, base + hour), key=lambda value: abs((value - boundary_utc).total_seconds()))
     if abs((snapped - boundary_utc).total_seconds()) > max_offset_seconds:
@@ -122,6 +129,8 @@ class ResetAnchor:
     # The server's reset minute for an interval longer than an hour (claims):
     # observations are pinned to it instead of the minute-rounded timer.
     snap_minute: Optional[int] = None
+    # Discord's clock minus this device's: a minute of the hour is a minute of Discord's.
+    skew_seconds: float = 0.0
 
     def __post_init__(self):
         if self.authoritative_minute is not None:
@@ -134,7 +143,7 @@ class ResetAnchor:
         if self.authoritative_minute is None or ref_utc is None:
             return None, None
         minute = int(self.authoritative_minute)
-        same_hour_boundary = ref_utc.replace(minute=minute, second=0, microsecond=0)
+        same_hour_boundary = _at_minute(ref_utc, minute, self.skew_seconds)
         if same_hour_boundary <= ref_utc:
             next_boundary = same_hour_boundary + datetime.timedelta(seconds=self.interval_seconds)
             anchor_boundary = same_hour_boundary
@@ -199,7 +208,8 @@ class ResetAnchor:
 
         if proposed_boundary_utc is None:
             return False, False
-        proposed_boundary_utc = snap_to_reset_minute(proposed_boundary_utc, self.snap_minute, observed_at_utc)
+        proposed_boundary_utc = snap_to_reset_minute(
+            proposed_boundary_utc, self.snap_minute, observed_at_utc, skew_seconds=self.skew_seconds)
         if self.anchor_at_utc is None or self.next_boundary_at_utc is None:
             self.anchor_at_utc = proposed_boundary_utc
             self.next_boundary_at_utc = proposed_boundary_utc
@@ -228,6 +238,25 @@ class ResetAnchor:
         self.next_boundary_index = 0
         self.confidence = True
         return True, False
+
+    def move_to(self, next_boundary_utc):
+        """The server's schedule moved: the running cycle keeps its name and ends at the new boundary."""
+        if self.anchor_at_utc is None:
+            self.anchor_at_utc, self.next_boundary_index = next_boundary_utc, 0
+        self.next_boundary_at_utc = next_boundary_utc
+        self.confidence = True
+        minute = (next_boundary_utc + datetime.timedelta(seconds=self.skew_seconds + 1)).minute
+        if self.authoritative_minute is not None:
+            self.authoritative_minute = minute
+        if self.snap_minute is not None:
+            self.snap_minute = minute
+
+    def set_skew(self, skew_seconds):
+        """This device's clock was measured against Discord's."""
+        change = float(skew_seconds) - self.skew_seconds
+        self.skew_seconds = float(skew_seconds)
+        if self.authoritative_minute is not None and self.next_boundary_at_utc is not None:
+            self.next_boundary_at_utc -= datetime.timedelta(seconds=change)
 
     def advance_through(self, now_utc):
         """Advance locally through passed boundaries and return their cycles."""

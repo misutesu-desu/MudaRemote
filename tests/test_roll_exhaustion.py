@@ -23,6 +23,7 @@ class RollExhaustionTests(unittest.IsolatedAsyncioTestCase):
                 boundary = now + datetime.timedelta(seconds=60)
                 anchor, old_cycle, _, _ = _install_anchored_cycle(bot, boundary, now, remaining=0)
                 if configured:
+                    bot.reset_minute_tracker = mock.Mock(detector=mock.Mock(model=None))
                     anchor.authoritative_minute = boundary.minute
                 bot.normal_roll_replenishment_capacity = 15
                 bot.normal_roll_replenishment_capacity_confidence = True

@@ -124,11 +124,11 @@ class KeyLimitScopeBotTests(unittest.IsolatedAsyncioTestCase):
         self.bot.scheduled_roll_due = True
         self.assertEqual(await self.count_tu(), 1, self.sent)
 
-    async def test_new_status_demand_still_sends_tu_during_the_pause(self):
+    async def test_new_status_demand_costs_no_second_tu_in_the_hour_during_the_pause(self):
         self.bot.key_limit_pause_scope = SCOPE_ROLLS_ONLY
         await self.count_tu(2)
         mark_status_dirty(self.bot, {"dk"}, reason="dk-schedule")
-        self.assertEqual(await self.count_tu(3), 2, self.sent)
+        self.assertEqual(await self.count_tu(3), 1, self.sent)
 
     async def test_an_old_tu_or_a_passed_claim_reset_is_asked_again(self):
         bot = self.bot

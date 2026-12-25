@@ -7,6 +7,7 @@ from unittest import mock
 
 import mudae_bot
 from mudae_core.status import mark_status_dirty
+from mudae_core.status_keeper import HourlyQuestion
 from tests.test_private_roll_sync_delay import _create_test_client, _attach_status_channel
 
 
@@ -64,6 +65,7 @@ class ResetFeedbackTests(unittest.IsolatedAsyncioTestCase):
         self.observe_peer_next_hour(boundary)
         self.clock.now.return_value = boundary + datetime.timedelta(seconds=1)
         self.client._status_cycle_not_before_monotonic = 0
+        self.client.status_keeper.question = HourlyQuestion()
         self.channel.snapshot = self.channel.snapshot.replace(
             "Next rolls reset in **1**", "Next rolls reset in **60**",
         )

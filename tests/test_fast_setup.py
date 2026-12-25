@@ -155,7 +155,7 @@ class FastSetupBotTests(unittest.IsolatedAsyncioTestCase):
                     self.assertTrue(bot._live_preset_ready)
                     self.assertEqual(command_channel.sent, [DEFAULT_FAST_SETUP_MESSAGE])
                     self.assertEqual(roll_channel.sent, [])
-                    store = AccountStateStore(Path(directory, "account_state.json"))
+                    store = mudae_bot._get_account_state_store()
                     self.assertEqual(store.get(str(bot.user.id), "fast_setup")["state"], "sent")
                     log.assert_any_call("Fast setup sent in the command channel.", bot.preset_name, "INFO")
 

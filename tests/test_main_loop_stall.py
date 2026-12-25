@@ -2,23 +2,24 @@
 
 The batch ran across the roll reset, so the new cycle armed a private roll-count
 sync. Mudae then gave no ✅ for the Auto $rolls item. The owner stayed
-"executing" until a reconciliation $tu, the private sync re-armed itself every
-10 s while the owner was executing, and the status loop held every $tu back
-while that sync was armed: nobody ever asked $tu again.
+"executing" until a $tu that nobody asked any more. Now the rolls themselves
+tell whether the item was there: the account goes on without a $tu.
 
 Fakes only: no Discord connection is made.
 """
 
 import asyncio
 import datetime
+import time
 from types import SimpleNamespace
 import unittest
 from unittest import mock
 
 import mudae_bot
 from mudae_core import loop_watchdog
-from mudae_core.runtime import is_tu_still_required
+from mudae_core.runtime import get_normal_roll_cycle_state, is_tu_still_required
 from mudae_core.status import clear_status_dirty, status_refresh_reasons
+from mudae_core.status_keeper import WAITING
 from tests.test_private_roll_sync_delay import (
     _advance_at_reset,
     _attach_status_channel,
@@ -107,18 +108,15 @@ class UnacknowledgedRollsStallTests(unittest.IsolatedAsyncioTestCase):
     async def _assert_recovers(self, client, channel):
         self.assertEqual(channel.sent[0], "$tu")
         self.assertEqual(channel.sent[-1], "$rolls")
-        self.assertEqual(channel.sent.count("$tu"), 1)
-        owner = client.normal_roll_action_owner
-        self.assertEqual(owner.state, "executing")
-        self.assertEqual(client._auto_rolls_ack_ambiguous_cycle_id, owner.cycle_id)
-        await _status_ticks(client, channel)
-        # The reconciliation $tu went out once and released the old batch.
-        self.assertEqual(channel.sent.count("$tu"), 2, channel.sent)
-        self.assertEqual(channel.sent.count("$rolls"), 1)
+        rolled = channel.sent.count("$wa")
+        await _status_ticks(client, channel, ticks=6)
+        # The rolls of the item are tried at once; nothing waits for a $tu and none is asked.
+        self.assertEqual(channel.sent.count("$tu"), 1, channel.sent)
+        self.assertGreater(channel.sent.count("$wa"), rolled)
         self.assertNotEqual(client.normal_roll_action_owner.state, "executing")
-        self.assertIsNone(client._auto_rolls_ack_ambiguous_cycle_id)
+        self.assertIsNone(client._auto_rolls_reconcile_cycle_id)
 
-    async def test_two_profiles_of_one_account_both_reconcile_after_unacknowledged_rolls(self):
+    async def test_two_profiles_of_one_account_both_go_on_after_unacknowledged_rolls(self):
         healthy, healthy_channel = _profile("profile-a", guild_id=111)
         stalled, stalled_channel = _profile("profile-b", guild_id=222)
         self.assertEqual(healthy.user.id, stalled.user.id)
@@ -129,43 +127,24 @@ class UnacknowledgedRollsStallTests(unittest.IsolatedAsyncioTestCase):
             await self._assert_recovers(healthy, healthy_channel)
             await self._assert_recovers(stalled, stalled_channel)
 
-    async def test_private_sync_does_not_rearm_while_owner_only_awaits_its_tu(self):
+    async def test_private_sync_does_not_wait_for_a_batch_that_rolls_brought_back(self):
         client, channel = _profile("profile-b", guild_id=222)
         pacing, sleep = _patched_pacing()
         with pacing, sleep:
-            await _run_batch_then_unacknowledged_rolls(client, channel, cross_reset=True)
-            handle = client._roll_count_sync_handle
-            self.assertIsNotNone(handle)
-            armed = len(client.loop.handles)
-            handle.fire()
-        self.assertIsNone(client._roll_count_sync_handle)
-        self.assertEqual(len(client.loop.handles), armed)  # no 10 s re-arm
-        self.assertEqual(client._roll_count_sync_requested_cycle_id, client.current_roll_cycle_id)
-        self.assertIn("private-roll-count-sync", status_refresh_reasons(client))
-
-    async def test_reconciliation_tu_is_required_while_private_sync_is_armed(self):
-        client, channel = _profile("profile-b", guild_id=222)
-        pacing, sleep = _patched_pacing()
-        with pacing, sleep:
-            await _run_batch_then_unacknowledged_rolls(client, channel, cross_reset=True)
-        self.assertIsNotNone(client._roll_count_sync_handle)
-        required, reason = is_tu_still_required(client, proceed_to_rolls=True)
-        self.assertTrue(required, reason)
-        self.assertIn("auto-rolls-ack-ambiguous", reason)
-
-    async def test_running_batch_still_defers_private_sync(self):
-        client, channel = _profile("profile-b", guild_id=222)
-        pacing, sleep = _patched_pacing()
-        with pacing, sleep:
-            await _run_batch_then_unacknowledged_rolls(client, channel, cross_reset=True)
-        # Same state, but the batch is genuinely running (no Auto $rolls pending).
-        client._auto_rolls_ack_ambiguous_cycle_id = None
-        armed = len(client.loop.handles)
-        client._roll_count_sync_handle.fire()
-        self.assertEqual(len(client.loop.handles), armed + 1)
-        self.assertEqual(client.loop.handles[-1].delay, 10.0)
-        required, reason = is_tu_still_required(client, proceed_to_rolls=True)
-        self.assertFalse(required)
+            await client._runtime_check_status(client, channel, "$")
+        cycle = client.current_roll_cycle_id
+        client.normal_roll_action_owner.start(cycle)
+        for brought_back in (False, True):
+            with self.subTest(brought_back=brought_back):
+                client._auto_rolls_reconcile_cycle_id = cycle if brought_back else None
+                client._roll_count_sync_requested_cycle_id = None
+                get_normal_roll_cycle_state(client, cycle).remaining = None
+                client._schedule_private_roll_count_sync(cycle, _utc_now())
+                armed = len(client.loop.handles)
+                client._roll_count_sync_handle.fire()
+                # A running batch is looked at again later, the other one is settled now.
+                self.assertEqual(len(client.loop.handles), armed + (0 if brought_back else 1))
+                self.assertEqual("private-roll-count-sync" in status_refresh_reasons(client), brought_back)
 
 
 class TuReplyDeadlineTests(unittest.IsolatedAsyncioTestCase):
@@ -190,23 +169,18 @@ class TuReplyDeadlineTests(unittest.IsolatedAsyncioTestCase):
             return SimpleNamespace(id=len(channel.sent), created_at=_utc_now())
 
         channel.send = send_reply_goes_elsewhere
-        real_wait_for = _REAL_WAIT_FOR
-
-        async def quick_wait_for(awaitable, timeout):
-            # Only the reply waits (5.5 s, 8 s) are shortened, not the send deadline.
-            return await real_wait_for(awaitable, 0.01 if timeout < 10 else timeout)
 
         logs = []
         pacing, sleep = _patched_pacing()
         with pacing, sleep, \
-                mock.patch.object(mudae_bot.asyncio, "wait_for", new=quick_wait_for), \
+                mock.patch.object(mudae_bot, "TU_REPLY_TIMEOUT_SECONDS", 0.01), \
                 mock.patch.object(mudae_bot.BotLogger, "log", side_effect=lambda m, *a, **k: logs.append((m, a))):
             await _REAL_WAIT_FOR(client._runtime_check_status(client, channel, "$"), 5)
         warnings = [m for m, a in logs if m.startswith("No reply to $tu after") and a[1:2] == ("WARN",)]
         self.assertEqual(len(warnings), 1, logs)
-        self.assertIn("trying again in", warnings[0])
-        self.assertGreater(mudae_bot.tu_retry_wait(client), 0)
-        self.assertEqual(channel.sent, ["$tu", "$tu"])  # two attempts, then back off
+        self.assertIn("one more try in", warnings[0])
+        self.assertEqual(client.status_keeper.question.verdict(time.time()).state, WAITING)
+        self.assertEqual(channel.sent, ["$tu"])  # one attempt; the other one much later
         self.assertFalse(client.is_processing_cycle)
         self.assertIsNone(client._tu_response_future)
 
@@ -227,7 +201,8 @@ class TuReplyDeadlineTests(unittest.IsolatedAsyncioTestCase):
             await _REAL_WAIT_FOR(client._runtime_check_status(client, channel, "$"), 5)
         warnings = [m for m, a in logs if m.startswith("No reply to $tu after")]
         self.assertEqual(len(warnings), 1, logs)
-        self.assertGreater(mudae_bot.tu_retry_wait(client), 0)
+        # It may have arrived, so it counts: the next try waits as long as after a lost answer.
+        self.assertEqual(client.status_keeper.question.verdict(time.time()).state, WAITING)
         self.assertFalse(client._tu_in_flight)
         self.assertFalse(client.tu_lock.locked())
         self.assertFalse(client.is_processing_cycle)
@@ -356,20 +331,20 @@ class MainLoopWatchdogTests(unittest.IsolatedAsyncioTestCase):
                 restarted_again, _ = self._check(client)
                 self.assertFalse(restarted_again)
 
-    def test_owner_awaiting_auto_rolls_tu_is_kept_and_its_tu_is_unblocked(self):
+    def test_owner_whose_rolls_the_item_brought_back_is_kept(self):
         client, _channel, clock = self._client()
         cycle = ("roll", 1, 0)
         client.current_roll_cycle_id = cycle
         owner = client.normal_roll_action_owner
         owner.schedule(cycle_id=cycle, now_utc=_utc_now())
         owner.start(cycle)
-        client._auto_rolls_ack_ambiguous_cycle_id = cycle
+        client._auto_rolls_reconcile_cycle_id = cycle
         client._roll_count_sync_handle = client.loop.call_later(10.0, lambda: None)
         client._roll_count_sync_cycle_id = cycle
         clock.now += 11 * 60.0
         restarted, _ = self._check(client)
         self.assertTrue(restarted)
-        self.assertEqual(owner.state, "executing")  # the reconciliation $tu settles it
+        self.assertEqual(owner.state, "executing")  # the next status check resumes it
         self.assertIsNone(client._roll_count_sync_handle)
         required, reason = is_tu_still_required(client, proceed_to_rolls=True)
         self.assertTrue(required, reason)

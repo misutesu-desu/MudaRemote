@@ -4,6 +4,7 @@ import unittest
 from unittest import mock
 
 import mudae_bot
+from tests.fresh_state import forget_everything
 
 
 class _MockHandle:
@@ -86,6 +87,7 @@ class _SphereStatus:
 
 def _create_client(*, user_id, command_channel_id, auto_oh=False, auto_oc=False):
     bot = _MockBot(user_id)
+    forget_everything()
     mudae_bot._mobile_runtime_stop_event.clear()
     with mock.patch.object(mudae_bot.commands, "Bot", return_value=bot):
         mudae_bot.run_bot(
