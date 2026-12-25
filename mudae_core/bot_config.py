@@ -10,7 +10,7 @@ import datetime
 from datetime import timezone
 from types import SimpleNamespace
 
-from mudae_core.config import dk_schedule_utc_offset
+from mudae_core.config import dk_schedule_utc_offset, parse_inactive_hours
 from mudae_core.claiming import expand_claim_emojis, valuable_rt_settings
 from mudae_core.fast_setup import setup_round
 from mudae_core.perk_upgrade import Perk10Settings
@@ -188,7 +188,7 @@ def configure_client(
     client.humanization_inactivity_seconds = preset_data.get(
         "humanization_inactivity_seconds", 5
     )
-    client.inactive_hours = preset_data.get("inactive_hours") or []
+    client.inactive_hours = parse_inactive_hours(preset_data.get("inactive_hours"))[0]
     client.maintenance_until = None
 
     # DK / power / US / MK / rolls automation

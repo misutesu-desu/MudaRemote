@@ -213,6 +213,18 @@ def parse_inactive_hours(value):
     result = []
     errors = []
     for item in value or []:
+        if isinstance(item, str):
+            # The Android list view stores each window as one text item.
+            text = item.strip()
+            if not text.startswith("["):
+                windows, window_errors = parse_inactive_hours(text)
+                result.extend(windows)
+                errors.extend(window_errors)
+                continue
+            try:
+                item = json.loads(text)
+            except ValueError:
+                pass
         if not isinstance(item, (list, tuple)) or len(item) != 2:
             errors.append("Invalid inactive-hours entry: {!r}.".format(item))
             continue
