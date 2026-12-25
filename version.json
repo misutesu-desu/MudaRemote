@@ -8,12 +8,12 @@
     {
       "path": "mudae_bot.py",
       "url": "https://raw.githubusercontent.com/misutesu-desu/MudaRemote/v5.3.18/mudae_bot.py",
-      "sha256": "f068505caf1f91d38a5b6c50e8a657b61d4ff34b8fc07f3e33d271c9e215c520"
+      "sha256": "4064a1d74afc6d7dbba4034db4914e608a3aa203f67e54711eb459cafed5004c"
     },
     {
       "path": "mudae_preset_editor.py",
       "url": "https://raw.githubusercontent.com/misutesu-desu/MudaRemote/v5.3.18/mudae_preset_editor.py",
-      "sha256": "c71872f04baa7cc476346b5b6034024ac14a6cb006de7feeb32d143c623f3457"
+      "sha256": "b2cf5e1a535d19085317a24e1265fc0b56439f3953656dc44a011b09fb04ea70"
     },
     {
       "path": "mudae_core/__init__.py",
@@ -28,7 +28,7 @@
     {
       "path": "mudae_core/config.py",
       "url": "https://raw.githubusercontent.com/misutesu-desu/MudaRemote/v5.3.18/mudae_core/config.py",
-      "sha256": "cece4236a0057f3c689e984802a3bd845bc06035f172021aea26df5d950fbebd"
+      "sha256": "ce4f5942fbd1bd4c7acbff6fe9baffc6301b86322f43f1053251028bd13544c6"
     },
     {
       "path": "mudae_core/kakera.py",
@@ -83,7 +83,7 @@
     {
       "path": "mudae_core/bot_config.py",
       "url": "https://raw.githubusercontent.com/misutesu-desu/MudaRemote/v5.3.18/mudae_core/bot_config.py",
-      "sha256": "f535814a9d241d830945c87c35f579aee04f6436015a3268a80f79cd96d94faf"
+      "sha256": "0164912a28c23e78a34a3178ea76b53a9f712ed322b527af0139621d7fc432b0"
     },
     {
       "path": "mudae_core/activity_events.py",
@@ -194,6 +194,21 @@
       "path": "mudae_core/loop_watchdog.py",
       "url": "https://raw.githubusercontent.com/misutesu-desu/MudaRemote/v5.3.18/mudae_core/loop_watchdog.py",
       "sha256": "adc048ac16a17d8b5a85e2cf43b75516add7bd2617da3010ebaaf8cbfdeda2f1"
+    },
+    {
+      "path": "mudae_core/button_presses.py",
+      "url": "https://raw.githubusercontent.com/misutesu-desu/MudaRemote/v5.3.18/mudae_core/button_presses.py",
+      "sha256": "1ac42cdf1c5290f5a20613f27e1a387af61116a035f5d1ae613ee985c80e4d6b"
+    },
+    {
+      "path": "mudae_core/button_record.py",
+      "url": "https://raw.githubusercontent.com/misutesu-desu/MudaRemote/v5.3.18/mudae_core/button_record.py",
+      "sha256": "a580947ca7e96893e36387abacebf12a78c54f023c091c933f6829e6ef0386fd"
+    },
+    {
+      "path": "mudae_core/message_parts.py",
+      "url": "https://raw.githubusercontent.com/misutesu-desu/MudaRemote/v5.3.18/mudae_core/message_parts.py",
+      "sha256": "41f4771212e3d337978988db014acdbe3cf50f4c71f200b1078a7c7c49225ddf"
     }
   ],
   "apk_version": "1.2.37",

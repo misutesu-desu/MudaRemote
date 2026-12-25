@@ -687,6 +687,7 @@ DEFAULTS = {
     "webhook_url": "",
     "webhook_log_types": ["ERROR", "WARN", "CLAIM", "KAKERA"],
     "debug_log_categories": ["all"],
+    "record_button_presses": False,
     "character_snipe_targets": [],
     "snipe_ignore_users": [],
     "auto_free_claim": True,
@@ -743,6 +744,7 @@ BOOL_SETTINGS = [
     ("auto_rolls_in_key_mode", "Use Daily Rolls for Keys (Use $rolls even when you can't claim)", False),
     ("autostart", "Start with Windows", False),
     ("debug_mode", "Expert Logs (Show technical data for every single roll)", False),
+    ("record_button_presses", "Record button presses", False),
     ("auto_mk_enabled", "Automatically Use Extra Kakera Rolls ($mk)", True),
     ("auto_mk_full_power_only", "Use $mk Only at Full Power (Wait for power regeneration/reset checks)", False),
     ("lurker_mode", "Lurker Strategy (Wait for others to roll while sniping - Panic dump at the end)", False),
@@ -3095,6 +3097,12 @@ class PresetEditor:
         )
         self.add_checkbox(power_frame.content, "debug_mode", "Expert Logs (Show technical data for every single roll)")
         self.add_list_field(power_frame.content, "debug_log_categories", "Expert Log Categories (all, claim, kakera, roll, status, sphere, coordination, other)")
+        self.add_checkbox(
+            power_frame.content, "record_button_presses", "Record button presses",
+            description="Writes to this preset's log file which button was pressed, by the bot or by you, what the game "
+                        "bot answered, and the full layout of the cards your own commands open. For finding out how a "
+                        "button works. The files get large, so turn it off when you are done.",
+        )
         self.add_text_field(power_frame.content, "webhook_url", "Remote Log Discord Webhook URL (Optional)")
         self.add_list_field(power_frame.content, "webhook_log_types", "Webhook Log Types (ERROR, WARN, CLAIM, KAKERA, INFO, CHECK, RESET, DEBUG or ALL)")
 
@@ -3668,7 +3676,7 @@ class PresetEditor:
                     "rt_only_self_rolls", "rt_in_command_channel", "auto_us_enabled", "auto_us_stop_on_claim",
                     "bulk_us_enabled",
                     "auto_rolls_enabled", "auto_rolls_in_key_mode", "auto_rolls_only_claim_hour",
-                    "autostart", "debug_mode", "auto_mk_enabled", "auto_mk_full_power_only", "lurker_mode", "lurker_final_round_only",
+                    "autostart", "debug_mode", "record_button_presses", "auto_mk_enabled", "auto_mk_full_power_only", "lurker_mode", "lurker_final_round_only",
                     "auto_rt_enabled", "auto_rt_after_claim", "rt_valuable_roll_enabled", "mk_only", "auto_dk_enabled",
                     "enable_snipe_chat_reactions", "enable_kakera_snipe_chat_reactions", "op_perk_5_only", "farm_character_enabled", "farm_forcedivorce_before_roll", "farm_forcedivorce_after_claim", "farm_forcedivorce_after_other_claim",
                     "auto_divorce_enabled", "auto_divorce_protect_wishes", "mk_bypass_power_check", "auto_p_enabled", "auto_oh_enabled", "oh_use_individually", "hourly_tu_refresh", "auto_oc_enabled", "oc_collect_after_red", "auto_oq_enabled", "auto_ot_enabled", "sphere_games_daily_only",
@@ -4015,7 +4023,7 @@ class PresetEditor:
                     "rt_only_self_rolls", "rt_in_command_channel", "auto_us_enabled", "auto_us_stop_on_claim",
                     "bulk_us_enabled",
                     "auto_rolls_enabled", "auto_rolls_in_key_mode", "auto_rolls_only_claim_hour",
-                    "autostart", "debug_mode", "auto_mk_enabled", "auto_mk_full_power_only", "lurker_mode", "lurker_final_round_only",
+                    "autostart", "debug_mode", "record_button_presses", "auto_mk_enabled", "auto_mk_full_power_only", "lurker_mode", "lurker_final_round_only",
                     "auto_rt_enabled", "auto_rt_after_claim", "rt_valuable_roll_enabled", "mk_only", "auto_dk_enabled",
                     "enable_snipe_chat_reactions", "enable_kakera_snipe_chat_reactions", "op_perk_5_only", "farm_character_enabled", "farm_forcedivorce_before_roll", "farm_forcedivorce_after_claim", "farm_forcedivorce_after_other_claim",
                     "auto_divorce_enabled", "auto_divorce_protect_wishes", "mk_bypass_power_check", "auto_p_enabled", "auto_oh_enabled", "oh_use_individually", "hourly_tu_refresh", "auto_oc_enabled", "oc_collect_after_red", "auto_oq_enabled", "auto_ot_enabled", "sphere_games_daily_only",
