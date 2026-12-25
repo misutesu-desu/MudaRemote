@@ -399,6 +399,7 @@ from mudae_core.claiming import restore_rule, restore_skip_reason, rt_not_used_l
 from mudae_core.fast_setup import FastSetup
 from mudae_core.perk_upgrade import Perk10Settings, PerkUpgrader, sphere_games_pending
 from mudae_core import manual_commands as _manual
+from mudae_core import button_record as _button_record
 from mudae_core import loop_watchdog as _loop_watchdog
 from mudae_core.claiming import CLAIM_WINDOW_SECONDS, hybrid_defers_roll, roll_age_seconds, window_closed_line
 from mudae_core.memory_diag import install_interaction_limit, memory_report, release_free_memory
@@ -1403,6 +1404,9 @@ def run_bot(preset_name, preset_data, log_function=print_log):
     client._runtime_mode = bool(preset_data.get("_runtime_mode", False))
     client._runtime_instance_id = preset_data.get("_runtime_instance_id")
 
+    # Presses and the messages around them, written to the log (mudae_core.button_record).
+    _button_record.install(client, TARGET_BOT_ID, lambda line: BotLogger.log(line, preset_name, "INFO"), preset_data)
+
     def apply_saved_settings(data):
         previous_perk10_now_round = client.perk10_now_round
         changed = apply_live_config(
@@ -1410,6 +1414,7 @@ def run_bot(preset_name, preset_data, log_function=print_log):
             kakera_emojis=KAKERA_EMOJIS, sphere_emojis=SPHERE_EMOJIS,
             slash_available=(Route is not None),
         )
+        client.button_record.switch(_button_record.wanted(data))
         # The lifecycle wrapper reuses this dictionary after a client failure.
         # Keep successfully applied behavior across that recovery as well.
         for key in clean_preset(preset_data):

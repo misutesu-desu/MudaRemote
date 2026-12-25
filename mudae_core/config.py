@@ -339,6 +339,8 @@ def validate_preset(data, resolved_token=None, require_runtime=True):
     ]
     if invalid_webhook_types:
         errors.append("Unknown webhook log type(s): {}.".format(", ".join(map(str, invalid_webhook_types))))
+    if not isinstance(data.get("record_button_presses", False), bool):
+        errors.append("Record button presses must be true or false.")
     allowed_debug_categories = {"all", "claim", "kakera", "roll", "status", "sphere", "coordination", "other"}
     invalid_debug_categories = [
         item for item in (data.get("debug_log_categories") or [])

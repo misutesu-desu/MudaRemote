@@ -650,6 +650,7 @@ def configure_client(
     client.is_timing_mode_active = False
     client.kakera_power_thresholds = preset_data.get("kakera_power_thresholds") or {}
     client.debug_mode = preset_data.get("debug_mode", False)
+    client.record_button_presses = preset_data.get("record_button_presses") is True
     client.debug_log_categories = {
         str(item).strip().casefold()
         for item in preset_data.get("debug_log_categories") or ["all"]
@@ -742,7 +743,7 @@ LIVE_CONFIG_ATTRIBUTES = frozenset({
     "auto_divorce_protect_wishes", "wish_starwish_kakera_only",
     "auto_divorce_enabled", "auto_divorce_max_kakera", "auto_divorce_series",
     "auto_divorce_blacklist", "auto_divorce_blacklist_series",
-    "mk_bypass_power_check", "kakera_power_thresholds", "debug_mode",
+    "mk_bypass_power_check", "kakera_power_thresholds", "debug_mode", "record_button_presses",
     "debug_log_categories", "webhook_url", "webhook_log_types",
 })
 

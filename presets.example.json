@@ -169,6 +169,7 @@
     "webhook_url": "",
     "webhook_log_types": ["ERROR", "WARN", "CLAIM", "KAKERA"],
     "debug_mode": false,
+    "record_button_presses": false,
     "debug_log_categories": ["all"]
   }
 }
