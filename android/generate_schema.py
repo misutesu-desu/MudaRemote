@@ -110,6 +110,11 @@ def main(project_root, output_dir):
         "Timing and Humanization": {"humanization_enabled", "humanization_window_minutes", "humanization_inactivity_seconds", "inactive_hours", "scheduled_roll_times", "persistent_stagger_seconds", "time_rolls_to_claim_reset"},
         "Advanced": {"debug_mode", "debug_log_categories", "autostart", "op_perk_5_only", "mk_only", "auto_mk_enabled", "auto_mk_full_power_only", "mk_bypass_power_check", "dk_power_management", "auto_p_enabled", "enable_hybrid_panic_claim", "hybrid_panic_instant_claim_min_kakera", "hybrid_panic_instant_claim_max_rank", "claim_rounds_thresholds", "wish_starwish_kakera_only", "randomized_claim_reactions"},
     }
+    # A plain text field on the phone: the values it takes have to be told.
+    settings["max_perks_list"]["description"] = (
+        "Write mmz= (upgraded, not maxed yet), mmz- (not upgraded at all), hybrid (both, in that order), "
+        "mmz-10 (without perk 10), or your own $mm list that shows spheres, such as $mmz-20."
+    )
     sections = {key: section for section, keys in section_groups.items() for key in keys}
     filter_keys = ["kakera_filter_match_mode", "only_chaos", "perk_eight_only", "shop_perk_7_only", "mk_only", "op_perk_5_only", "wish_starwish_kakera_only"]
     for order, key in enumerate(filter_keys):

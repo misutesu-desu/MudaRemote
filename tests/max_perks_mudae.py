@@ -42,13 +42,14 @@ class MaxPerksMudae:
     """
 
     def __init__(self, harem, stock, *, buys="number", turns="one", says="auto", unknown=(), script=None,
-                 per_page=15, owner="TestUser", numbers=True):
+                 per_page=15, owner="TestUser", numbers=True, strict=False):
         self.harem = {name: levels_for(value) if isinstance(value, int) else list(value) for name, value in harem.items()}
         self.stock = stock
         self.buys, self.turns, self.says = buys, turns, says
         self.unknown = set(unknown)
         self.script = script or {}
         self.per_page, self.owner, self.numbers = per_page, owner, numbers
+        self.strict = strict  # the lists as the real ones: $mmz%-z= without the finished ones, a first line, «(No results)»
         self.upgrader = None
         self.sent, self.spent, self.answers = [], [], []
         self.clicks = 0
@@ -63,11 +64,21 @@ class MaxPerksMudae:
 
     def _open_list(self, kind):
         names = sorted(self.harem, key=self.paid, reverse=True)
+        if kind == "$mmz%-z=" and self.strict:
+            names = [name for name in names if self.paid(name) < 30_000]
         if kind == "$mmz-":
             names = [name for name in names if not self.paid(name)]
-        lines = [name if kind == "$mmz-" and not self.numbers else "{} **{:,}** sp".format(name, self.paid(name))
+        if kind == "$mmz-10":
+            names = [name for name in self.harem if not self.harem[name][9]]  # in no order of spheres
+        if kind == "$mmz%-z":
+            names = [name for name in self.harem if 0 < self.paid(name) < 30_000]
+        lines = ["**#{}** - {} **{:,}** ka **{:,}** sp".format(number, name, 5_000 - number, self.paid(name))
+                 for number, name in enumerate(names, 1)] if kind == "$mmrz" else [name if kind == "$mmz-" and not self.numbers else "{} **{:,}** sp".format(name, self.paid(name))
                  for name in names]
         self.pages = [lines[start:start + self.per_page] for start in range(0, len(lines), self.per_page)] or [[]]
+        if self.strict:
+            total = "Total invested: **{:,}** <:sp:1>".format(sum(map(self.paid, self.harem)))
+            self.pages[0] = ["\u200b", total, "", *self.pages[0]] if lines else ["\u200b", "(No results)"]
         self.page = 1
 
     def _list(self):
@@ -144,7 +155,7 @@ class MaxPerksMudae:
         self.next_id += 1
         my_id = self.next_id
         soon = asyncio.get_running_loop().call_soon
-        if text in ("$mmz=", "$mmz-"):
+        if text.startswith("$mm"):
             self.next_id += 1
             self.list_id = self.next_id
             self._open_list(text)

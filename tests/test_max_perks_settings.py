@@ -11,7 +11,7 @@ from unittest import mock
 
 from mudae_core import bot_config
 from mudae_core.config import validate_preset
-from mudae_core.max_perks import MAX_PERKS_DEFAULTS, MaxPerksSettings
+from mudae_core.max_perks import MAX_PERKS_DEFAULTS, MaxPerksSettings, own_list
 
 try:
     import mudae_preset_editor as editor
@@ -39,6 +39,13 @@ class MaxPerksSettingsTests(unittest.TestCase):
             self.assertEqual(preset[key], default, key)
             self.assertIn(key, bot_config.LIVE_CONFIG_ATTRIBUTES)
 
+    def test_commands_as_the_player_writes_them(self):
+        for text, stored in (("$mmz-20", "$mmz-20"), ("  MMZ%-z= ", "$mmz%-z="), ("$mmrz-  $ Some  Series", "$mmrz- $ Some Series")):
+            self.assertEqual(own_list(text), stored)
+        for text in ("", "$", "$mm", "$mmrk", "$mmzi", "$oiall Rem", "$give Rem <@1>", "$mmz <@123>", "$mmz 123456789012345678",
+                     "$mmz-10 | max 5\n$divorce Rem", "$mmz-10\n$divorce Rem", "$mmz " + "a" * 200, None, 5):
+            self.assertIsNone(own_list(text), text)
+
     def test_a_profile_from_before_starts_at_30000_and_off(self):
         settings = MaxPerksSettings.from_preset({})
         self.assertEqual((settings.enabled, settings.min_spheres, settings.list_kind), (False, 30_000, "mmz="))
@@ -52,6 +59,14 @@ class MaxPerksSettingsTests(unittest.TestCase):
                             ({"max_perks_daily_cap": 0}, "Runs a day"), ({"max_perks_list": "mmz"}, "Characters to take"),
                             ({"max_perks_now_round": -1}, "max")):
             self.assertIn(words.casefold(), errors(**data).casefold(), data)
+
+    def test_a_command_that_is_no_list_is_refused(self):
+        def errors(value):
+            return "\n".join(validate_preset({"max_perks_list": value}, require_runtime=False))
+        self.assertIn("Characters to take must be a $mm list", errors("$divorce Rem"))
+        self.assertNotIn("Characters to take", errors("$mmz-20"))
+        self.assertEqual(MaxPerksSettings.from_preset({"max_perks_list": "$mmz-20"}).list_kind, "$mmz-20")
+
 
     @unittest.skipIf(editor is None, "needs Tk")
     def test_the_editors_button_counts_up_once_per_press(self):

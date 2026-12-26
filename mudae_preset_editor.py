@@ -32,6 +32,7 @@ try:
     from mudae_core.fast_setup import rearm, setup_round
     from mudae_core.filters import split_dollar_names
     from mudae_core.key_limit import normalize_scope
+    from mudae_core.max_perks import OWN_LIST_RULE, OWN_LISTS_MAX, own_list
     from mudae_core.secrets import SecretStoreError
     from mudae_core.versioning import (
         CURRENT_VERSION,
@@ -53,6 +54,7 @@ except (ModuleNotFoundError, ImportError) as core_error:
     from mudae_core.fast_setup import rearm, setup_round
     from mudae_core.filters import split_dollar_names
     from mudae_core.key_limit import normalize_scope
+    from mudae_core.max_perks import OWN_LIST_RULE, OWN_LISTS_MAX, own_list
     from mudae_core.secrets import SecretStoreError
     from mudae_core.versioning import (
         CURRENT_VERSION,
@@ -580,7 +582,12 @@ PRESETS_FILE = os.path.join(get_base_path(), "presets.json")
 BOT_SCRIPT = os.path.join(get_base_path(), "mudae_bot.py")
 
 # Default values (for display hints)
-MAX_PERKS_LIST_CHOICES = {"mmz=": "Closest to max first ($mmz=)", "mmz-": "Not upgraded yet ($mmz-)"}
+MAX_PERKS_LIST_CHOICES = {
+    "mmz=": "Upgraded, not maxed yet ($mmz%-z=)",
+    "mmz-": "Not upgraded at all ($mmz-)",
+    "hybrid": "Hybrid: upgraded first, then not upgraded",
+    "mmz-10": "Without perk 10 ($mmz-10)",
+}
 
 DEFAULTS = {
     "token": "",
@@ -3091,8 +3098,9 @@ class PresetEditor:
         )
         self.add_choice_field(
             max_frame.content, "max_perks_list", "Characters to take", dict(MAX_PERKS_LIST_CHOICES),
-            description="Finish the ones you already started, or start with new ones.",
+            description="Pick one, or add your own $mm list that shows spheres and pick that.",
         )
+        self.add_own_lists("max_perks_list")
         self.add_number_field(
             max_frame.content, "max_perks_keep_spheres", "Spheres to leave untouched", 0,
             description="It never spends below this number.",
@@ -3355,6 +3363,7 @@ class PresetEditor:
         container.pack(fill=tk.X, pady=5)
         ttk.Label(container, text=label).pack(anchor=tk.W)
         var = tk.StringVar(value=DEFAULTS[key])
+        var.choice_container = container
         self.widgets[key] = var
         for value, text in choices.items():
             ttk.Radiobutton(container, text=text, value=value, variable=var, command=self.mark_dirty).pack(anchor=tk.W, padx=20)
@@ -3363,6 +3372,55 @@ class PresetEditor:
         self._register_settings_widget(
             parent, container, " ".join([label, *choices.values(), description or ""]), key,
         )
+
+    def add_own_lists(self, key):
+        """Under a choice: the commands the player added, each to pick or remove, and a line to add one."""
+        var = self.widgets[key]
+        var.own_lists = []
+        container = var.choice_container
+        rows = ttk.Frame(container)
+        rows.pack(fill=tk.X)
+        line = ttk.Frame(container)
+        line.pack(fill=tk.X, padx=20, pady=(4, 0))
+        entry = ttk.Entry(line, width=30)
+        entry.pack(side=tk.LEFT)
+        problem = ttk.Label(container, text="", foreground=COLOR_DANGER, wraplength=600)
+
+        def show():
+            for child in rows.winfo_children():
+                child.destroy()
+            for command in var.own_lists:
+                row = ttk.Frame(rows)
+                row.pack(fill=tk.X, padx=20)
+                ttk.Radiobutton(row, text=command, value=command, variable=var, command=self.mark_dirty).pack(side=tk.LEFT)
+                ttk.Button(row, text="Remove", command=lambda text=command: remove(text)).pack(side=tk.LEFT, padx=8)
+
+        def remove(command):
+            var.own_lists.remove(command)
+            if var.get() == command:
+                var.set(DEFAULTS[key])
+            self.mark_dirty()
+            show()
+
+        def add(_event=None):
+            command = own_list(entry.get())
+            if not command or (command not in var.own_lists and len(var.own_lists) >= OWN_LISTS_MAX):
+                problem.configure(text="At most {} commands.".format(OWN_LISTS_MAX) if command else "It {}.".format(OWN_LIST_RULE))
+                problem.pack(anchor=tk.W, padx=20)
+                return "break"
+            problem.pack_forget()
+            entry.delete(0, tk.END)
+            same = next((value for value, text in MAX_PERKS_LIST_CHOICES.items() if text.endswith("({})".format(command))), None)
+            if not same and command not in var.own_lists:
+                var.own_lists.append(command)
+            var.set(same or command)
+            self.mark_dirty()
+            show()
+            return "break"
+
+        entry.bind("<Return>", add)
+        ttk.Button(line, text="Add your own", command=add).pack(side=tk.LEFT, padx=8)
+        var.show_own_lists = show
 
     def add_checkbox(self, parent, key, label, description=None):
         """Add a checkbox."""
@@ -3699,7 +3757,14 @@ class PresetEditor:
             self.widgets["key_limit_pause_scope"].set(normalize_scope(data.get("key_limit_pause_scope")))
         if "max_perks_list" in self.widgets:
             chosen = data.get("max_perks_list")
-            self.widgets["max_perks_list"].set(chosen if chosen in MAX_PERKS_LIST_CHOICES else DEFAULTS["max_perks_list"])
+            chosen = chosen if chosen in MAX_PERKS_LIST_CHOICES else own_list(chosen) or DEFAULTS["max_perks_list"]
+            added = data.get("max_perks_own_lists")
+            added = [text for text in map(own_list, added if isinstance(added, list) else []) if text]
+            if chosen not in MAX_PERKS_LIST_CHOICES and chosen not in added:
+                added.append(chosen)
+            self.widgets["max_perks_list"].own_lists = added
+            self.widgets["max_perks_list"].set(chosen)
+            self.widgets["max_perks_list"].show_own_lists()
 
         # Populate boolean fields
         for key in ["rolling", "use_slash_rolls", "pause_on_key_limit", "fast_setup", "auto_perk10", "auto_max_perks", "snipe_mode", "snipe_ignore_min_kakera_reset",
@@ -4063,6 +4128,7 @@ class PresetEditor:
             data["key_limit_pause_scope"] = self.widgets["key_limit_pause_scope"].get()
         if "max_perks_list" in self.widgets:
             data["max_perks_list"] = self.widgets["max_perks_list"].get()
+            data["max_perks_own_lists"] = list(getattr(self.widgets["max_perks_list"], "own_lists", ()))
 
         # Collect boolean fields
         for key in ["rolling", "use_slash_rolls", "pause_on_key_limit", "fast_setup", "auto_perk10", "auto_max_perks", "snipe_mode", "snipe_ignore_min_kakera_reset",

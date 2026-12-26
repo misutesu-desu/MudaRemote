@@ -16,7 +16,7 @@ from tests.max_perks_mudae import MaxPerksMudae
 from tests.test_kakera_snipe_ownership import _Channel, _create_test_client
 
 MUDAE = mudae_bot.TARGET_BOT_ID
-HAREM = {"Alpha Made Up": 20_000, "Beta Made Up": 0, "Gamma": 30_000}
+HAREM = {"Alpha Made Up": 20_000, "Beta Made Up": 200, "Gamma": 30_000}
 
 
 class WiringTests(unittest.IsolatedAsyncioTestCase):
@@ -104,8 +104,8 @@ class WiringTests(unittest.IsolatedAsyncioTestCase):
             bot, mudae = self.make(script=script)
             self.change(bot, auto_max_perks=True)
             await self.settle(bot)
-            self.assertEqual(mudae.sent, ["$mmz=", "$oiall Alpha Made Up $ Beta Made Up", "yes"], self.lines[-6:])
-            self.assertEqual((bot.account_totals.spheres, mudae.stock), (0, 0))
+            self.assertEqual(mudae.sent, ["$mmz%-z=", "$oiall Alpha Made Up $ Beta Made Up", "yes"], self.lines[-6:])
+            self.assertEqual((bot.account_totals.spheres, mudae.stock), (200, 200))
             self.assertIn("Max perks: 2 character(s) finished", bot.max_perks.upgrader.status)
             self.assertTrue(any("after maximizing perks" in line for line in self.lines))
 

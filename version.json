@@ -13,7 +13,7 @@
     {
       "path": "mudae_preset_editor.py",
       "url": "https://raw.githubusercontent.com/misutesu-desu/MudaRemote/v5.3.18/mudae_preset_editor.py",
-      "sha256": "8219e13c85f2948325866da38b3af5c1981b80470f6465f28332fad2ef7d44f4"
+      "sha256": "86d947afdd7821659660ff7b53fd27c3001b9798be6a9d0f2958e5c954567402"
     },
     {
       "path": "mudae_core/__init__.py",
@@ -183,12 +183,12 @@
     {
       "path": "mudae_core/harem_list.py",
       "url": "https://raw.githubusercontent.com/misutesu-desu/MudaRemote/v5.3.18/mudae_core/harem_list.py",
-      "sha256": "7927905ecf339d16b1edf124cdacfe3a83b45fa52ebdc55f037b0ad87be279b5"
+      "sha256": "9ebaccb7faab74ea490b6b94bc5e94056f8761567a459dad587cd69b5b61eefa"
     },
     {
       "path": "mudae_core/perk_upgrade.py",
       "url": "https://raw.githubusercontent.com/misutesu-desu/MudaRemote/v5.3.18/mudae_core/perk_upgrade.py",
-      "sha256": "30efa39e821fd4bf4c3692cd1964d0ac3692446aa544dd87d9aaa0a07be22063"
+      "sha256": "08e9cd55470910fc1a7522ddb836328427f7a285c09fbb7b619b86d65c93b9ac"
     },
     {
       "path": "mudae_core/loop_watchdog.py",
@@ -198,7 +198,7 @@
     {
       "path": "mudae_core/max_perks.py",
       "url": "https://raw.githubusercontent.com/misutesu-desu/MudaRemote/v5.3.18/mudae_core/max_perks.py",
-      "sha256": "5c99397f8f734c9b98a69de627ebcf90ec2ed47d12928d15c70285a2d7ac9f23"
+      "sha256": "db37b534afbbd8f01f503144bb1aa7feaa01ca594627096559be92b8f28ac35e"
     },
     {
       "path": "mudae_core/max_perks_service.py",

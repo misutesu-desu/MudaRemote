@@ -550,6 +550,10 @@ class PerkUpgrader:
         """The list the characters are taken from."""
         return LIST_MMZ
 
+    def list_shown(self, settings) -> str:
+        """The same as it is typed, without the prefix."""
+        return self.list_kind(settings)
+
     def empty_since(self, settings=None) -> Optional[datetime.datetime]:
         record = self.store.get(self.key, self.SECTION_EMPTY) or {}
         try:
@@ -579,7 +583,7 @@ class PerkUpgrader:
             next_check = empty_at + datetime.timedelta(seconds=EMPTY_RECHECK_SECONDS)
             if self._clock() < next_check:
                 return "${} listed nothing to upgrade; next check after {} UTC".format(
-                    self.list_kind(settings), next_check.astimezone(datetime.timezone.utc).strftime("%H:%M"))
+                    self.list_shown(settings), next_check.astimezone(datetime.timezone.utc).strftime("%H:%M"))
         if stock is None:
             return "the sphere stock is unknown (it is read from the next $tu or sphere game result)"
         if stock < settings.min_spheres:
@@ -726,8 +730,8 @@ class PerkUpgrader:
                 return UpgradeOutcome("skipped", "backing off")
             empty_at = self.empty_since(settings)
             if empty_at is not None and self._clock() < empty_at + datetime.timedelta(seconds=EMPTY_RECHECK_SECONDS):
-                self._manual_note("not run, ${} listed nothing to upgrade less than 6 hours ago.".format(self.list_kind(settings)))
-                return UpgradeOutcome("skipped", "${} listed nothing recently".format(self.list_kind(settings)))
+                self._manual_note("not run, ${} listed nothing to upgrade less than 6 hours ago.".format(self.list_shown(settings)))
+                return UpgradeOutcome("skipped", "${} listed nothing recently".format(self.list_shown(settings)))
             outcome = await self._start(channel, settings, own_id, own_names, totals, prefix, games, busy, manual=True)
             if outcome.status == "skipped":
                 self._manual_note("not run, {}.".format(outcome.reason))
