@@ -1,0 +1,313 @@
+import React, { useEffect, useState } from 'react'
+import { createRoot } from 'react-dom/client'
+function Service({panel,disabled,invoke}:{panel:Panel,disabled:boolean,invoke:(p:Values)=>Promise<boolean>}){
+ const [form,set]=useState<Values>({})
+ const inputs=Object.entries(panel.inputs||{})
+ const defaults=Object.fromEntries(inputs.map(([key,v])=>[key,Array.isArray(v)?v[0]: '']))
+ return <div className="mb-4">
+  {panel.message&&<p className="message">{panel.message}</p>}
+  <div className="flex gap-3 flex-wrap">{inputs.map(([key,v])=>{
+   const props={'aria-label':key,value:form[key]??defaults[key],onChange:(e:any)=>set({...form,[key]:e.target.value})}
+   return <label key={key}><small>{key}</small>{Array.isArray(v)?<select {...props}>{v.map(item=><option key={item}>{item}</option>)}</select>:
+    v==='textarea'?<textarea rows={3} {...props}/>:<input autoComplete="off" type={v} {...props}/>}</label>
+  })}</div>
+  <div className="flex gap-2 flex-wrap mt-3">{Object.entries(panel.actions||{}).map(([command,label])=>
+   <button key={command} disabled={disabled} onClick={async()=>{if(await invoke({command,form:{...defaults,...form}}))set({})}}>{label}</button>)}</div>
+ </div>
+}
+function Secret({field,run,disabled,webhook}:{field:string;run:(a:string,p:Values)=>Promise<boolean>;disabled:boolean;webhook:boolean}){
+ const [value,set]=useState('')
+ const label=field==='token'?'Primary token':field==='webhook_url'?'Webhook'+(webhook?' · saved':''):'Additional tokens (comma separated)'
+ async function save(next:string){
+   if(await run('credentials',{field,value:next}))set('')
+ }
+ return <div className="flex flex-wrap items-center mt-2 gap-2">
+  <input className="flex-1" type="password" autoComplete="new-password" aria-label={label} placeholder={label} value={value} onChange={e=>set(e.target.value)}/>
+  <button disabled={disabled||!value.trim()} onClick={()=>save(value)}>Replace</button>
+  <button disabled={disabled} className="danger" onClick={()=>confirm('Clear '+label+'?')&&save('')}>Clear</button>
+ </div>
+}
+function Earnings({profile}:{profile:Profile}){
+ const [all,toggle]=useState(false)
+ const {live,today,totals}=profile.stats
+ const counts=all?totals:today
+ const rolls=Object.entries(live)
+ return <><div className="heading"><h2>{profile.name} · Local play</h2>
+ <button onClick={()=>toggle(!all)}>{all?'All time':'Today'} ⇄</button></div>
+ <section className="earnings">
+ <div><small>Rolls left · live</small>{rolls.length?rolls.map(([account,v])=><b key={account}>{rolls.length>1?account+' · ':''}{v??'—'}</b>):<b>—</b>}</div>
+ <div><small>Rolls sent</small><b>{counts.sent||0}</b></div>
+ <div><small>Claims</small><b>{counts.claims||0}</b></div>
+ <div><small>Kakera earned</small><b>{((counts.kakera||0)+(counts.divorce||0)).toLocaleString()}</b><small>{counts.divorce||0} from divorce</small></div>
+ </section></>
+}
+const Images=React.createContext<Values>({})
+function Portraits({name,keys,revision,children}:{name:string;keys:string[];revision:number;children:React.ReactNode}){
+ const [images,set]=useState<Values>({})
+ useEffect(()=>{
+  let cancelled=false
+  set({})
+  async function load(){
+   for(let i=0;i<keys.length&&!cancelled;i+=60){
+    const {data}=await window.pywebview.api.request('pictures',{name,keys:keys.slice(i,i+60)})
+    if(data&&!cancelled)set(old=>({...old,...(data as any).pictures}))
+   }
+  }
+  load().catch(()=>{})
+  return ()=>{cancelled=true}
+ },[name,JSON.stringify(keys),revision])
+ return <Images.Provider value={images}>{children}</Images.Provider>
+}
+function Portrait({character,save}:{character:string;save:(src:string)=>Promise<void>}){
+ const src=React.useContext(Images)[character.trim().toLowerCase()]
+ const [failed,fail]=useState('')
+ async function upload(file:File){
+  try{
+   const image=await createImageBitmap(file)
+   const canvas=document.createElement('canvas'), scale=Math.min(1,320/image.width,420/image.height)
+   canvas.width=Math.max(1,image.width*scale);canvas.height=Math.max(1,image.height*scale)
+   canvas.getContext('2d')!.drawImage(image,0,0,canvas.width,canvas.height)
+   image.close()
+   await save(canvas.toDataURL('image/jpeg',.83))
+  }catch{alert('Choose a readable image.')}
+ }
+ return <div><label className="portrait" title="Choose character picture">
+  {src&&src!==failed?<img loading="lazy" src={src} referrerPolicy="no-referrer" alt={character} onError={()=>fail(src)}/>:<span>{character.slice(0,2)}</span>}
+  <input type="file" accept="image/*" aria-label={'Change picture for '+character} onChange={e=>{const file=e.target.files?.[0];if(file)upload(file);e.target.value=''}}/>
+  <small>Change</small></label>
+  {src&&<button className="link" onClick={()=>save('')}>Clear</button>}
+ </div>
+}
+type Values = Record<string, any>
+type Field = { label:string; section:string; description:string; type:string; default:any; choices?:Record<string,string> }
+type Profile = { name:string; running:boolean; values:Values; webhook:boolean; stats:{live:Values;today:Values;totals:Values} }
+type Panel = {actions?:Record<string,string>; inputs?:Record<string,string|string[]>; message?:string; notice:string; rows:{title:string;detail:string;tag:string}[]}
+type Data = { updates:Values; profiles:Profile[]; history:{name:string;title:string;time:string}[]; views:string[]; fields:Record<string,Field>; private:string[]; optional:string[]; panels:Record<string,Panel> }
+declare global {interface Window { pywebview:{api:{request:(action:string,payload:Values)=>Promise<{data:Data,error?:string}>}} }}
+
+const paths:Record<string,string> = {
+ Overview:'M3 3h7v9H3z M14 3h7v5h-7z M3 16h7v5H3z M14 12h7v9h-7z',
+ Accounts:'M8 21H3v-2a6 6 0 0112 0v2H8 M9 3a4 4 0 100 8 4 4 0 000-8 M16 4a4 4 0 010 7 M18 14q4 1 4 7',
+ Wishlist:'M12 2l3 6.5 7 .9-5 5 1.2 7-6.2-3.3-6.2 3.3L7 14.4l-5-5 7-.9z',
+ Automation:'M4 6h5m4 0h7M4 12h10m4 0h2M4 18h2m4 0h10M9 4h4v4H9zM14 10h4v4h-4zM6 16h4v4H6z',
+ Activity:'M2 12h5l3-8 4 16 3-8h5',
+ Cloud:'M7 18a5 5 0 01-1-10 7 7 0 0113 2 4 4 0 010 8z',
+ Play:'M6 4l13 8-13 8z', Stop:'M5 5h14v14H5z', Arrow:'M5 12h14m-6-6 6 6-6 6',
+ More:'M4 6h16M4 12h16M4 18h16'
+}
+function Icon({name}:{name:string}) {
+ return <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinejoin="round" strokeLinecap="round" aria-hidden><path d={paths[name] || paths.More}/></svg>
+}
+const lists:Record<string,string>={wishlist:'Characters',series_wishlist:'Series',avoid_list:'Never claim'}
+const strategies:Record<string,Values>={
+ Recommended:{rolling:true,reactive_snipe_on_own_rolls:true,use_slash_rolls:true,kakera_reaction_snipe_mode:false,snipe_mode:false,roll_command:'wa',min_kakera:100},
+ 'Wishlist Hunter':{rolling:true,reactive_snipe_on_own_rolls:true,series_snipe_mode:true,series_snipe_only_self_rolls:true},
+ 'Kakera Farmer':{rolling:true,kakera_reaction_snipe_mode:true,dk_power_management:true},
+ 'Key Farmer':{rolling:true,key_mode:true,pause_on_key_limit:true},
+ Balanced:{rolling:true,reactive_snipe_on_own_rolls:true,snipe_mode:false,kakera_reaction_snipe_mode:false,key_mode:false}
+}
+const quick=['roll_command','rolling','use_slash_rolls','min_kakera','reactive_snipe_on_own_rolls','snipe_mode','kakera_reaction_snipe_mode','key_mode']
+const group=(k:string,f:Field)=> k==='roll_command'?'Rolling': k==='series_wishlist'?'Wishlist and Farming':f.section
+const format=(v:any)=>typeof v==='boolean'?(v?'On':'Off'):String(v??'—')
+function App(){
+ const [data,setData]=useState<Data>(),[page,setPage]=useState('Overview'),[selected,select]=useState('')
+ const [draft,edit]=useState<Values>({}),[base,setBase]=useState<Values>({})
+ const [query,search]=useState(''),[section,filter]=useState('Quick Setup'),[list,pick]=useState('wishlist')
+ const [entry,type]=useState(''),[error,warn]=useState(''),[busy,lock]=useState(false)
+ const [strategy,preview]=useState(''),[advanced,expand]=useState(false)
+ const [creating,mode]=useState(''),[target,rename]=useState(''),[revision,bump]=useState(0)
+ const dirty=Object.keys(draft).length>0
+ const invalidKeys=Object.keys(draft).filter(k=>draft[k]===undefined)
+ async function request(action:string,payload:Values={},silent=false){
+   if(!silent){lock(true);warn('')}
+   try{
+     const response=await window.pywebview.api.request(action,payload)
+     if(response.error)throw Error(response.error)
+     setData(old=>({...old,...response.data}))
+     return true
+   }catch(e){warn(String(e));return false}finally{if(!silent)lock(false)}
+ }
+ useEffect(()=>{
+   const init=()=>request('init')
+   if(window.pywebview) init()
+   else window.addEventListener('pywebviewready',init,{once:true})
+   return ()=>window.removeEventListener('pywebviewready',init)
+ },[])
+ useEffect(()=>{
+   if(!data||busy)return
+   const timer=setInterval(()=>{if(!document.hidden)request(['@Cloud','@Activity'].includes(page)?'refresh':'state',{title:page.slice(1)},true)},page.startsWith("@")?5000:2000)
+   return ()=>clearInterval(timer)
+ },[!!data,busy,page])
+ useEffect(()=>{
+   const guard=(e:BeforeUnloadEvent)=>{if(dirty){e.preventDefault();e.returnValue=''}}
+   window.addEventListener('beforeunload',guard)
+   return ()=>window.removeEventListener('beforeunload',guard)
+ },[dirty])
+ if(!data)return <main>{error||'Opening your presets...'}</main>
+ const {profiles,fields,views,history}=data
+ const current=profiles.find(p=>p.name===selected) || (!dirty?profiles[0]:undefined)
+ const values={...(dirty?base:current?.values),...draft}
+ const get=(key:string)=>values[key]??fields[key]?.default
+ const run=(action:string,payload:Values={})=>request(action,{name:current?.name,...payload})
+ const startCreate=(action:string)=>{mode(action);rename('')}
+ function change(changes:Values){
+   if(!current)return
+   if(!dirty){select(current.name);setBase(current.values)}
+   const next={...draft,...changes}
+   for(const key in next)if(JSON.stringify(next[key])===JSON.stringify((dirty?base:current.values)[key]))delete next[key]
+   edit(next)
+ }
+ function go(next:string,name?:string){
+   if(name && name!==current?.name){
+     if(dirty&&!window.confirm('Discard your unsaved settings?'))return
+     edit({});select(name)
+   }
+   setPage(next);mode('');search('');type('');warn('');preview('')
+   document.querySelector('main')?.scrollTo(0,0)
+ }
+ const running=profiles.filter(p=>p.running).length
+ const navigation=['Overview','Accounts','Wishlist','Automation','Activity']
+ const match=(s:string)=>s.toLowerCase().includes(query.trim().toLowerCase())
+ const items:string[]=Array.isArray(get(list))?get(list):[]
+ const groups=['All settings',...new Set(Object.entries(fields).map(([k,f])=>group(k,f)))]
+ const rows=Object.entries(fields).filter(([key,f])=>query?match(key+' '+f.label+' '+f.description):
+   !advanced?quick.includes(key):section==='All settings'||section===group(key,f))
+ const activity=history.filter(h=>match(h.name+' '+h.title))
+ const add=()=>{const names=entry.split(/[,\n$]/).map(s=>s.trim()).filter(Boolean)
+   if(names.length){change({[list]:Array.from(new Set([...items,...names]))});type('')}}
+ const hero=page==='Overview'
+ const title=page.startsWith('@')?page.slice(1):''
+ const panel=data.panels[title]
+ return <div className="shell">
+ <aside>
+  <div className="brand"><strong>Muda<i>Remote</i></strong>{views.length>0&&<small>PRO</small>}</div>
+  <h4>Workspace</h4>
+  {navigation.map(n=><button key={n} className={page===n?'nav active':'nav'} onClick={()=>go(n)}><Icon name={n}/>{n}</button>)}
+  {views.length>0&&<><h4>Connected services</h4>{views.map(v=><button className={title===v?'nav active':'nav'} key={v} onClick={()=>{
+    go('@'+v);request('refresh',{title:v})
+  }}><Icon name={v}/>{v==='Activity'?'Cloud activity':v}</button>)}</>}
+  <div className="mt-auto pt-6">{!views.length&&<button className="nav" onClick={()=>go('Versions')}><Icon name="More"/>Versions</button>}</div>
+ </aside>
+ <main>
+  <header><div><div className="eyebrow">{panel?'Connected services':'Local workspace'}</div><h1>{title||page}</h1></div>
+  {panel?<button className="primary" onClick={()=>request('refresh',{title})}>Refresh</button>:
+  <div className="flex gap-3 items-center">{current&&<select aria-label="Active preset" value={current.name} onChange={e=>go(page,e.target.value)}>{profiles.map(p=><option key={p.name}>{p.name}</option>)}</select>}
+  <button className="primary" disabled={busy||dirty} onClick={()=>startCreate('create')}>＋ New preset</button></div>}</header>
+  {creating&&<form className="row mb-4" onSubmit={async e=>{
+    e.preventDefault()
+    if(await run(creating,{target})){mode('');go('Accounts',target.trim())}
+  }}><input autoFocus required maxLength={80} placeholder="Preset name" value={target} onChange={e=>rename(e.target.value)}/>
+  <button disabled={busy||dirty} className="primary">{creating==='create'?'Create':'Duplicate'}</button>
+  <button type="button" onClick={()=>mode('')}>Cancel</button></form>}
+  {error&&<div className="error" role="alert">{error}</div>}
+  {page==='Versions'?<section className="p-5 flex flex-wrap gap-3">
+    {Object.entries(data.updates).map(([key,value])=><button key={key} onClick={()=>run('updates',{command:key,enabled:!value})}>{key==='beta'?'Beta channel':'Check at launch'} · {format(value)}</button>)}
+    <button onClick={()=>run('updates',{command:'check'})}>Check for updates</button>
+    <button onClick={()=>run('updates',{command:'versions'})}>Choose version</button></section>:
+  panel?<><Service key={title+JSON.stringify(panel.inputs)} panel={panel} disabled={busy||dirty} invoke={payload=>run('extension',{title,...payload})}/><input className="mb-4 w-full" placeholder={'Search '+title} value={query} onChange={e=>search(e.target.value)}/>
+   <section>{panel.rows.filter(r=>match(r.title+' '+r.detail)).map((r,i)=><div className="row" key={i}><Icon name={title}/><b>{r.title}</b><p>{r.detail}</p><small className="ml-auto">{r.tag}</small></div>)}
+    {!panel.rows.some(r=>match(r.title+' '+r.detail))&&<p className="p-5">{panel.notice||'No matches.'}</p>}</section></>:
+  !current?<section className="welcome"><h2>{dirty?'Preset unavailable':'Your first Mudae preset'}</h2><p>{dirty?'Discard the draft to choose another preset.':'Add a Discord account and roll channel to get started.'}</p>
+   {!dirty&&<button className="primary" onClick={()=>startCreate('create')}>Create preset</button>}</section>:<>
+  {hero&&<div className="stats">{[
+    ['Accounts',running+' / '+profiles.length,'Running','Accounts'],['Play',get('rolling')?((get('use_slash_rolls')?'/':'$')+get('roll_command')):'Off','Roll pool','Automation'],
+    ['Automation',get('min_kakera'),'Min. Kakera','Automation'],['Wishlist',get('wishlist')?.length??0,'Characters','Wishlist']
+  ].map(([icon,count,label,target])=><button key={label} onClick={()=>go(target)}><span><Icon name={icon}/>{label}</span><b>{count}</b></button>)}</div>}
+  {(hero||page==='Activity')&&<Earnings profile={current}/>}
+  {page==='Accounts'&&<section className="p-5">
+    <h2>{current.name}</h2>
+    {['token','tokens','webhook_url'].map(k=><Secret key={current.name+k} field={k} run={run} disabled={busy||dirty} webhook={current.webhook}/>)}
+    <div className="flex flex-wrap gap-2 mt-4">
+    <button disabled={busy||dirty} onClick={()=>startCreate('duplicate')}>Duplicate</button>
+    <button disabled={busy||dirty} onClick={()=>run('export')}>Copy without secrets</button>
+    <button disabled={busy||dirty||profiles.length<2} onClick={()=>confirm('Replace play settings and lists in every other preset?')&&run('applyAll')}>Apply to all</button>
+    <button disabled={busy||dirty||profiles.length<2} onClick={()=>confirm('Also replace channels, prefixes, main account and autostart on every other preset? Tokens and webhooks are kept.')&&run('applyAll',{includeIdentity:true})}>Apply including channels</button>
+    <button className="danger" disabled={busy||dirty||current.running} onClick={()=>confirm('Delete '+current.name+' including its history and pictures?')&&run('delete')}>Delete</button>
+    </div></section>}
+  {(hero||page==='Accounts')&&<>
+    <div className="heading"><h2>Your accounts</h2>{hero?<button className="link" onClick={()=>go('Accounts')}>View all <Icon name="Arrow"/></button>:<input placeholder="Find a preset" value={query} onChange={e=>search(e.target.value)}/>}</div>
+    <section>{profiles.filter(p=>match(p.name)).slice(0,hero?4:undefined).map((p,i)=>
+     <div className="row" key={p.name}><button className="identity" onClick={()=>go('Automation',p.name)}><span className={'avatar tone'+i%4}>{p.name.slice(0,2).toUpperCase()}</span>
+     <span className="truncate">{p.name}<small>{p.values.roll_command||'—'} · {p.values.wishlist?.length||0} wishes</small></span></button>
+     <span className={'status '+(p.running?'live':'')}>● {p.running?'Running':'Stopped'}</span>
+     <button onClick={()=>go('Wishlist',p.name)} title="Wishlist"><Icon name="Wishlist"/></button>
+     <button onClick={()=>go('Automation',p.name)}>Settings</button>
+     <button className={p.running?'danger':'play'} disabled={busy||dirty} onClick={()=>request(p.running?'stop':'start',{name:p.name})}><Icon name={p.running?'Stop':'Play'}/>{p.running?'Stop':'Start'}</button>
+     </div>)}
+     {!profiles.some(p=>match(p.name))&&<p className="p-5">No matching presets.</p>}</section>
+  </>}
+  {(hero||page==='Activity')&&<><div className="heading"><h2>Session activity</h2>{hero?<button className="link" onClick={()=>go('Activity')}>See history <Icon name="Arrow"/></button>:<input placeholder="Search activity" value={query} onChange={e=>search(e.target.value)}/>}</div>
+    <section>{activity.slice(0,hero?5:undefined).map((a,i)=><div key={i} className="row"><Icon name="Activity"/><b>{a.name}</b><p>{a.title}</p><small className="ml-auto">{a.time}</small></div>)}
+    {!activity.length&&<div className="empty"><Icon name="Activity"/>{query?'No matches.':'Starts, stops and saved changes from this session appear here.'}</div>}</section></>}
+  {page==='Wishlist'&&<>
+    <div className="tabs">{Object.entries(lists).map(([key,name])=><button key={key} className={list===key?'active':''} onClick={()=>{pick(key);search('');type('')}}>{name} · {get(key)?.length||0}</button>)}</div>
+    <section className="p-5"><h2>Add to {lists[list]}</h2><p className="mt-1">Paste multiple names separated by commas, $ or line breaks.</p>
+    <div className="flex gap-3 mt-4"><textarea className="flex-1" rows={2} value={entry} placeholder="Enter names" onChange={e=>type(e.target.value)}/><button className="primary" onClick={add}>＋ Add</button></div></section>
+    <div className="heading"><h2>{lists[list]}</h2>{list!=='series_wishlist'&&<button onClick={()=>bump(v=>v+1)}>Refresh pictures</button>}<input placeholder="Find a name" value={query} onChange={e=>search(e.target.value)}/></div>
+    <Portraits name={current.name} keys={list==="series_wishlist"?[]:items.filter(i=>match(String(i)))} revision={revision}><div className="targets">{items.map((item,index)=>match(String(item))&&<section key={index} className="p-4"><div className="flex items-center gap-3">{list!=='series_wishlist'&&<Portrait character={String(item)} save={async src=>{if(await run('picture',{character:item,src}))bump(v=>v+1)}}/>}<b>{String(item)}</b></div>
+    <div className="flex justify-between mt-4">
+    {list!=='series_wishlist'&&<button className="link" onClick={()=>{
+      const dest=list==='wishlist'?'avoid_list':'wishlist'
+      change({[list]:items.filter((_,i)=>i!==index),[dest]:Array.from(new Set([...(get(dest)||[]),item]))})
+    }}>{list==='wishlist'?'Move to never claim':'Move to wishlist'}</button>}
+    <button className="danger" onClick={()=>change({[list]:items.filter((_,i)=>i!==index)})}>Remove</button></div>
+    {index>0&&<button className="link" onClick={()=>change({[list]:[item,...items.filter((_,i)=>i!==index)]})}>↑ Move to top</button>}</section>)}</div></Portraits>
+    {!items.some(v=>match(String(v)))&&<p>{query?'No matches.':'No names in this list yet.'}</p>}
+  </>}
+  {page==='Automation'&&<>
+    <div className="tabs"><button className={!advanced?'active':''} onClick={()=>{expand(false);search('')}}>Quick Setup</button>
+    <button className={advanced?'active':''} onClick={()=>{expand(true);filter('All settings');search('')}}>Advanced Settings</button>
+    <button className="ml-auto" onClick={()=>go('Accounts')}>Account & tools</button></div>
+    {!advanced&&<section className="p-5 mb-5"><h2>Play style</h2><p className="mt-1 mb-4">Preview a strategy before applying it to your draft.</p>
+    <div className="flex flex-wrap gap-2">{Object.keys(strategies).map(key=><button className={strategy===key?'active':''} key={key} onClick={()=>preview(key)}>{key}</button>)}
+    <button disabled={dirty||busy} onClick={()=>run('rearm')}>Rearm fast setup</button>
+    <button disabled={dirty||busy} onClick={()=>run('perk')}>Queue Perk 10</button>
+    <button onClick={()=>{preview('');expand(true);filter('All settings')}}>Custom</button></div>
+    {strategy&&<div className="mt-4">{Object.entries(strategies[strategy]).map(([key,val])=><p key={key}>{fields[key].label} · {format(get(key))} → {format(val)}</p>)}
+    <button className="primary mt-3" onClick={()=>{change(strategies[strategy]);preview('')}}>Apply to draft</button> <button onClick={()=>preview('')}>Cancel</button></div>}</section>}
+    <div className="flex gap-3 mb-4">{advanced&&<select aria-label="Category" value={section} onChange={e=>{filter(e.target.value);search('')}}>{groups.map(g=><option key={g}>{g}</option>)}</select>}
+    <input className="flex-1" placeholder="Search all settings" value={query} onChange={e=>search(e.target.value)}/></div>
+    <section>{rows.map(([key,f])=><div className="row field" key={current.name+':'+key}>
+     <div className="flex-1"><b>{f.label}</b><small>{f.description?.startsWith('This setting is also')?group(key,f):f.description}</small></div>
+     {data.private.includes(key)?<Secret field={key} disabled={busy||dirty} webhook={current.webhook} run={run}/>:
+      key==='server_reset_minute'?<input aria-label={f.label} type="number" min="0" max="59" placeholder="Auto-detect" value={get(key)??''} onChange={e=>change({[key]:e.target.value===''?null:Number(e.target.value)})}/>:
+      <div>{data.optional.includes(key)&&<button className="link" onClick={()=>change({[key]:values[key]!=null?null:get(key)})}>{values[key]!=null?'Use default':'Override default'}</button>}
+      {(!data.optional.includes(key)||values[key]!=null||invalidKeys.includes(key))&&<Control setting={key} field={f} value={draft[key]===undefined&&key in draft?undefined:get(key)} update={v=>change({[key]:v})}/>}</div>}
+    </div>)}{!rows.length&&<p className="p-5">No matching settings.</p>}</section>
+  </>}
+  </>}
+  {dirty&&<footer><b>{invalidKeys.length?'Invalid JSON: '+invalidKeys.join(', '):Object.keys(draft).length+' pending · '+selected}</b><button className="ml-auto" onClick={()=>{edit({});warn('')}}>Discard</button>
+   <button disabled={!current||busy||invalidKeys.length>0} className="primary" onClick={async()=>{
+     if(await request('save',{name:selected,before:base,changes:draft})){edit({});preview('')}
+   }}>Save changes</button></footer>}
+ </main></div>
+}
+function Control({field:f,value,update,setting}:{setting:string,field:Field,value:any,update:(v:any)=>void}){
+ if(f.choices)return <select aria-label={f.label} value={value} onChange={e=>update(e.target.value)}>{Object.entries(f.choices).map(([k,v])=><option key={k} value={k}>{v}</option>)}</select>
+ if(f.type==='boolean')return <button aria-label={f.label} role="switch" aria-checked={!!value} className={'switch '+(value?'on':'')} onClick={()=>update(!value)}><span/></button>
+ if(Array.isArray(value)&&value.every(v=>typeof v==='string')&&!['inactive_hours','claim_rounds_thresholds','reactive_kakera_delay_range'].includes(setting))
+  return <ListControl value={value} label={f.label} update={update}/>
+ if(f.type==='json'||typeof f.default==='object'||typeof value==='object')return <JsonControl value={value} update={update} label={f.label} array={Array.isArray(f.default)}/>
+ return <input aria-label={f.label} type={f.type==='number'?'number':'text'} step="any" value={value??''} onChange={e=>update(f.type==='number'&&e.target.value!==''?Number(e.target.value):e.target.value)}/>
+}
+function ListControl({value,label,update}:{value:string[];label:string;update:(v:string[])=>void}){
+ const [item,set]=useState('')
+ const add=()=>{if(item.trim()){update([...value,item.trim()]);set('')}}
+ return <div className="list-control">
+ {value.map((s,i)=><div className="flex items-center gap-1" key={i}>
+  <input aria-label={label+' '+(i+1)} value={s} onChange={e=>update(value.map((v,j)=>i===j?e.target.value:v))}/>
+  <button aria-label="Move up" disabled={!i} onClick={()=>{const copy=value.slice();copy.splice(i,1);copy.splice(i-1,0,s);update(copy)}}>↑</button>
+  <button aria-label="Remove item" onClick={()=>update(value.filter((_,j)=>j!==i))}>×</button></div>)}
+ <div className="flex gap-1"><input aria-label={label} value={item} placeholder="New item" onChange={e=>set(e.target.value)} onKeyDown={e=>{if(e.key==='Enter')add()}}/><button onClick={add}>Add</button></div>
+ </div>
+}
+function JsonControl({value,update,label,array}:{array:boolean,value:any,update:(v:any)=>void,label:string}){
+ const [raw,set]=useState<string>(),[invalid,flag]=useState(false)
+ useEffect(()=>{if(value!==undefined&&invalid){flag(false);set(undefined)}},[JSON.stringify(value)])
+ return <div><textarea aria-label={label} rows={3} value={raw??JSON.stringify(value)} onChange={e=>{
+  set(e.target.value)
+  try{const parsed=JSON.parse(e.target.value);if(array!==Array.isArray(parsed)||!parsed||typeof parsed!=='object')throw Error()
+    update(parsed);flag(false)}catch{flag(true);update(undefined)}
+ }} onBlur={()=>{if(!invalid)set(undefined)}}/>{invalid&&<small role="alert">Invalid JSON. Only valid edits are saved.</small>}</div>
+}
+createRoot(document.getElementById('root')!).render(<App/>)

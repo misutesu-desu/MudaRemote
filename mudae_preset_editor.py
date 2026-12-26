@@ -85,16 +85,27 @@ def get_mudae_emoji_asset_path(option):
     return bundled_path if os.path.isfile(bundled_path) else None
 
 # Premium Catppuccin Mocha Color Palette
-BG_DARK = "#0f0f14"          # Main application background
-BG_PANEL = "#151521"         # Sidebar, card backgrounds, labels
-BG_INPUT = "#1e1e2e"         # Text input fields background
-ACCENT = "#89b4fa"           # Primary interactions, buttons
-ACCENT_ALT = "#cba6f7"       # Secondary borders, toggle cards
-TEXT_MAIN = "#cdd6f4"        # High contrast primary text
-TEXT_MUTED = "#8084a3"       # Secondary help text and descriptions
-BORDER_COLOR = "#2b2b3a"     # Subtle division lines
-COLOR_SUCCESS = "#a6e3a1"    # Active/Save buttons
-COLOR_DANGER = "#f38ba8"     # Delete buttons
+BG_DARK = "#0c1018"          # Main application background
+BG_PANEL = "#151c28"         # Sidebar, card backgrounds, labels
+BG_INPUT = "#202b3b"         # Text input fields background
+ACCENT = "#63e6cb"           # Primary interactions, buttons
+ACCENT_ALT = "#a699ff"       # Secondary borders, toggle cards
+TEXT_MAIN = "#edf3fb"        # High contrast primary text
+TEXT_MUTED = "#9fadbf"       # Secondary help text and descriptions
+BORDER_COLOR = "#293649"     # Subtle division lines
+COLOR_SUCCESS = "#75e4a9"    # Active/Save buttons
+COLOR_DANGER = "#ff929e"     # Delete buttons
+
+
+def crystal_mark(parent, background, size=32):
+    mark = tk.Canvas(parent, width=size, height=size, bg=background, bd=0, highlightthickness=0)
+    for color, points in (
+        (ACCENT, (1, 11, 9, 3, 16, 11)), ("#baffed", (9, 3, 23, 3, 16, 11)),
+        ("#79b7ff", (23, 3, 31, 11, 16, 11)), ("#289c93", (1, 11, 10, 11, 16, 30)),
+        (ACCENT, (10, 11, 22, 11, 16, 30)), (ACCENT_ALT, (22, 11, 31, 11, 16, 30)),
+    ):
+        mark.create_polygon(*(n * size / 32 for n in points), fill=color)
+    return mark
 
 class Tooltip:
     def __init__(self, widget, text):
@@ -1268,6 +1279,21 @@ class VersionSelectorDialog:
         self.on_install(target, "beta" if self.beta_var.get() else "main")
 
 class PresetEditor:
+    new_profile = staticmethod(build_recommended_preset)
+
+    def dashboard_updates(self, payload):
+        command = payload.get("command")
+        if command == "check":
+            self.manual_check_updates()
+        elif command == "versions":
+            self.open_version_selector()
+        elif command == "startup":
+            save_startup_update_check_setting(payload["enabled"])
+            self.startup_update_check_var.set(payload["enabled"])
+        elif command == "beta":
+            save_update_channel_setting("beta" if payload["enabled"] else "main")
+            self.beta_channel_var.set(payload["enabled"])
+
     """Local preset editor.
 
     ``extensions`` lets a host application embed extra top-level views next to the
@@ -1281,7 +1307,7 @@ class PresetEditor:
         self.root = root
         self.extensions = list(extensions or ())
         self.root.title(f"MudaRemote Preset Editor v{CURRENT_VERSION}")
-        self.root.geometry("900x700")
+        self.root.geometry("1100x760")
         self.root.minsize(800, 600)
 
         # Track unsaved edits
@@ -1327,6 +1353,12 @@ class PresetEditor:
         if self.presets:
             first_preset = list(self.presets.keys())[0]
             self.select_preset(first_preset)
+        else:
+            self._show_empty_library()
+
+    def _show_empty_library(self):
+        self.settings_container.pack_forget()
+        self.empty_library.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
 
     def _install_extensions(self):
         """Add a top navigation strip when host extensions are registered."""
@@ -1404,7 +1436,7 @@ class PresetEditor:
         if not self.is_dirty:
             self.is_dirty = True
             if self.current_preset:
-                self.title_label.config(text=f"Editing: {self.current_preset} *")
+                self.title_label.config(text=f"{self.current_preset} *")
 
     def prompt_unsaved_changes(self):
         """Prompt the user if they have unsaved changes. Returns True if safe to proceed, False otherwise."""
@@ -1457,7 +1489,11 @@ class PresetEditor:
         style.configure("TEntry", fieldbackground=BG_INPUT, foreground=TEXT_MAIN, insertcolor=TEXT_MAIN, borderwidth=0)
         style.configure("TCheckbutton", background=BG_DARK, foreground=TEXT_MAIN, font=("Segoe UI", 10))
         style.map("TCheckbutton", background=[("active", BG_DARK)])
-        style.configure("TScrollbar", gripcount=0, background=BG_PANEL, troughcolor=BG_DARK, borderwidth=0, arrowsize=8)
+        style.configure("TScrollbar", gripcount=0, background=BORDER_COLOR, troughcolor=BG_DARK,
+                        bordercolor=BG_DARK, lightcolor=BORDER_COLOR, darkcolor=BORDER_COLOR, arrowsize=8)
+        style.layout("Vertical.TScrollbar", [("Vertical.Scrollbar.trough", {"sticky": "ns",
+                     "children": [("Vertical.Scrollbar.thumb", {"sticky": "nswe", "expand": "1"})]})])
+        style.map("TScrollbar", background=[("active", TEXT_MUTED)])
 
         # Ttk Button styling (used primarily for secondary scrollbars/internal fallback buttons)
         style.configure("TButton", background=BG_PANEL, foreground=TEXT_MAIN, font=("Segoe UI", 10, "bold"), borderwidth=1, bordercolor=BORDER_COLOR, padding=8)
@@ -1488,9 +1524,9 @@ class PresetEditor:
         self.listbox_config = {
             "bg": BG_PANEL,
             "fg": TEXT_MAIN,
-            "selectbackground": ACCENT,
-            "selectforeground": BG_DARK,
-            "font": ("Segoe UI", 10),
+            "selectbackground": "#1d403f",
+            "selectforeground": ACCENT,
+            "font": ("Segoe UI", 11, "bold"),
             "borderwidth": 0,
             "highlightthickness": 0,
             "relief": "flat",
@@ -1595,8 +1631,10 @@ class PresetEditor:
                         cards.append(sub)
         return cards
 
-    def _filter_container_children(self, parent_widget, query):
+    def _filter_container_children(self, parent_widget, query, fields=None):
         """Recursively hides/shows children of a parent container maintaining original pack order."""
+        if fields is None:
+            fields = {item["container"]: item for item in self.settings_fields}
         if hasattr(self, "rounds_frame") and parent_widget == self.rounds_frame:
             # Do not filter or unpack grid-managed children of the rounds table
             # Check if search query matches round-related keywords to show/hide the table block
@@ -1611,11 +1649,7 @@ class PresetEditor:
 
         for child in parent_widget.winfo_children():
             # Check if this child is a registered settings container
-            settings_item = None
-            for item in self.settings_fields:
-                if item["container"] == child:
-                    settings_item = item
-                    break
+            settings_item = fields.get(child)
 
             if settings_item:
                 lbl = settings_item["label_text"]
@@ -1624,7 +1658,7 @@ class PresetEditor:
                     child.pack(fill=tk.X, pady=5)
                     any_match = True
             elif isinstance(child, CollapsibleLabelFrame):
-                sub_match = self._filter_container_children(child.content, query)
+                sub_match = self._filter_container_children(child.content, query, fields)
                 if not query or sub_match:
                     child.pack(fill=tk.X, pady=5)
                     if query and not child.is_open:
@@ -1632,7 +1666,7 @@ class PresetEditor:
                     any_match = any_match or sub_match
             elif isinstance(child, (tk.Frame, ttk.Frame, tk.LabelFrame)):
                 # Filter its children recursively
-                sub_match = self._filter_container_children(child, query)
+                sub_match = self._filter_container_children(child, query, fields)
 
                 # Check if it is a subframe controlled by a checkbox
                 if child in self.subframe_controls:
@@ -1668,15 +1702,19 @@ class PresetEditor:
         if not hasattr(self, "scrollable_frame") or not hasattr(self, "settings_search_var"):
             return
         query = self.settings_search_var.get().strip().lower()
-        if query == "🔍 search settings (e.g., snipe, rolls, cooldown)..." or not query:
+        if query == self.search_hint.lower():
             query = ""
+        if query == self._settings_query:
+            return
+        self._settings_query = query
+        fields = {item["container"]: item for item in self.settings_fields}
 
         cards_with_matches = set()
         cards_to_open = set()
 
         # Recursively filter content children for each collapsible card
         for card in self._get_all_collapsible_cards():
-            has_match = self._filter_container_children(card.content, query)
+            has_match = self._filter_container_children(card.content, query, fields)
             if has_match:
                 cards_with_matches.add(card)
                 if query:
@@ -1689,11 +1727,7 @@ class PresetEditor:
 
         # Repack sequentially in original creation order
         for child in self.scrollable_frame.winfo_children():
-            if child == self.title_label:
-                child.pack(anchor=tk.W, pady=(0, 20))
-            elif hasattr(self, "btn_frame") and child == self.btn_frame:
-                child.pack(fill=tk.X, pady=20)
-            elif isinstance(child, CollapsibleLabelFrame):
+            if isinstance(child, CollapsibleLabelFrame):
                 if not query or child in cards_with_matches:
                     child.pack(fill=tk.X, pady=(0, 15))
                     if query and child in cards_to_open and not child.is_open:
@@ -1717,12 +1751,16 @@ class PresetEditor:
                     if not query:
                         child.pack(fill=tk.X, pady=5)
 
+        if query and not cards_with_matches:
+            self.no_settings.pack(anchor=tk.W, pady=12)
+        self.canvas.yview_moveto(0)
+
     def filter_presets(self, *args):
         """Real-time search filters for configurations sidebar."""
         if not hasattr(self, "preset_listbox") or not hasattr(self, "preset_search_var"):
             return
         query = self.preset_search_var.get().strip().lower()
-        if query == "🔍 search configs..." or not query:
+        if query == "find a preset" or not query:
             query = ""
 
         visible_names = [
@@ -1792,7 +1830,11 @@ class PresetEditor:
         sidebar.pack(side=tk.LEFT, fill=tk.Y, padx=(0, 15))
         sidebar.pack_propagate(False)
 
-        tk.Label(sidebar, text="Bot Configurations", font=("Segoe UI", 13, "bold"), bg=BG_DARK, fg=TEXT_MAIN).pack(anchor=tk.W, pady=(0, 10))
+        if not self.extensions:
+            brand = tk.Frame(sidebar, bg=BG_DARK)
+            brand.pack(fill=tk.X, pady=(2, 20))
+            tk.Label(brand, text="MudaRemote", font=("Segoe UI", 15, "bold"), bg=BG_DARK, fg=TEXT_MAIN).pack(side=tk.LEFT)
+        tk.Label(sidebar, text="PRESETS", font=("Segoe UI", 9, "bold"), bg=BG_DARK, fg=TEXT_MUTED).pack(anchor=tk.W, pady=(0, 8))
 
         # Configs Search Entry
         self.preset_search_var = tk.StringVar()
@@ -1814,16 +1856,16 @@ class PresetEditor:
         preset_search.pack(fill=tk.X, pady=(0, 10), ipady=6)
 
         # Placeholder
-        preset_search.insert(0, "🔍 Search configs...")
+        preset_search.insert(0, "Find a preset")
         preset_search.configure(fg=TEXT_MUTED)
 
         def on_ps_focus_in(e):
-            if preset_search.get() == "🔍 Search configs...":
+            if preset_search.get() == "Find a preset":
                 preset_search.delete(0, tk.END)
                 preset_search.configure(fg=TEXT_MAIN)
         def on_ps_focus_out(e):
             if not preset_search.get():
-                preset_search.insert(0, "🔍 Search configs...")
+                preset_search.insert(0, "Find a preset")
                 preset_search.configure(fg=TEXT_MUTED)
 
         preset_search.bind("<FocusIn>", on_ps_focus_in)
@@ -1834,6 +1876,7 @@ class PresetEditor:
         # Wrap it in a frame to give it a clean border
         listbox_border = tk.Frame(sidebar, bg=BORDER_COLOR, bd=0, highlightbackground=BORDER_COLOR, highlightthickness=1)
         listbox_border.pack(fill=tk.BOTH, expand=True)
+        listbox_border.configure(bg=BG_PANEL, padx=6, pady=6)
 
         self.preset_listbox = tk.Listbox(
             listbox_border,
@@ -1852,23 +1895,46 @@ class PresetEditor:
         sidebar_btns.pack(fill=tk.X, pady=(15, 0))
 
         self.create_flat_button(
-            sidebar_btns, "+ Create New", self.create_preset,
+            sidebar_btns, "+ New", self.create_preset,
             bg_color=ACCENT, fg_color=BG_DARK, hover_bg=ACCENT_ALT, font=("Segoe UI", 9, "bold")
         ).pack(side=tk.LEFT, fill=tk.X, expand=True, padx=(0, 5))
 
         self.create_flat_button(
-            sidebar_btns, "Copy Selected", self.duplicate_preset,
+            sidebar_btns, "Duplicate", self.duplicate_preset,
             bg_color=BG_PANEL, fg_color=TEXT_MAIN, hover_bg=BG_INPUT, font=("Segoe UI", 9, "bold")
         ).pack(side=tk.LEFT, fill=tk.X, expand=True)
 
         self.create_flat_button(
-            sidebar, "📤 Share Preset", self.share_preset,
+            sidebar, "Export preset", self.share_preset,
             bg_color=BG_PANEL, fg_color=TEXT_MAIN, hover_bg=BG_INPUT, font=("Segoe UI", 9, "bold")
         ).pack(fill=tk.X, pady=(5, 0))
 
+        manage = tk.Frame(sidebar, bg=BG_DARK)
+        manage.pack(fill=tk.X, pady=(5, 0))
+        self.create_flat_button(
+            manage, "Apply to All", self.apply_current_to_all_presets,
+            bg_color=BG_PANEL, fg_color=TEXT_MAIN, hover_bg=BG_INPUT, font=("Segoe UI", 9, "bold")
+        ).pack(side=tk.LEFT, fill=tk.X, expand=True, padx=(0, 5))
+        self.create_flat_button(
+            manage, "Delete", self.delete_preset,
+            bg_color=BG_PANEL, fg_color=COLOR_DANGER, hover_bg=BG_INPUT, font=("Segoe UI", 9, "bold")
+        ).pack(side=tk.LEFT, fill=tk.X, expand=True)
+
         # Update Channel & Manual Check
         update_frame = tk.Frame(sidebar, bg=BG_DARK)
-        update_frame.pack(fill=tk.X, pady=(15, 0))
+        def toggle_updates():
+            if update_frame.winfo_manager():
+                update_frame.pack_forget()
+                update_toggle.config(text="Updates & versions    +")
+            else:
+                update_frame.pack(fill=tk.X, pady=(8, 0), before=self.star_link)
+                update_toggle.config(text="Updates & versions    −")
+
+        update_toggle = self.create_flat_button(
+            sidebar, "Updates & versions    +", toggle_updates,
+            bg_color=BG_DARK, fg_color=TEXT_MUTED, hover_bg=BG_INPUT, font=("Segoe UI", 9, "bold"),
+        )
+        update_toggle.pack(fill=tk.X, pady=(14, 0))
 
         sep = tk.Frame(update_frame, height=1, bg=BORDER_COLOR)
         sep.pack(fill=tk.X, pady=(0, 10))
@@ -1964,18 +2030,27 @@ class PresetEditor:
         # users find the project.
         self.star_link = tk.Label(
             sidebar,
-            text="⭐ Enjoying it? Star us on GitHub",
+            text="Star MudaRemote on GitHub",
             font=("Segoe UI", 8, "underline"),
             bg=BG_DARK,
             fg=TEXT_MUTED,
             cursor="hand2",
         )
-        self.star_link.pack(anchor=tk.W, pady=(10, 0))
+        self.star_link.pack(anchor=tk.CENTER, pady=(6, 0))
         self.star_link.bind("<Button-1>", lambda e: webbrowser.open(REPO_URL))
         self.star_link.bind("<Enter>", lambda e: self.star_link.config(fg=ACCENT))
         self.star_link.bind("<Leave>", lambda e: self.star_link.config(fg=TEXT_MUTED))
 
         # Right side - Settings panel
+        self.empty_library = tk.Frame(main_frame, bg=BG_PANEL)
+        welcome = tk.Frame(self.empty_library, bg=BG_PANEL)
+        welcome.place(relx=0.5, rely=0.48, anchor=tk.CENTER)
+        crystal_mark(welcome, BG_PANEL, 52).pack(pady=(0, 14))
+        tk.Label(welcome, text="Create your first preset", bg=BG_PANEL, fg=TEXT_MAIN,
+                 font=("Segoe UI", 19, "bold")).pack()
+        tk.Label(welcome, text="Choose a roll channel, set claim rules and add your wishlist.",
+                 bg=BG_PANEL, fg=TEXT_MUTED, wraplength=350, font=("Segoe UI", 10)).pack(pady=(6, 18))
+        self.create_flat_button(welcome, "+ New preset", self.create_preset, ACCENT, BG_DARK, "#97f5df").pack()
         self.settings_container = tk.Frame(main_frame, bg=BG_DARK)
         self.settings_container.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
 
@@ -1983,14 +2058,13 @@ class PresetEditor:
         # available as an explicit advanced mode for power users.
         self.mode_bar = tk.Frame(self.settings_container, bg=BG_DARK)
         self.mode_bar.pack(fill=tk.X, pady=(0, 10))
-        mode_title = tk.Label(
+        self.title_label = tk.Label(
             self.mode_bar,
-            text="Configuration",
+            text="Select a preset",
             bg=BG_DARK,
             fg=TEXT_MAIN,
             font=("Segoe UI", 13, "bold"),
         )
-        mode_title.pack(side=tk.LEFT)
         self.advanced_mode_btn = self.create_flat_button(
             self.mode_bar,
             "Advanced Settings",
@@ -2011,11 +2085,19 @@ class PresetEditor:
             font=("Segoe UI", 9, "bold"),
         )
         self.quick_mode_btn.pack(side=tk.RIGHT, padx=(0, 6))
+        self.title_label.pack(side=tk.LEFT, fill=tk.X, expand=True, anchor=tk.W)
+        self.title_label.config(anchor=tk.W)
+
+        self.shortcuts = tk.Frame(self.settings_container, bg=BG_DARK)
+        self.shortcuts.pack(fill=tk.X, pady=(0, 10))
+        self.quick_nav = tk.Frame(self.settings_container, bg=BG_DARK)
 
         # Settings Search Frame at the top of settings
         self.advanced_search_frame = tk.Frame(self.settings_container, bg=BG_DARK, bd=0)
         self.advanced_search_frame.pack(fill=tk.X, pady=(0, 10))
 
+        self.search_hint = "Search settings    Ctrl+F"
+        self._settings_query = ""
         self.settings_search_var = tk.StringVar()
         self.settings_search_var.trace_add("write", self.filter_settings)
 
@@ -2035,20 +2117,22 @@ class PresetEditor:
         self.settings_search_entry.pack(fill=tk.X, ipady=6)
 
         # Placeholder
-        self.settings_search_entry.insert(0, "🔍 Search settings (e.g., snipe, rolls, cooldown)...")
+        self.settings_search_entry.insert(0, self.search_hint)
         self.settings_search_entry.configure(fg=TEXT_MUTED)
 
         def on_ss_focus_in(e):
-            if self.settings_search_entry.get() == "🔍 Search settings (e.g., snipe, rolls, cooldown)...":
+            if self.settings_search_entry.get() == self.search_hint:
                 self.settings_search_entry.delete(0, tk.END)
                 self.settings_search_entry.configure(fg=TEXT_MAIN)
         def on_ss_focus_out(e):
             if not self.settings_search_entry.get():
-                self.settings_search_entry.insert(0, "🔍 Search settings (e.g., snipe, rolls, cooldown)...")
+                self.settings_search_entry.insert(0, self.search_hint)
                 self.settings_search_entry.configure(fg=TEXT_MUTED)
 
         self.settings_search_entry.bind("<FocusIn>", on_ss_focus_in)
         self.settings_search_entry.bind("<FocusOut>", on_ss_focus_out)
+        self.settings_search_entry.bind("<Escape>", lambda _e: self.settings_search_var.set(""))
+        self.root.bind("<Control-f>", self._focus_settings_search, add="+")
         self._bind_focus_highlight(self.settings_search_entry)
 
         # Scrollable settings area; action buttons live in a fixed footer below it.
@@ -2067,7 +2151,7 @@ class PresetEditor:
         self.canvas.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
         scrollbar.pack(side=tk.RIGHT, fill=tk.Y)
 
-        self.footer_frame = tk.Frame(self.settings_container, bg=BG_DARK, highlightthickness=1, highlightbackground=BORDER_COLOR)
+        self.footer_frame = tk.Frame(self.settings_container, bg=BG_DARK)
         self.footer_frame.pack(fill=tk.X, pady=(10, 0), ipady=8)
 
         # Bind mousewheel
@@ -2077,8 +2161,37 @@ class PresetEditor:
 
         # Build settings form
         self.build_settings_form()
+        self.no_settings = tk.Label(self.scrollable_frame, text="No matching settings. Press Esc to clear the search.",
+                                    bg=BG_DARK, fg=TEXT_MUTED, font=("Segoe UI", 10))
         self.build_quick_setup()
         self.show_editor_mode("quick")
+
+    def _focus_settings_search(self, _event):
+        if self._active_view == "Local" and self.current_preset and self.show_editor_mode("advanced"):
+            self.settings_search_entry.focus_set()
+            self.settings_search_entry.selection_range(0, tk.END)
+            return "break"
+
+    def _jump_to_section(self, card):
+        if not self.show_editor_mode("advanced"):
+            return
+        if self._settings_query:
+            self.settings_search_var.set(self.search_hint)
+            self.settings_search_entry.configure(fg=TEXT_MUTED)
+        self.canvas.focus_set()
+        if not card.is_open:
+            card.toggle()
+        self.canvas.update_idletasks()
+        offset = card.winfo_rooty() - self.scrollable_frame.winfo_rooty()
+        self.canvas.yview_moveto(offset / max(1, self.scrollable_frame.winfo_height()))
+
+    @staticmethod
+    def _wrap_to_width(label):
+        def resize(event):
+            width = max(80, event.width - 6)
+            if int(label.cget("wraplength")) != width:
+                label.configure(wraplength=width)
+        label.bind("<Configure>", resize, add="+")
 
     def _quick_label(self, parent, text, muted=False):
         label = tk.Label(
@@ -2092,6 +2205,7 @@ class PresetEditor:
             wraplength=620,
         )
         label.pack(anchor=tk.W, fill=tk.X)
+        self._wrap_to_width(label)
         return label
 
     def _quick_entry(self, parent, key, label, placeholder="", show=None):
@@ -2188,9 +2302,21 @@ class PresetEditor:
         container = tk.Frame(parent, bg=parent.cget("bg"))
         container.pack(fill=tk.X, pady=(5, 0))
         var = tk.BooleanVar(value=False)
-        check = ttk.Checkbutton(container, text=text, variable=var)
-        check.pack(anchor=tk.W)
-        self._quick_label(container, description, muted=True)
+        tk.Frame(container, bg=BORDER_COLOR, height=1).pack(fill=tk.X, pady=(3, 7))
+        check = tk.Checkbutton(container, variable=var, indicatoron=False, width=5, bd=0,
+                               font=("Segoe UI", 9, "bold"), cursor="hand2", relief=tk.FLAT,
+                               bg=BG_INPUT, selectcolor=ACCENT, activebackground=ACCENT_ALT,
+                               highlightthickness=1, highlightbackground=BG_PANEL, highlightcolor=ACCENT)
+        check.pack(side=tk.RIGHT, padx=(12, 0), ipady=3)
+        def paint(*_):
+            check.config(text="ON" if var.get() else "OFF", fg=BG_DARK if var.get() else TEXT_MUTED)
+        var.trace_add("write", paint)
+        paint()
+        copy = tk.Frame(container, bg=BG_PANEL)
+        copy.pack(side=tk.LEFT, fill=tk.X, expand=True)
+        for label in (self._quick_label(copy, text), self._quick_label(copy, description, muted=True)):
+            label.config(cursor="hand2")
+            label.bind("<Button-1>", lambda _e: check.invoke())
         var.trace_add("write", lambda *_args: self.mark_dirty())
         self.quick_widgets[key] = var
         return var
@@ -2218,25 +2344,25 @@ class PresetEditor:
 
         content = self.quick_content
         header = tk.Frame(content, bg=BG_DARK)
-        header.pack(fill=tk.X, pady=(0, 14))
-        tk.Label(
-            header,
-            text="Quick Setup",
-            bg=BG_DARK,
-            fg=TEXT_MAIN,
-            font=("Segoe UI", 18, "bold"),
-        ).pack(anchor=tk.W)
-        self._quick_label(
-            header,
-            "The recommended profile covers the common single-account workflow. Advanced settings stay preserved and can be edited any time.",
-            muted=True,
-        )
+        header.pack(fill=tk.X, pady=(0, 10))
+        self.quick_stats = {}
+        for column, (caption, color) in enumerate((
+            ("Roll pool", ACCENT), ("Min. Kakera", COLOR_SUCCESS),
+            ("Characters", ACCENT_ALT), ("Series", ACCENT_ALT),
+        )):
+            header.columnconfigure(column, weight=1, uniform="stat")
+            cell = tk.Frame(header, bg=BG_PANEL, padx=12, pady=7)
+            cell.grid(row=0, column=column, sticky="ew", padx=(5 if column else 0, 0))
+            tk.Label(cell, text=caption, bg=BG_PANEL, fg=TEXT_MUTED, font=("Segoe UI", 9)).pack(anchor=tk.W)
+            value = tk.Label(cell, text="—", bg=BG_PANEL, fg=color, font=("Segoe UI", 12, "bold"))
+            value.pack(anchor=tk.W)
+            self.quick_stats[caption] = value
 
         connection = tk.Frame(content, bg=BG_PANEL, highlightbackground=BORDER_COLOR, highlightthickness=1)
         connection.pack(fill=tk.X, pady=(0, 10), padx=1)
         inner = tk.Frame(connection, bg=BG_PANEL)
         inner.pack(fill=tk.X, padx=14, pady=12)
-        self._quick_label(inner, "1. Connect your account")
+        self._quick_label(inner, "Discord connection")
         self._quick_label(inner, "Only the account and channel are required for a first run.", muted=True)
         self._quick_entry(inner, "token", "Discord account token", "Paste your token here", show="*")
         self._quick_entry(inner, "channel_id", "Roll channel ID", "Paste the Discord channel ID")
@@ -2245,22 +2371,19 @@ class PresetEditor:
         behavior.pack(fill=tk.X, pady=(0, 10), padx=1)
         inner = tk.Frame(behavior, bg=BG_PANEL)
         inner.pack(fill=tk.X, padx=14, pady=12)
-        self._quick_label(inner, "2. Choose what the bot should do")
-        self._quick_label(inner, "Recommended options are enabled for new profiles. External-player actions stay opt-in.", muted=True)
         self._quick_combo(
             inner,
             "roll_command",
             "Roll pool",
             ("wa", "ha", "ma", "wx", "hx", "mx", "wg", "hg", "mg"),
-            "wa is the recommended default. Choose the pool you normally use in Mudae.",
+            "",
         )
         self.quick_goal_vars["roll"] = self._quick_check(
-            inner, "rolling", "Roll automatically", "Send the configured Mudae roll command on schedule.")
+            inner, "rolling", "Roll automatically", "Kakera on your own automated rolls is collected automatically.")
         self.quick_goal_vars["claim"] = self._quick_check(
-            inner, "reactive_snipe_on_own_rolls", "Claim matching characters", "Claim wishlist and value-based matches from your own rolls, including free green claim buttons.")
+            inner, "reactive_snipe_on_own_rolls", "Claim matching characters", "Use your wishlist and Kakera rules on your own rolls.")
         self.quick_goal_vars["slash"] = self._quick_check(
-            inner, "use_slash_rolls", "Use slash commands for rolls and $tu (+10% Kakera)", "Recommended. Turn off to send rolls and $tu as $ text commands. Text commands are used automatically if slash commands are unavailable.")
-        self._quick_label(inner, "Kakera on your own automated rolls is collected automatically.", muted=True)
+            inner, "use_slash_rolls", "Use slash commands for rolls and $tu (+10% Kakera)", "Falls back to text commands when unavailable.")
         self.quick_goal_vars["kakera"] = self._quick_check(
             inner, "kakera_reaction_snipe_mode", "Collect Kakera from other players", "Optional. Click Kakera on other players' rolls in monitored channels.")
         self.quick_goal_vars["snipe"] = self._quick_check(
@@ -2279,18 +2402,16 @@ class PresetEditor:
         targets.pack(fill=tk.X, pady=(0, 10), padx=1)
         inner = tk.Frame(targets, bg=BG_PANEL)
         inner.pack(fill=tk.X, padx=14, pady=12)
-        self._quick_label(inner, "3. Define your targets")
-        self._quick_label(inner, "These are optional. Mudae's own wish indicator is also recognized automatically.", muted=True)
+        self._quick_entry(inner, "min_kakera", "Minimum Kakera value", "100")
         self._quick_list(inner, "wishlist", "Additional character targets", "Characters to prioritize in addition to your Mudae wishlist.")
         self._quick_list(inner, "series_wishlist", "Series targets", "Series to prioritize; external rolls are included only when the external-claim option is enabled.")
         self._quick_list(inner, "avoid_list", "Never claim", "Characters to exclude from automated claiming.")
-        self._quick_entry(inner, "min_kakera", "Minimum Kakera value (recommended: 100)", "100")
 
         review = tk.Frame(content, bg=BG_INPUT, highlightbackground=ACCENT, highlightthickness=1)
         review.pack(fill=tk.X, pady=(0, 12), padx=1)
         review_inner = tk.Frame(review, bg=BG_INPUT)
         review_inner.pack(fill=tk.X, padx=14, pady=12)
-        self._quick_label(review_inner, "4. Review and start")
+        self._quick_label(review_inner, "Preset review")
         self._quick_label(review_inner, "Check the summary below, save the profile, then start the bot.", muted=True)
         summary = tk.Label(
             review_inner,
@@ -2303,12 +2424,36 @@ class PresetEditor:
             wraplength=620,
         )
         summary.pack(fill=tk.X, pady=(8, 0))
+        self._wrap_to_width(summary)
+
+        self.quick_pages = {"Rolls & claims": behavior, "Wishlist": targets, "Connection": connection, "Review": review}
+        self.page_buttons = {}
+        for name in self.quick_pages:
+            button = self.create_flat_button(
+                self.quick_nav, name, lambda page=name: self._show_quick_page(page),
+                BG_DARK, TEXT_MUTED, BG_INPUT, font=("Segoe UI", 10, "bold"),
+            )
+            button.config(padx=6, pady=7)
+            button.pack(side=tk.LEFT, fill=tk.X, expand=True)
+            self.page_buttons[name] = button
+        self._show_quick_page("Connection")
 
         for widget in self.quick_widgets.values():
             if isinstance(widget, tk.Variable):
                 widget.trace_add("write", lambda *_args: self.update_quick_summary())
             else:
                 widget.bind("<KeyRelease>", lambda _event: self.update_quick_summary(), add="+")
+
+    def _show_quick_page(self, page):
+        for name, panel in self.quick_pages.items():
+            button = self.page_buttons[name]
+            if name == page:
+                panel.pack(fill=tk.X, pady=(0, 10), padx=1)
+                self.set_flat_button_colors(button, BG_INPUT, ACCENT, BG_INPUT)
+            else:
+                panel.pack_forget()
+                self.set_flat_button_colors(button, BG_DARK, TEXT_MUTED, BG_PANEL)
+        self.quick_canvas.yview_moveto(0)
 
     def apply_recommended_quick_defaults(self):
         """Restore mainstream behavior without touching identity or target lists."""
@@ -2347,6 +2492,8 @@ class PresetEditor:
             self.select_preset(self.current_preset)
         self.editor_mode = mode
         if mode == "quick":
+            self.shortcuts.pack_forget()
+            self.quick_nav.pack(fill=tk.X, pady=(0, 10), before=self.footer_frame)
             self.advanced_search_frame.pack_forget()
             self.advanced_scroll_area.pack_forget()
             self.quick_view.pack(fill=tk.BOTH, expand=True, before=self.footer_frame)
@@ -2354,6 +2501,8 @@ class PresetEditor:
             self.set_flat_button_colors(self.advanced_mode_btn, BG_PANEL, TEXT_MAIN, BG_INPUT)
             self.update_quick_summary()
         else:
+            self.quick_nav.pack_forget()
+            self.shortcuts.pack(fill=tk.X, pady=(0, 10), before=self.footer_frame)
             self.quick_view.pack_forget()
             self.advanced_search_frame.pack(fill=tk.X, pady=(0, 10), before=self.footer_frame)
             self.advanced_scroll_area.pack(fill=tk.BOTH, expand=True, before=self.footer_frame)
@@ -2377,6 +2526,8 @@ class PresetEditor:
 
     def update_quick_summary(self, *_args):
         if not self.current_preset or not self.quick_widgets:
+            for value in self.quick_stats.values():
+                value.config(text="—")
             self.quick_summary_var.set("Select a profile to begin.")
             return
         channel = self._quick_value("channel_id") or "not set"
@@ -2401,6 +2552,10 @@ class PresetEditor:
         series = self._quick_value("series_wishlist")
         target_count = len([item for item in wishlist.split(",") if item.strip()])
         series_count = len([item for item in series.split(",") if item.strip()])
+        self.quick_stats["Roll pool"].config(text=f"{command_prefix}{roll_command}" if self._quick_value("rolling") else "Off")
+        self.quick_stats["Min. Kakera"].config(text=min_kakera)
+        self.quick_stats["Characters"].config(text=target_count)
+        self.quick_stats["Series"].config(text=series_count)
         token_ready = bool(self._quick_token_values())
         channel_ready = channel.isdigit() and int(channel) > 0
         try:
@@ -2647,9 +2802,6 @@ class PresetEditor:
         for widget in frame.winfo_children():
             widget.destroy()
         self.widgets = {}
-
-        self.title_label = tk.Label(frame, text="Select a config to start", font=("Segoe UI", 16, "bold"), bg=BG_DARK, fg=TEXT_MAIN)
-        self.title_label.pack(anchor=tk.W, pady=(0, 20))
 
         # --- Connection ---
         core_frame = CollapsibleLabelFrame(frame, text="Connection (Essential Setup)", start_open=True)
@@ -3231,35 +3383,39 @@ class PresetEditor:
         sched_entry.bind("<Key>", lambda e: self.mark_dirty())
 
         # --- Action Buttons ---
+        for column, (name, card) in enumerate((
+            ("Rolls", roll_frame), ("Claims", claim_frame), ("Wishlist", list_frame),
+            ("Kakera", kakera_react_frame), ("Snipe", char_snipe_frame), ("$us", us_frame),
+        )):
+            self.shortcuts.columnconfigure(column, weight=1, uniform="section")
+            button = self.create_flat_button(
+                self.shortcuts, name, lambda target=card: self._jump_to_section(target),
+                bg_color=BG_PANEL, fg_color=ACCENT, hover_bg=BG_INPUT, font=("Segoe UI", 9, "bold")
+            )
+            button.config(padx=2, pady=6)
+            button.grid(row=0, column=column, sticky="ew", padx=(0 if not column else 4, 0))
+
         self.btn_frame = tk.Frame(self.footer_frame, bg=BG_DARK)
-        self.btn_frame.pack(fill=tk.X, padx=10)
+        self.btn_frame.pack(fill=tk.X)
 
         self.create_flat_button(
-            self.btn_frame, "💾 Save Changes", self.save_active_preset,
-            bg_color=COLOR_SUCCESS, fg_color=BG_DARK, hover_bg="#b5e8b0"
-        ).pack(side=tk.LEFT, padx=(0, 10))
+            self.btn_frame, "Save changes", self.save_active_preset,
+            bg_color=BG_INPUT, fg_color=TEXT_MAIN, hover_bg=BORDER_COLOR
+        ).pack(side=tk.RIGHT)
 
         self.create_flat_button(
             self.btn_frame, "▶ Save & Start Bot", self.run_bot,
-            bg_color=ACCENT, fg_color=BG_DARK, hover_bg=ACCENT_ALT
-        ).pack(side=tk.LEFT, padx=(0, 10))
+            bg_color=ACCENT, fg_color=BG_DARK, hover_bg="#97f5df"
+        ).pack(side=tk.RIGHT, padx=8)
 
         self.create_flat_button(
-            self.btn_frame, "⏹ Stop Bot", self.stop_bot,
-            bg_color=BG_PANEL, fg_color=TEXT_MAIN, hover_bg=BG_INPUT
-        ).pack(side=tk.LEFT, padx=(0, 10))
+            self.btn_frame, "Stop", self.stop_bot,
+            bg_color=BG_PANEL, fg_color=COLOR_DANGER, hover_bg=BG_INPUT
+        ).pack(side=tk.RIGHT)
 
         self.run_status_label = tk.Label(self.btn_frame, text="Not running", bg=BG_DARK, fg=TEXT_MUTED, font=("Segoe UI", 9))
         self.run_status_label.pack(side=tk.LEFT, padx=(0, 10))
 
-        self.create_flat_button(
-            self.btn_frame, "🗑 Delete Config", self.delete_preset,
-            bg_color=COLOR_DANGER, fg_color=BG_DARK, hover_bg="#eba0ac"
-        ).pack(side=tk.RIGHT)
-        self.create_flat_button(
-            self.btn_frame, "Apply to All", self.apply_current_to_all_presets,
-            bg_color=BG_PANEL, fg_color=TEXT_MAIN, hover_bg=BG_INPUT
-        ).pack(side=tk.RIGHT, padx=(0, 10))
 
     def apply_current_to_all_presets(self):
         """Copy the current preset settings to every preset without copying secrets."""
@@ -3317,8 +3473,9 @@ class PresetEditor:
         lbl.pack(anchor=tk.W)
 
         if description:
-            lbl_desc = tk.Label(container, text=description, bg=container.cget("bg"), fg=TEXT_MUTED, font=("Segoe UI", 9), justify=tk.LEFT, wraplength=600)
-            lbl_desc.pack(anchor=tk.W)
+            lbl_desc = tk.Label(container, text=description, bg=container.cget("bg"), fg=TEXT_MUTED, font=("Segoe UI", 9), justify=tk.LEFT, anchor=tk.W, wraplength=600)
+            lbl_desc.pack(anchor=tk.W, fill=tk.X)
+            self._wrap_to_width(lbl_desc)
 
         entry_row = tk.Frame(container, bg=container.cget("bg"))
         entry_row.pack(fill=tk.X)
@@ -3383,8 +3540,9 @@ class PresetEditor:
         lbl.pack(anchor=tk.W)
 
         if description:
-            lbl_desc = tk.Label(container, text=description, bg=container.cget("bg"), fg=TEXT_MUTED, font=("Segoe UI", 9), justify=tk.LEFT, wraplength=600)
-            lbl_desc.pack(anchor=tk.W)
+            lbl_desc = tk.Label(container, text=description, bg=container.cget("bg"), fg=TEXT_MUTED, font=("Segoe UI", 9), justify=tk.LEFT, anchor=tk.W, wraplength=600)
+            lbl_desc.pack(anchor=tk.W, fill=tk.X)
+            self._wrap_to_width(lbl_desc)
 
         entry = tk.Entry(
             container,
@@ -3443,8 +3601,9 @@ class PresetEditor:
         var.trace_add("write", lambda *_: self.mark_dirty())
 
         if description:
-            lbl_desc = tk.Label(container, text=description, bg=container.cget("bg"), fg=TEXT_MUTED, font=("Segoe UI", 9), justify=tk.LEFT, wraplength=600)
-            lbl_desc.pack(anchor=tk.W, padx=20)
+            lbl_desc = tk.Label(container, text=description, bg=container.cget("bg"), fg=TEXT_MUTED, font=("Segoe UI", 9), justify=tk.LEFT, anchor=tk.W, wraplength=600)
+            lbl_desc.pack(anchor=tk.W, padx=20, fill=tk.X)
+            self._wrap_to_width(lbl_desc)
 
         self._register_settings_widget(parent, container, label + " " + (description or ""), key)
 
@@ -3517,8 +3676,9 @@ class PresetEditor:
         lbl.pack(anchor=tk.W)
 
         if description:
-            lbl_desc = tk.Label(container, text=description, bg=container.cget("bg"), fg=TEXT_MUTED, font=("Segoe UI", 9), justify=tk.LEFT, wraplength=600)
-            lbl_desc.pack(anchor=tk.W)
+            lbl_desc = tk.Label(container, text=description, bg=container.cget("bg"), fg=TEXT_MUTED, font=("Segoe UI", 9), justify=tk.LEFT, anchor=tk.W, wraplength=600)
+            lbl_desc.pack(anchor=tk.W, fill=tk.X)
+            self._wrap_to_width(lbl_desc)
 
         entry = ChipListWidget(
             container,
@@ -3698,6 +3858,9 @@ class PresetEditor:
         self.loading_preset = True
         try:
             self._select_preset_impl(preset_name)
+            if self.empty_library.winfo_manager():
+                self.empty_library.pack_forget()
+                self.settings_container.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
         finally:
             self.loading_preset = False
             self.is_dirty = False
@@ -3708,13 +3871,16 @@ class PresetEditor:
         if preset_name not in self.presets:
             return
 
+        changed_profile = self.current_preset != preset_name
         self.current_preset = preset_name
         data = self.presets[preset_name]
         self._fast_setup_draft = None
         self._perk10_now_round_draft = None
 
         # Update title
-        self.title_label.config(text=f"Editing: {preset_name}")
+        self.title_label.config(text=preset_name)
+        if changed_profile:
+            self._show_quick_page("Rolls & claims" if data.get("channel_id") else "Connection")
         process = self.bot_processes.get(preset_name)
         if process and process.poll() is None:
             self.run_status_label.configure(text=f"Running: {preset_name}", fg=COLOR_SUCCESS)
@@ -3943,7 +4109,7 @@ class PresetEditor:
                 "Check the bot log for application results.",
             )
         self.is_dirty = False
-        self.title_label.config(text=f"Editing: {self.current_preset}")
+        self.title_label.config(text=f"{self.current_preset}")
         self._manage_autostart(self.current_preset, data.get("autostart", False))
         was_loading = self.loading_preset
         self.loading_preset = True
@@ -4405,6 +4571,8 @@ class PresetEditor:
         clean_data = copy.deepcopy(preset_data)
         clean_data["token"] = ""
         clean_data.pop("tokens", None)
+        clean_data.pop("additional_tokens", None)
+        clean_data.pop("webhook_url", None)
 
         json_str = json.dumps(clean_data, indent=4, ensure_ascii=False)
 
@@ -4439,18 +4607,28 @@ class PresetEditor:
             self.is_dirty = False
             self.refresh_preset_list()
             self.title_label.config(text="Select a preset")
+            self.update_quick_summary()
+            self.run_status_label.config(text="Not running", fg=TEXT_MUTED)
 
             # Clear form or select first preset
             if self.presets:
                 self.select_preset(list(self.presets.keys())[0])
+            else:
+                self._show_empty_library()
 
-    def run_bot(self):
+    def run_bot(self, saved=False):
         """Run the bot with the current preset."""
         if not self.current_preset:
             messagebox.showwarning("Warning", "No preset selected.")
             return
 
-        if not self.save_active_preset(show_success=False, require_runtime=True):
+        if saved:
+            data = self.presets[self.current_preset]
+            tokens = self.secret_store.get_tokens(self.current_preset, data.get("tokens") or data.get("token", ""))
+            errors = validate_preset(data, resolved_token=tokens, require_runtime=True)
+            if errors:
+                raise ValueError("\n".join(errors))
+        elif not self.save_active_preset(show_success=False, require_runtime=True):
             return
 
         existing = self.bot_processes.get(self.current_preset)
@@ -4481,28 +4659,29 @@ class PresetEditor:
                 )
                 for name in running_preset_names
             )
+            player_env = dict(os.environ, MUDAREMOTE_PLAYER_DB=os.path.join(get_base_path(), "player.sqlite3"))
             if is_frozen:
                 # In frozen (.exe) mode, sys.executable IS the .exe itself.
                 # We relaunch the same .exe with --preset to run in headless bot mode.
                 if sys.platform == "win32":
                     process = subprocess.Popen(
                         [sys.executable, "--preset", self.current_preset, "--stagger-index", str(stagger_index)],
-                        creationflags=subprocess.CREATE_NEW_CONSOLE
+                        creationflags=subprocess.CREATE_NEW_CONSOLE, env=player_env
                     )
                 else:
                     process = subprocess.Popen(
-                        [sys.executable, "--preset", self.current_preset, "--stagger-index", str(stagger_index)]
+                        [sys.executable, "--preset", self.current_preset, "--stagger-index", str(stagger_index)], env=player_env
                     )
             else:
                 # In script (.py) mode, launch python with the bot script
                 if sys.platform == "win32":
                     process = subprocess.Popen(
                         [sys.executable, BOT_SCRIPT, "--preset", self.current_preset, "--stagger-index", str(stagger_index)],
-                        creationflags=subprocess.CREATE_NEW_CONSOLE
+                        creationflags=subprocess.CREATE_NEW_CONSOLE, env=player_env
                     )
                 else:
                     process = subprocess.Popen(
-                        [sys.executable, BOT_SCRIPT, "--preset", self.current_preset, "--stagger-index", str(stagger_index)]
+                        [sys.executable, BOT_SCRIPT, "--preset", self.current_preset, "--stagger-index", str(stagger_index)], env=player_env
                     )
 
             self.bot_processes[self.current_preset] = process
@@ -4822,8 +5001,19 @@ def launch_gui(extensions=None, check_updates=True):
         print(f"[MudaRemote] Update check failed: {e}")
 
     app = PresetEditor(root, extensions=extensions)
-    root.deiconify()
-    root.mainloop()
+    try:
+        from mudae_core.player_ui import launch
+        cleanup = launch(app, get_base_path())
+        if not cleanup:
+            raise RuntimeError("Install pywebview and rebuild the dashboard.")
+    except Exception as error:
+        messagebox.showerror("MudaRemote", f"Could not open dashboard. {error}", parent=root)
+        app.on_close()
+        return
+    try:
+        root.mainloop()
+    finally:
+        cleanup()
 
 
 def run_headless(preset_names, start_index=0):
@@ -4936,6 +5126,8 @@ def main():
 
 
 if __name__ == "__main__":
+    import multiprocessing
+    multiprocessing.freeze_support()
     try:
         main()
     except Exception as e:

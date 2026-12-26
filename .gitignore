@@ -51,3 +51,5 @@ android/*.jks
 # Packaging / session artifacts
 *.egg-info/
 pi-session-*.html
+/desktop/node_modules/
+/player.sqlite3*
