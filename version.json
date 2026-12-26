@@ -3,7 +3,7 @@
   "changelog": "**🆕 MudaRemote v5.3.20**\n\n### 🐛 Bug Fixes\n- **Choose Version Works Again:** The button did nothing in the new window. It now opens the version list.\n- **Questions Stay in Front:** Confirmation messages and file pickers now open above the MudaRemote window.\n\nRestart the bot after updating.",
   "download_url": "https://raw.githubusercontent.com/misutesu-desu/MudaRemote/v5.3.20/mudae_bot.py",
   "exe_download_url": "https://github.com/misutesu-desu/MudaRemote/releases/download/v5.3.20/MudaRemote.exe",
-  "exe_sha256": "pending-github-actions",
+  "exe_sha256": "58baaf6b6459626e15f575155d95b7de6e27d7b46ea47aaa50ca164c88e2aec7",
   "source_files": [
     {
       "path": "mudae_bot.py",
