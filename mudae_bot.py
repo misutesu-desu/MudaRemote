@@ -1330,6 +1330,14 @@ def apply_runtime_preset(preset_name, preset_data):
 
 
 def run_bot(preset_name, preset_data, log_function=print_log):
+    from mudae_core.player_stats import Recorder
+    stats = Recorder(preset_data.get("_source_preset_name", preset_name), preset_name)
+
+    async def publish_remaining():
+        while not client.is_closed():
+            if getattr(client, "last_tu_snapshot_complete", False) and client.is_ready():
+                stats.send("remaining", "", getattr(client, "rolls_left", None))
+            await asyncio.sleep(2)
     # Shadow the module logger only in this invocation's closures. Desktop still
     # uses BotLogger's console/file/webhook behavior; concurrent accounts cannot
     # change one another's logging policy.
@@ -3689,6 +3697,8 @@ def run_bot(preset_name, preset_data, log_function=print_log):
             return
 
         client._has_initialized = True
+        if stats.path:
+            client._player_monitor = asyncio.create_task(publish_remaining())
         client.is_processing_cycle = False
         client._immediate_check_event = asyncio.Event()
         client._runtime_state_event = asyncio.Event()
@@ -7083,6 +7093,7 @@ def run_bot(preset_name, preset_data, log_function=print_log):
                     mark_status_dirty(client, {"rolls"}, reason="roll-send-blocked")
                     break
                 client._rolls_sent += 1
+                stats.send("sent", time.time_ns(), 1)
                 remaining_batch_rolls = max(0, remaining_batch_rolls - 1)
                 client._active_normal_batch_remaining = remaining_batch_rolls
                 if client.current_roll_cycle_id == logical_roll_cycle_id:
@@ -7451,6 +7462,8 @@ def run_bot(preset_name, preset_data, log_function=print_log):
             if result is not None:
                 m_k = re.search(REGEX_PATTERNS["KAKERA_EARNED"], result)
                 earned = int(m_k.group(1)) if m_k else None
+                if earned:
+                    stats.send("divorce", time.time_ns(), earned)
                 BotLogger.log(f"Auto-Divorce: Divorced {char_name}" + (f" (+{earned} kakera)" if earned else ""), preset_name, "KAKERA")
                 return True
             BotLogger.log(f"Auto-Divorce: Could not confirm the divorce of {char_name}.", preset_name, "WARN")
@@ -7514,6 +7527,7 @@ def run_bot(preset_name, preset_data, log_function=print_log):
         is_snipe_action = pending["is_snipe_action"]
         lbl = "Snipe Verification" if is_snipe_action else "Claim Verification"
         BotLogger.log(f"{lbl}: SUCCESS! We got {char_name}. ({verification_source})", preset_name, "CLAIM")
+        stats.send("claims", pending.get("message_id") or time.time_ns(), 1)
 
         now = datetime.datetime.now(timezone.utc)
         if consumes_claim:
@@ -9340,6 +9354,8 @@ def run_bot(preset_name, preset_data, log_function=print_log):
             claim_identities(getattr(message, 'guild', None)),
         )
         if kakera_result is not None:
+            if kakera_result.amount and kakera_result.amount > 0:
+                stats.send("kakera", message.id, kakera_result.amount)
             resolve_kakera_result_waiters(kakera_result.emoji_name, kakera_result.amount)
             confirmed_cost = confirm_kakera_power_click(kakera_result.emoji_name)
             if confirmed_cost is not None:
@@ -9424,6 +9440,11 @@ def run_bot(preset_name, preset_data, log_function=print_log):
 
         character_roll_origin = None
         if message.embeds and is_character_embed(message.embeds[0]):
+            card = message.embeds[0]
+            picture_url = getattr(getattr(card, "image", None), "url", None)
+            character_name = getattr(getattr(card, "author", None), "name", None)
+            if picture_url and character_name:
+                stats.send("picture", character_name, str(picture_url))
             if message.id in client._classified_mk_roll_messages:
                 BotLogger.log(
                     f"Roll context duplicate ignored: mk-self message={message.id}.",
@@ -10055,6 +10076,7 @@ def run_bot(preset_name, preset_data, log_function=print_log):
         if "set_wakeup_fd" not in str(e):
             BotLogger.log(f"Crash: {e}\n{traceback.format_exc()}", preset_name, "ERROR")
     finally:
+        stats.close()
         with _active_clients_lock:
             if client in _active_clients: _active_clients.remove(client)
             _mobile_client_close_futures.pop(id(client), None)
