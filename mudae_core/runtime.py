@@ -6,7 +6,7 @@ from dataclasses import dataclass, field
 import random
 import time
 
-from .spheres import SPHERE_GAME_KINDS, any_sphere_game_enabled
+from .spheres import SPHERE_GAME_KINDS, any_sphere_game_enabled, sphere_game_ready_uses
 from .status import (
     STATUS_FIELDS,
     PendingStatusRequest,
@@ -2116,7 +2116,7 @@ def is_tu_still_required(client, proceed_to_rolls: bool = True, is_maintenance_f
                 )
                 sphere_retry = any(
                     bool(getattr(client, f"auto_{kind}_enabled", False))
-                    and int(getattr(client, "sphere_game_counts", {}).get(kind, 0) or 0) > 0
+                    and sphere_game_ready_uses(client, kind) > 0
                     and time.monotonic() >= float(getattr(client, "_sphere_game_retry_after", {}).get(kind, 0.0) or 0.0)
                     for kind in SPHERE_GAME_KINDS
                 )

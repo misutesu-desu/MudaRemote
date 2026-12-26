@@ -301,6 +301,27 @@ def parse_claim_denied_cooldown(content):
     return hours * 60 + minutes
 
 
+_NO_SAVED_ROLLS_RE = re.compile(
+    r"\byou (?:don.?t|do not) have (?P<how>enough|any) (?:rolls stacked|stacked rolls)", re.IGNORECASE)
+_ROLLS_STACKED_RE = re.compile(r"rolls stacked:?\W*(?P<amount>\d[\d.,]*)", re.IGNORECASE)
+
+
+def saved_rolls_refusal(content):
+    """``"enough"`` or ``"any"`` when Mudae says a ``$us`` asked for more than is stacked, else ``None``."""
+    match = _NO_SAVED_ROLLS_RE.search(str(content or ""))
+    return match.group("how").lower() if match else None
+
+
+def parse_saved_rolls_left(content):
+    """Whole saved rolls in a ``$lk`` card («Rolls stacked: **1,661.7** ($us)» is 1661), else ``None``."""
+    match = _ROLLS_STACKED_RE.search(str(content or ""))
+    if not match:
+        return None
+    # Thousands come in groups of three; one or two digits at the end are a fraction.
+    whole = re.sub(r"[.,]\d{1,2}$", "", match.group("amount").rstrip(".,"))
+    return int(re.sub(r"\D", "", whole))
+
+
 def looks_like_tu_status_snapshot(content) -> bool:
     """Distinguish a multi-section ``$tu`` snapshot from a claim rejection."""
     text = str(content or "")

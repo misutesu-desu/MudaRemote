@@ -13,6 +13,8 @@ BOARD_CELLS = BOARD_SIZE * BOARD_SIZE
 UNKNOWN_SPHERE = "spU"
 RED_SPHERE = "sp"
 SPHERE_GAME_KINDS = ("oh", "oc", "oq", "ot")
+SPHERE_GAME_MAX_USES = 25  # so many uses stack up and go into one command
+SPHERE_GAME_SAFE_USES = 10  # what every Mudae takes at once
 
 
 def any_sphere_game_enabled(client) -> bool:
@@ -128,6 +130,15 @@ class SphereGameStatus:
 
     def available_for(self, game: str) -> int:
         return self.count_for(game) + self.stored_for(game)
+
+
+def sphere_game_ready_uses(client, kind) -> int:
+    """Uses of one game to play now: all of them, or 0 while its stack is below the player's number."""
+    available = int((getattr(client, "sphere_game_counts", None) or {}).get(kind, 0) or 0)
+    if getattr(client, f"{kind}_wait_enabled", False):
+        if available < int(getattr(client, f"{kind}_wait_count", SPHERE_GAME_MAX_USES) or 1):
+            return 0
+    return available
 
 
 def parse_sphere_game_status(text: str) -> Optional[SphereGameStatus]:
