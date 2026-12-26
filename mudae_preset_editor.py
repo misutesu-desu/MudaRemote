@@ -202,6 +202,70 @@ class CollapsibleLabelFrame(ttk.Frame):
             self.toggle_lbl.config(text="▼   " + self.text)
             self.is_open = True
 
+def _windows_clipboard(text=None):
+    """Put text on the Windows clipboard, or return what is on it when called without text."""
+    import ctypes
+    from ctypes import wintypes
+    user32 = ctypes.WinDLL("user32", use_last_error=True)
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    user32.OpenClipboard.argtypes = [wintypes.HWND]
+    user32.GetClipboardData.argtypes = [wintypes.UINT]
+    user32.GetClipboardData.restype = wintypes.HANDLE
+    user32.SetClipboardData.argtypes = [wintypes.UINT, wintypes.HANDLE]
+    user32.SetClipboardData.restype = wintypes.HANDLE
+    kernel32.GlobalAlloc.argtypes = [wintypes.UINT, ctypes.c_size_t]
+    kernel32.GlobalAlloc.restype = wintypes.HGLOBAL
+    kernel32.GlobalLock.argtypes = kernel32.GlobalUnlock.argtypes = [wintypes.HGLOBAL]
+    kernel32.GlobalFree.argtypes = [wintypes.HGLOBAL]
+    kernel32.GlobalLock.restype = wintypes.LPVOID
+    unicode_text, movable = 13, 0x0002
+
+    for _attempt in range(20):  # another program may hold it for a moment
+        if user32.OpenClipboard(None):
+            break
+        time.sleep(0.05)
+    else:
+        raise OSError("another program is using the clipboard")
+    try:
+        if text is None:
+            handle = user32.GetClipboardData(unicode_text)
+            address = kernel32.GlobalLock(handle) if handle else None
+            if not address:
+                return None
+            try:
+                return ctypes.wstring_at(address)
+            finally:
+                kernel32.GlobalUnlock(handle)
+        data = text.encode("utf-16-le") + b"\0\0"
+        handle = kernel32.GlobalAlloc(movable, len(data))
+        address = kernel32.GlobalLock(handle) if handle else None
+        if not address:
+            raise OSError("not enough memory for the clipboard")
+        ctypes.memmove(address, data, len(data))
+        kernel32.GlobalUnlock(handle)
+        if not user32.EmptyClipboard() or not user32.SetClipboardData(unicode_text, handle):
+            kernel32.GlobalFree(handle)
+            raise OSError("Windows refused the text")
+    finally:
+        user32.CloseClipboard()
+
+
+def copy_to_clipboard(root, text):
+    """Copy text so that it can be pasted right away, and raise OSError when it did not get there.
+
+    Tk only promises the text and hands it over when another program pastes. While the
+    editor is busy, or once it is closed, there is nothing to paste."""
+    if sys.platform == "win32":
+        text = text.replace("\r\n", "\n").replace("\n", "\r\n")
+        _windows_clipboard(text)
+        if _windows_clipboard() != text:
+            raise OSError("another program cleared the clipboard")
+        return
+    root.clipboard_clear()
+    root.clipboard_append(text)
+    root.update()
+
+
 class ChipListWidget(tk.Frame):
     """An interactive chip/tag list editor widget that transforms comma-separated text into tag chips."""
     def __init__(self, parent, bg_input, text_main, border_color, accent, bg_panel, text_muted, state_callback=None, *args, split_dollars=False, **kwargs):
@@ -4345,9 +4409,7 @@ class PresetEditor:
         json_str = json.dumps(clean_data, indent=4, ensure_ascii=False)
 
         try:
-            self.root.clipboard_clear()
-            self.root.clipboard_append(json_str)
-            self.root.update()
+            copy_to_clipboard(self.root, json_str)
             messagebox.showinfo("Success", "Preset copied to clipboard without token!")
         except Exception as e:
             messagebox.showerror("Error", f"Failed to copy preset to clipboard:\n{e}")
