@@ -28,6 +28,9 @@ from .spheres import (
     quest_reward_sphere,
     sphere_click_recovery_decision,
     SPHERE_GAME_KINDS,
+    SPHERE_GAME_MAX_USES,
+    SPHERE_GAME_SAFE_USES,
+    sphere_game_ready_uses,
     UNKNOWN_SPHERE,
 )
 
@@ -96,6 +99,8 @@ class SphereRuntime:
         self._resolve_channel = resolve_channel
         self._wake_status = wake_status
         self._ambiguous_error = ambiguous_error
+        self._max_uses = SPHERE_GAME_MAX_USES  # uses put into one command
+        self._waiting_said = {}
 
     def sphere_game_belongs_to_self(self, message):
         interaction = (
@@ -425,7 +430,7 @@ class SphereRuntime:
         channel = await self._resolve_channel(channel)
         if channel is None:
             return False
-        uses = max(1, min(10, int(uses or 1)))
+        uses = max(1, min(self._max_uses, int(uses or 1)))
         if kind == "oh" and self._client.oh_use_individually:
             uses = 1
         if self._client._sphere_game_lock is None:
@@ -450,6 +455,10 @@ class SphereRuntime:
                     game_message = await asyncio.wait_for(asyncio.shield(response_future), timeout=8.0)
                 except asyncio.TimeoutError:
                     game_message = await self.find_recent_sphere_game(channel, kind, started_at)
+                if game_message is None and uses > SPHERE_GAME_SAFE_USES:
+                    # Perhaps this server's Mudae does not take so many at once.
+                    self._max_uses = SPHERE_GAME_SAFE_USES
+                    self._log(f"${kind} {uses}: no board; from now on at most {SPHERE_GAME_SAFE_USES} at once.", "WARN")
                 if game_message is None:
                     self._log(f"${kind}: Game board did not arrive; retrying later.", "WARN")
                     return False
@@ -467,9 +476,18 @@ class SphereRuntime:
                 if not response_future.done():
                     response_future.cancel()
 
+    def _say_waiting(self, kind, ready):
+        """One line whenever the stack of a waiting game changes."""
+        stacked = 0 if ready else int(self._client.sphere_game_counts.get(kind, 0) or 0)
+        if stacked and self._waiting_said.get(kind) != stacked:
+            self._log(f"{kind.upper()}: {stacked} stacked; plays at {getattr(self._client, f'{kind}_wait_count')}.", "INFO")
+        self._waiting_said[kind] = stacked
+
     def _playable_uses(self, status, kind):
         # With Daily Uses Only the stored uses stay in the inventory for the user.
-        if getattr(self._client, "sphere_games_daily_only", False):
+        # A game that waits for a full stack is played from that stack.
+        if (getattr(self._client, "sphere_games_daily_only", False)
+                and not getattr(self._client, f"{kind}_wait_enabled", False)):
             return status.count_for(kind)
         return status.available_for(kind)
 
@@ -507,11 +525,14 @@ class SphereRuntime:
         try:
             enabled_games = tuple(
                 (kind, getattr(self._client, f"auto_{kind}_enabled", False),
-                 self._client.sphere_game_counts.get(kind, 0))
+                 sphere_game_ready_uses(self._client, kind))
                 for kind in SPHERE_GAME_KINDS
             )
             for kind, enabled, available in enabled_games:
-                if not enabled or available <= 0:
+                if not enabled:
+                    continue
+                self._say_waiting(kind, available)
+                if available <= 0:
                     continue
                 now_monotonic = time.monotonic()
                 if now_monotonic < self._client._sphere_game_retry_after.get(kind, 0.0):
@@ -520,7 +541,7 @@ class SphereRuntime:
                 batch_sizes = (
                     [1] * available
                     if kind == "oh" and self._client.oh_use_individually
-                    else split_command_batches(available, 10)
+                    else split_command_batches(available, self._max_uses)
                 )
                 if kind == "oh" and self._client.oh_use_individually and available > 1:
                     self._log(
@@ -555,7 +576,7 @@ class SphereRuntime:
         if round_finished and late_status is not None and any(
             kind not in touched
             and getattr(self._client, f"auto_{kind}_enabled", False)
-            and self._client.sphere_game_counts.get(kind, 0) > 0
+            and sphere_game_ready_uses(self._client, kind) > 0
             for kind in SPHERE_GAME_KINDS
         ):
             await self.run_available_sphere_games(channel)

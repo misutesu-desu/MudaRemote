@@ -599,6 +599,14 @@ DEFAULTS = {
     "auto_oc_enabled": False,
     "auto_oq_enabled": False,
     "auto_ot_enabled": False,
+    "oh_wait_enabled": False,
+    "oh_wait_count": 25,
+    "oc_wait_enabled": False,
+    "oc_wait_count": 25,
+    "oq_wait_enabled": False,
+    "oq_wait_count": 25,
+    "ot_wait_enabled": False,
+    "ot_wait_count": 25,
     "sphere_games_daily_only": False,
     "auto_perk10": False,
     "perk10_min_spheres": 2000,
@@ -622,6 +630,7 @@ DEFAULTS = {
     "avoid_list": [],
     "auto_us_enabled": False,
     "auto_us_limit": 0,
+    "us_batch_size": 100,
     "auto_us_stop_on_claim": True,
     "bulk_us_enabled": False,
     "auto_mk_enabled": True,
@@ -737,7 +746,7 @@ BOOL_SETTINGS = [
     ("rt_in_command_channel", "Send $rt in the Command Channel (Instead of the channel the character was sniped in)", False),
     ("auto_us_enabled", "Automatically Use Saved Rolls ($us)", False),
     ("auto_us_stop_on_claim", "Save Rolls While Claim Is Unavailable (Do not use $us without a claim)", True),
-    ("bulk_us_enabled", "Bulk US Mode (Pull all saved rolls at once instead of in batches of 20)", False),
+    ("bulk_us_enabled", "Bulk US Mode (Pull all saved rolls at once instead of one $us at a time)", False),
     ("auto_rolls_enabled", "Automatically Use Daily Rolls ($rolls)", False),
     ("auto_rolls_only_claim_hour", "Only Use Daily Rolls in Claim Hour (Only use $rolls during the hour claim resets)", False),
     ("auto_rolls_in_key_mode", "Use Daily Rolls for Keys (Use $rolls even when you can't claim)", False),
@@ -768,6 +777,10 @@ BOOL_SETTINGS = [
     ("oc_collect_after_red", "$oc: Keep Collecting Rewards After Finding Red", True),
     ("auto_oq_enabled", "Auto $oq (Automatically play Sphere Quest when available)", False),
     ("auto_ot_enabled", "Auto $ot (Automatically play Sphere Trace when available)", False),
+    ("oh_wait_enabled", "$oh: Wait Until Enough Uses Are Stacked", False),
+    ("oc_wait_enabled", "$oc: Wait Until Enough Uses Are Stacked", False),
+    ("oq_wait_enabled", "$oq: Wait Until Enough Uses Are Stacked", False),
+    ("ot_wait_enabled", "$ot: Wait Until Enough Uses Are Stacked", False),
     ("sphere_games_daily_only", "Sphere Games: Daily Uses Only (Leave stored $oh/$oc/$oq/$ot uses for you to play)", False),
     ("wish_starwish_kakera_only", "Wish/Starwish Only (Either wish or starwish)", False),
 ]
@@ -788,6 +801,11 @@ NUMERIC_SETTINGS = [
     ("claim_interval", "Claim Timer (Minutes until you get a new claim right)", 180, int),
     ("roll_interval", "Roll Timer (Minutes until your rolls refresh)", 60, int),
     ("auto_us_limit", "Maximum Saved Rolls to Use per Hour", 0, int),
+    ("us_batch_size", "Saved Rolls per $us Command (1-100)", 100, int),
+    ("oh_wait_count", "$oh: Play When This Many Are Stacked (1-25)", 25, int),
+    ("oc_wait_count", "$oc: Play When This Many Are Stacked (1-25)", 25, int),
+    ("oq_wait_count", "$oq: Play When This Many Are Stacked (1-25)", 25, int),
+    ("ot_wait_count", "$ot: Play When This Many Are Stacked (1-25)", 25, int),
     ("auto_rolls_limit", "Maximum times to use daily rolls (0 = unlimited)", 0, int),
     ("panic_roll_minutes", "Panic Roll Start (Minutes before claim reset)", 5, int),
     ("auto_divorce_max_kakera", "Auto-Divorce Kakera Threshold (Divorce if value <= this)", 50, int),
@@ -2681,9 +2699,10 @@ class PresetEditor:
         us_enabled_var = self.add_checkbox(us_frame.content, "auto_us_enabled", "Automatically Use Saved Rolls ($us)")
         us_sub = self.create_subframe(us_frame.content, us_enabled_var, "auto_us_enabled")
 
-        self.add_checkbox(us_sub, "bulk_us_enabled", "Bulk US Mode (Pull all rolls at once instead of in batches of 20)")
+        self.add_checkbox(us_sub, "bulk_us_enabled", "Bulk US Mode (Pull all rolls at once instead of one $us at a time)")
         self.add_checkbox(us_sub, "auto_us_stop_on_claim", "Save Rolls While Claim Is Unavailable (Do not use $us without a claim)")
         self.add_number_field(us_sub, "auto_us_limit", "Maximum Saved Rolls to Use per Hour", 0)
+        self.add_number_field(us_sub, "us_batch_size", "Saved Rolls per $us Command (1-100)", 100)
         self.add_checkbox(us_frame.content, "auto_mk_enabled", "Automatically Use Extra Kakera Rolls ($mk)")
         self.add_checkbox(us_frame.content, "auto_mk_full_power_only", "Use $mk Only at Full Power")
         self.add_checkbox(us_frame.content, "mk_bypass_power_check", "Force $mk Rolls (Use $mk even when power is too low for normal kakera)")
@@ -3030,16 +3049,36 @@ class PresetEditor:
 
         self.add_checkbox(power_frame.content, "auto_dk_enabled", "Auto $dk (Use $dk when power runs low)")
         self.add_checkbox(power_frame.content, "auto_p_enabled", "Auto $p (Automatically claim pokemon when available)")
-        self.add_checkbox(power_frame.content, "auto_oh_enabled", "Auto $oh (Automatically play Sphere Harvest when available)")
+        oh_box = tk.Frame(power_frame.content, bg=self._get_parent_bg(power_frame.content))
+        oh_box.pack(fill=tk.X)
+        self.add_checkbox(oh_box, "auto_oh_enabled", "Auto $oh (Automatically play Sphere Harvest when available)")
         self.add_checkbox(
-            power_frame.content,
+            oh_box,
             "oh_use_individually",
             "$oh: Play Every Available Use Separately",
-            description="Enabled: sends one $oh per stock. Disabled: combines up to 10 uses into one multiplier board.",
+            description="Enabled: sends one $oh per stock. Disabled: combines up to 25 uses into one multiplier board.",
         )
-        self.add_checkbox(power_frame.content, "auto_oc_enabled", "Auto $oc (Automatically solve Sphere Chest when available)")
-        self.add_checkbox(power_frame.content, "auto_oq_enabled", "Auto $oq (Automatically play Sphere Quest when available)")
-        self.add_checkbox(power_frame.content, "auto_ot_enabled", "Auto $ot (Automatically play Sphere Trace when available)")
+        oh_wait_var = self.add_checkbox(oh_box, "oh_wait_enabled", "$oh: Wait Until Enough Uses Are Stacked")
+        oh_wait_sub = self.create_subframe(oh_box, oh_wait_var, "oh_wait_enabled")
+        self.add_number_field(oh_wait_sub, "oh_wait_count", "$oh: Play When This Many Are Stacked (1-25)", 25)
+        oc_box = tk.Frame(power_frame.content, bg=self._get_parent_bg(power_frame.content))
+        oc_box.pack(fill=tk.X)
+        self.add_checkbox(oc_box, "auto_oc_enabled", "Auto $oc (Automatically solve Sphere Chest when available)")
+        oc_wait_var = self.add_checkbox(oc_box, "oc_wait_enabled", "$oc: Wait Until Enough Uses Are Stacked")
+        oc_wait_sub = self.create_subframe(oc_box, oc_wait_var, "oc_wait_enabled")
+        self.add_number_field(oc_wait_sub, "oc_wait_count", "$oc: Play When This Many Are Stacked (1-25)", 25)
+        oq_box = tk.Frame(power_frame.content, bg=self._get_parent_bg(power_frame.content))
+        oq_box.pack(fill=tk.X)
+        self.add_checkbox(oq_box, "auto_oq_enabled", "Auto $oq (Automatically play Sphere Quest when available)")
+        oq_wait_var = self.add_checkbox(oq_box, "oq_wait_enabled", "$oq: Wait Until Enough Uses Are Stacked")
+        oq_wait_sub = self.create_subframe(oq_box, oq_wait_var, "oq_wait_enabled")
+        self.add_number_field(oq_wait_sub, "oq_wait_count", "$oq: Play When This Many Are Stacked (1-25)", 25)
+        ot_box = tk.Frame(power_frame.content, bg=self._get_parent_bg(power_frame.content))
+        ot_box.pack(fill=tk.X)
+        self.add_checkbox(ot_box, "auto_ot_enabled", "Auto $ot (Automatically play Sphere Trace when available)")
+        ot_wait_var = self.add_checkbox(ot_box, "ot_wait_enabled", "$ot: Wait Until Enough Uses Are Stacked")
+        ot_wait_sub = self.create_subframe(ot_box, ot_wait_var, "ot_wait_enabled")
+        self.add_number_field(ot_wait_sub, "ot_wait_count", "$ot: Play When This Many Are Stacked (1-25)", 25)
         self.add_checkbox(power_frame.content, "sphere_games_daily_only", "Sphere Games: Daily Uses Only (Leave stored $oh/$oc/$oq/$ot uses for you to play)")
         perk10_frame = CollapsibleLabelFrame(power_frame.content, text="Perk 10 upgrade", start_open=False)
         perk10_frame.pack(fill=tk.X, pady=(5, 10))
@@ -3630,7 +3669,7 @@ class PresetEditor:
                     "snipe_delay", "series_snipe_delay", "kakera_snipe_threshold",
                     "kakera_reaction_snipe_delay", "humanization_window_minutes",
                     "humanization_inactivity_seconds", "reactive_snipe_delay",
-                    "claim_interval", "roll_interval", "server_reset_minute", "auto_us_limit",
+                    "claim_interval", "roll_interval", "server_reset_minute", "auto_us_limit", "us_batch_size", "oh_wait_count", "oc_wait_count", "oq_wait_count", "ot_wait_count",
                     "auto_rolls_limit", "panic_roll_minutes", "max_dk_power", "auto_dk_min_power",
                     "main_account_id", "webhook_url", "dk_schedule_time", "auto_divorce_max_kakera", "rt_min_kakera", "rt_valuable_roll_min_kakera", "snipe_chat_delay_min", "snipe_chat_delay_max",
                     "max_claim_rank", "max_like_rank", "hybrid_panic_instant_claim_min_kakera",
@@ -3671,7 +3710,7 @@ class PresetEditor:
                     "autostart", "debug_mode", "auto_mk_enabled", "auto_mk_full_power_only", "lurker_mode", "lurker_final_round_only",
                     "auto_rt_enabled", "auto_rt_after_claim", "rt_valuable_roll_enabled", "mk_only", "auto_dk_enabled",
                     "enable_snipe_chat_reactions", "enable_kakera_snipe_chat_reactions", "op_perk_5_only", "farm_character_enabled", "farm_forcedivorce_before_roll", "farm_forcedivorce_after_claim", "farm_forcedivorce_after_other_claim",
-                    "auto_divorce_enabled", "auto_divorce_protect_wishes", "mk_bypass_power_check", "auto_p_enabled", "auto_oh_enabled", "oh_use_individually", "hourly_tu_refresh", "auto_oc_enabled", "oc_collect_after_red", "auto_oq_enabled", "auto_ot_enabled", "sphere_games_daily_only",
+                    "auto_divorce_enabled", "auto_divorce_protect_wishes", "mk_bypass_power_check", "auto_p_enabled", "auto_oh_enabled", "oh_use_individually", "hourly_tu_refresh", "auto_oc_enabled", "oc_collect_after_red", "auto_oq_enabled", "auto_ot_enabled", "oh_wait_enabled", "oc_wait_enabled", "oq_wait_enabled", "ot_wait_enabled", "sphere_games_daily_only",
                     "enable_hybrid_panic_claim", "immediate_kakera_click", "collect_purple_kakera", "wish_starwish_kakera_only"]:
             if key in self.widgets:
                 var = self.widgets[key]
@@ -3925,7 +3964,7 @@ class PresetEditor:
                     "snipe_delay", "series_snipe_delay", "kakera_snipe_threshold",
                     "kakera_reaction_snipe_delay", "humanization_window_minutes",
                     "humanization_inactivity_seconds", "reactive_snipe_delay",
-                    "claim_interval", "roll_interval", "auto_us_limit",
+                    "claim_interval", "roll_interval", "auto_us_limit", "us_batch_size", "oh_wait_count", "oc_wait_count", "oq_wait_count", "ot_wait_count",
                     "auto_rolls_limit", "panic_roll_minutes", "max_dk_power", "auto_dk_min_power",
                     "auto_divorce_max_kakera", "rt_min_kakera", "rt_valuable_roll_min_kakera", "snipe_chat_delay_min", "snipe_chat_delay_max", "max_claim_rank", "max_like_rank",
                     "hybrid_panic_instant_claim_min_kakera", "hybrid_panic_instant_claim_max_rank",
@@ -3946,7 +3985,7 @@ class PresetEditor:
                         # Determine type
                         if key in ["min_kakera", "start_delay", "kakera_snipe_threshold",
                                    "humanization_window_minutes", "humanization_inactivity_seconds",
-                                   "claim_interval", "roll_interval", "auto_us_limit",
+                                   "claim_interval", "roll_interval", "auto_us_limit", "us_batch_size", "oh_wait_count", "oc_wait_count", "oq_wait_count", "ot_wait_count",
                                    "auto_rolls_limit", "panic_roll_minutes", "max_dk_power", "auto_dk_min_power",
                                    "auto_divorce_max_kakera", "rt_min_kakera", "rt_valuable_roll_min_kakera", "max_claim_rank", "max_like_rank",
                                    "hybrid_panic_instant_claim_min_kakera", "hybrid_panic_instant_claim_max_rank",
@@ -4018,7 +4057,7 @@ class PresetEditor:
                     "autostart", "debug_mode", "auto_mk_enabled", "auto_mk_full_power_only", "lurker_mode", "lurker_final_round_only",
                     "auto_rt_enabled", "auto_rt_after_claim", "rt_valuable_roll_enabled", "mk_only", "auto_dk_enabled",
                     "enable_snipe_chat_reactions", "enable_kakera_snipe_chat_reactions", "op_perk_5_only", "farm_character_enabled", "farm_forcedivorce_before_roll", "farm_forcedivorce_after_claim", "farm_forcedivorce_after_other_claim",
-                    "auto_divorce_enabled", "auto_divorce_protect_wishes", "mk_bypass_power_check", "auto_p_enabled", "auto_oh_enabled", "oh_use_individually", "hourly_tu_refresh", "auto_oc_enabled", "oc_collect_after_red", "auto_oq_enabled", "auto_ot_enabled", "sphere_games_daily_only",
+                    "auto_divorce_enabled", "auto_divorce_protect_wishes", "mk_bypass_power_check", "auto_p_enabled", "auto_oh_enabled", "oh_use_individually", "hourly_tu_refresh", "auto_oc_enabled", "oc_collect_after_red", "auto_oq_enabled", "auto_ot_enabled", "oh_wait_enabled", "oc_wait_enabled", "oq_wait_enabled", "ot_wait_enabled", "sphere_games_daily_only",
                     "enable_hybrid_panic_claim", "immediate_kakera_click", "collect_purple_kakera", "wish_starwish_kakera_only"]:
             if key in self.widgets:
                 data[key] = self.widgets[key].get()
