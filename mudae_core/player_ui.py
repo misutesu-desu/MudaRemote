@@ -270,8 +270,12 @@ class Dashboard:
         return self._state()
 
 
-def launch(editor, directory=None):
-    """Keep both GUI event loops on their own main threads."""
+def launch(editor, directory=None, fallback=None):
+    """Keep both GUI event loops on their own main threads.
+
+    ``fallback`` runs when the window closes before it could show anything, for
+    example on a computer without the WebView2 runtime.
+    """
     if not BUNDLE.exists():
         return False
     from importlib.util import find_spec
@@ -308,6 +312,10 @@ def launch(editor, directory=None):
             pipe.close()
             root.protocol("WM_DELETE_WINDOW", editor.on_close)
             dashboard.db.close()
+            if not ready and fallback:
+                print("[MudaRemote] The new interface could not start; opening the old window.")
+                fallback()
+                return
             if not ready or process.exitcode:
                 from tkinter import messagebox
                 messagebox.showerror("MudaRemote", "Dashboard closed unexpectedly.", parent=root)

@@ -5001,19 +5001,22 @@ def launch_gui(extensions=None, check_updates=True):
         print(f"[MudaRemote] Update check failed: {e}")
 
     app = PresetEditor(root, extensions=extensions)
+    cleanup = None
     try:
         from mudae_core.player_ui import launch
-        cleanup = launch(app, get_base_path())
+        cleanup = launch(app, get_base_path(), fallback=root.deiconify)
         if not cleanup:
-            raise RuntimeError("Install pywebview and rebuild the dashboard.")
+            print("[MudaRemote] The new interface needs pywebview: pip install -r requirements.txt")
     except Exception as error:
-        messagebox.showerror("MudaRemote", f"Could not open dashboard. {error}", parent=root)
-        app.on_close()
-        return
+        print(f"[MudaRemote] Could not open the new interface: {error}")
+    if not cleanup:
+        # An update brings new files but no new packages, so this must keep working.
+        root.deiconify()
     try:
         root.mainloop()
     finally:
-        cleanup()
+        if cleanup:
+            cleanup()
 
 
 def run_headless(preset_names, start_index=0):
