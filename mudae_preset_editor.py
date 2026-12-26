@@ -1011,14 +1011,21 @@ class VersionSelectorDialog:
         self.dialog.geometry("450x460")
         self.dialog.configure(bg=BG_DARK)
         self.dialog.resizable(False, False)
-        self.dialog.transient(parent)
-        self.dialog.grab_set()
-
         self.dialog.update_idletasks()
-        pw = parent.winfo_width()
-        ph = parent.winfo_height()
-        px = parent.winfo_rootx()
-        py = parent.winfo_rooty()
+        if parent.winfo_viewable():
+            self.dialog.transient(parent)
+            pw = parent.winfo_width()
+            ph = parent.winfo_height()
+            px = parent.winfo_rootx()
+            py = parent.winfo_rooty()
+        else:
+            # The dashboard keeps the editor window hidden, and Tk hides the
+            # transient windows of a hidden parent together with it.
+            self.dialog.attributes("-topmost", True)
+            pw = parent.winfo_screenwidth()
+            ph = parent.winfo_screenheight()
+            px = py = 0
+        self.dialog.grab_set()
         self.dialog.geometry(f"+{px + max(0, (pw - 450) // 2)}+{py + max(0, (ph - 460) // 2)}")
 
         header = tk.Frame(self.dialog, bg=BG_DARK)
