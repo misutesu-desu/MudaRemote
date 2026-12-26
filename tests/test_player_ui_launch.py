@@ -54,11 +54,13 @@ class LaunchTests(unittest.TestCase):
     def test_a_window_that_never_loads_hands_over_to_the_old_one(self):
         editor, fallback = self._window_that_closes(ready=False)
         fallback.assert_called_once_with()
+        editor.root.attributes.assert_called_with("-topmost", False)
         editor.on_close.assert_not_called()
 
     def test_closing_a_loaded_window_closes_the_program(self):
         editor, fallback = self._window_that_closes(ready=True)
         fallback.assert_not_called()
+        editor.root.attributes.assert_called_once_with("-topmost", True)
         editor.on_close.assert_called_once_with()
 
     def test_updates_deliver_the_interface(self):

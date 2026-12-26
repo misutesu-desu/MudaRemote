@@ -314,6 +314,7 @@ def launch(editor, directory=None, fallback=None):
             dashboard.db.close()
             if not ready and fallback:
                 print("[MudaRemote] The new interface could not start; opening the old window.")
+                root.attributes("-topmost", False)
                 fallback()
                 return
             if not ready or process.exitcode:
@@ -322,6 +323,9 @@ def launch(editor, directory=None, fallback=None):
             editor.on_close()
 
     root.protocol("WM_DELETE_WINDOW", root.withdraw)
+    # Questions and file pickers belong to this hidden window. They inherit its
+    # place in the stack, so they would open behind the dashboard otherwise.
+    root.attributes("-topmost", True)
     root.after(40, poll)
     def cleanup():
         dashboard.db.close()
