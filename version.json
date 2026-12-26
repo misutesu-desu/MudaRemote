@@ -3,7 +3,7 @@
   "changelog": "**🆕 MudaRemote v5.3.19**\n\n### ✨ New Features\n- **Completely New Interface:** The desktop app has a new look, with your accounts, wishlist, settings and daily totals on their own pages.\n- **Easier Settings:** Settings are sorted into clear categories, search looks through all of them, and options you don't need stay hidden until you turn on what they belong to.\n- **Bigger `$us`:** The bot can now use up to 100 saved rolls with one `$us`.\n- **Bigger Sphere Stacks:** `$oh`, `$oc`, `$oq` and `$ot` can use up to 25 at once, and the bot can wait until enough are stacked.\n\n### 🐛 Bug Fixes\n- **Sleep Schedule From Android Works:** A preset with sleep times set on the phone no longer refuses to start.\n- **Share Preset Copies Properly:** The app now checks that your preset is on the clipboard before it says it was copied.\n\nRunning from Python? Run `pip install -r requirements.txt` once to get the new interface. Until then the old window opens.\n\nRestart the bot after updating.",
   "download_url": "https://raw.githubusercontent.com/misutesu-desu/MudaRemote/v5.3.19/mudae_bot.py",
   "exe_download_url": "https://github.com/misutesu-desu/MudaRemote/releases/download/v5.3.19/MudaRemote.exe",
-  "exe_sha256": "pending-github-actions",
+  "exe_sha256": "11c937fc92a4c5e4499df984f7cba36128db41a798046709a15c22f41ae0c04e",
   "source_files": [
     {
       "path": "mudae_bot.py",
