@@ -136,6 +136,32 @@ class UpdaterTests(unittest.TestCase):
             with open(presets_path, "rb") as handle:
                 self.assertEqual(handle.read(), b'{"Saved": {"rolling": true}}\n')
 
+    def test_update_cannot_overwrite_a_preset_of_its_own_file(self):
+        files = {
+            "bot": b"VALUE = 'new'\n",
+            "editor": b"VALUE = 'new'\n",
+            "core": b"VALUE = 'new'\n",
+            "presets": b"{}\n",
+        }
+        manifest = {
+            "version": "5.0.0",
+            "source_files": [
+                _entry("mudae_bot.py", "bot", files["bot"]),
+                _entry("mudae_preset_editor.py", "editor", files["editor"]),
+                _entry("mudae_core/__init__.py", "core", files["core"]),
+                _entry("Presets/Main.json", "presets", files["presets"]),
+            ],
+        }
+        with tempfile.TemporaryDirectory() as directory:
+            os.mkdir(os.path.join(directory, "presets"))
+            presets_path = os.path.join(directory, "presets", "Main.json")
+            with open(presets_path, "wb") as handle:
+                handle.write(b'{"Saved": {"rolling": true}}\n')
+            with self.assertRaises(UpdateError):
+                apply_update(_Session(files), manifest, "4.0.0", directory)
+            with open(presets_path, "rb") as handle:
+                self.assertEqual(handle.read(), b'{"Saved": {"rolling": true}}\n')
+
     def test_source_update_commits_version_metadata(self):
         files = {
             "file-{}".format(index): b"# module content\n"

@@ -226,8 +226,8 @@ def _bootstrap_modular_core():
             relative_path = os.path.normpath(str(entry["path"]).replace("/", os.sep))
             if os.path.isabs(relative_path) or os.pardir in relative_path.split(os.sep):
                 raise RuntimeError("Unsafe source path in update manifest.")
-            if relative_path.replace("\\", "/").casefold() == "presets.json":
-                raise RuntimeError("Bootstrap manifest may not replace presets.json.")
+            if relative_path.replace("\\", "/").casefold().startswith(("presets.json", "presets/")):
+                raise RuntimeError("Bootstrap manifest may not replace saved presets.")
             content_response = requests.get(entry["url"], timeout=30)
             content_response.raise_for_status()
             content = content_response.content
@@ -294,9 +294,10 @@ try:
         PendingStatusRequest, coalesce_status_request, is_tu_still_required,
     )
     from mudae_core.bot_config import configure_client, apply_live_config
+    from mudae_core.preset_files import PresetFiles
     from mudae_core.preset_reload import LivePresetReload, clean_preset, validate_live_preset
     from mudae_core.running_bots import Presence
-    from mudae_core.config import atomic_write_json, load_json, seconds_until_window_end, validate_preset
+    from mudae_core.config import seconds_until_window_end, validate_preset
     from mudae_core.loot import LootAutomation
     from mudae_core.roll_mode import adaptive_slash_ledger
     from mudae_core.account_state import AccountStateStore, default_state_path
@@ -334,9 +335,10 @@ except (ModuleNotFoundError, ImportError) as core_error:
         PendingStatusRequest, coalesce_status_request, is_tu_still_required,
     )
     from mudae_core.bot_config import configure_client, apply_live_config
+    from mudae_core.preset_files import PresetFiles
     from mudae_core.preset_reload import LivePresetReload, clean_preset, validate_live_preset
     from mudae_core.running_bots import Presence
-    from mudae_core.config import atomic_write_json, load_json, seconds_until_window_end, validate_preset
+    from mudae_core.config import seconds_until_window_end, validate_preset
     from mudae_core.roll_mode import adaptive_slash_ledger
     from mudae_core.loot import LootAutomation
     from mudae_core.account_state import AccountStateStore, default_state_path
@@ -1130,20 +1132,16 @@ def check_for_updates(confirm_update=None, channel=None, target_version=None, pr
         _emit_update_progress(progress, "error", str(e))
         return "failed"
 presets = {}
-presets_path = os.path.join(get_base_path(), "presets.json")
+preset_files = PresetFiles(get_base_path())
 
 
 def load_desktop_presets():
     """Initialize legacy CLI state only when the desktop entry point runs."""
     global presets
-    if not os.path.exists(presets_path):
-        try:
-            atomic_write_json(presets_path, {})
-            print_system_log(f"Created missing {presets_path}", "INFO")
-        except Exception as e:
-            print_system_log(f"Error creating {presets_path}: {e}", "ERROR")
     try:
-        loaded = load_json(presets_path, {})
+        loaded = preset_files.load()
+        for problem in preset_files.problems:
+            print_system_log(f"Preset skipped, it could not be read: {problem}", "ERROR")
         store = SecretStore(get_base_path())
         for name, data in loaded.items():
             data["tokens"] = store.get_tokens(name, data.get("tokens") or data.get("token", ""))
@@ -1152,7 +1150,7 @@ def load_desktop_presets():
         presets.clear()
         presets.update(loaded)
     except Exception as e:
-        print_system_log(f"Failed to load {presets_path}: {e}", "ERROR")
+        print_system_log(f"Failed to load the presets in {preset_files.folder}: {e}", "ERROR")
         sys.exit(1)
 
 TARGET_BOT_ID = 432610292342587392
@@ -1455,8 +1453,9 @@ def run_bot(preset_name, preset_data, log_function=print_log):
     client._preset_reload = LivePresetReload(
         client, preset_data, apply_saved_settings,
         lambda message, level: BotLogger.log(message, preset_name, level),
-        path=None if preset_data.get("_live_preset_push_only") else presets_path,
         name=preset_data.get("_source_preset_name", preset_name),
+        read=None if preset_data.get("_live_preset_push_only") else (
+            lambda: preset_files.read(preset_data.get("_source_preset_name", preset_name))),
         observer=preset_data.get("_preset_outcome_observer"),
     )
 

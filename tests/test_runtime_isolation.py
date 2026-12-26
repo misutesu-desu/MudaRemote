@@ -65,12 +65,12 @@ import tempfile
 app_dir = os.path.join(tempfile.gettempdir(), "mudae-headless-missing-app-dir-{}".format(os.getpid()))
 assert not os.path.exists(app_dir)
 mudae_bot.get_base_path = lambda: app_dir
-mudae_bot.presets_path = os.path.join(app_dir, "presets.json")
+mudae_bot.preset_files = mudae_bot.PresetFiles(app_dir)
 
 def denied(*args, **kwargs):
     raise PermissionError("simulated read/write denial")
 
-with patch.object(mudae_bot, "atomic_write_json", side_effect=denied) as writes, \
+with patch("mudae_core.preset_files.atomic_write_json", side_effect=denied) as writes, \
      patch.object(mudae_bot.SecretStore, "get_tokens", side_effect=denied) as reads, \
      patch.object(builtins, "open", side_effect=denied):
     import mudae_core.bot_runtime
@@ -181,7 +181,7 @@ with patch.object(mudae_bot, "atomic_write_json", side_effect=denied) as writes,
     def test_runtime_exception_and_reload_observer_secrets_never_reach_sinks(self):
         with tempfile.TemporaryDirectory() as app_dir:
             with patch.object(mudae_bot, "get_base_path", return_value=app_dir), \
-                 patch.object(mudae_bot, "atomic_write_json", side_effect=PermissionError), \
+                 patch("mudae_core.preset_files.atomic_write_json", side_effect=PermissionError), \
                  patch.object(mudae_bot.SecretStore, "get_tokens", side_effect=PermissionError):
                 self._run_real_runtime_setup("q7")
             self.assertEqual(os.listdir(app_dir), [])

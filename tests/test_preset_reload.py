@@ -6,6 +6,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
+from mudae_core.preset_files import PresetFiles
 from mudae_core.preset_reload import LivePresetReload, validate_live_preset
 from mudae_core.runtime import prepare_active_presets
 
@@ -30,9 +31,10 @@ class PresetReloadTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_saved_file_applies_once_and_invalid_save_preserves_state(self):
         with tempfile.TemporaryDirectory() as directory:
-            path = Path(directory) / "presets.json"
-            reload = self.make_reload(path=path, name="profile")
-            path.write_text(json.dumps({"profile": {**BASE, "wishlist": ["Rem"]}}))
+            path = Path(directory) / "presets" / "profile.json"
+            path.parent.mkdir()
+            reload = self.make_reload(read=lambda: PresetFiles(directory).read("profile"), name="profile")
+            path.write_text(json.dumps({**BASE, "wishlist": ["Rem"]}))
             await reload.poll_once()
             await reload.poll_once()
             self.apply.assert_called_once()
@@ -40,10 +42,10 @@ class PresetReloadTests(unittest.IsolatedAsyncioTestCase):
             path.write_text("{")
             await reload.poll_once()
             self.apply.assert_called_once()
-            path.write_text(json.dumps({"profile": {**BASE, "roll_speed": -1}}))
+            path.write_text(json.dumps({**BASE, "roll_speed": -1}))
             await reload.poll_once()
             self.apply.assert_called_once()
-            path.write_text(json.dumps({"profile": {**BASE, "wishlist": ["Asuna"]}}))
+            path.write_text(json.dumps({**BASE, "wishlist": ["Asuna"]}))
             await reload.poll_once()
             self.assertEqual(self.apply.call_count, 2)
 
@@ -133,10 +135,11 @@ class PresetReloadTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_missing_deleted_or_other_profile_never_replaces_live_settings(self):
         with tempfile.TemporaryDirectory() as directory:
-            path = Path(directory) / "presets.json"
-            reload = self.make_reload(path=path, name="profile")
+            path = Path(directory) / "presets" / "profile.json"
+            path.parent.mkdir()
+            reload = self.make_reload(read=lambda: PresetFiles(directory).read("profile"), name="profile")
             await reload.poll_once()
-            path.write_text(json.dumps({"another": {**BASE, "wishlist": ["Rem"]}}))
+            path.with_name("another.json").write_text(json.dumps({**BASE, "wishlist": ["Rem"]}))
             await reload.poll_once()
             self.apply.assert_not_called()
 
@@ -159,7 +162,7 @@ class ProductionReloadTests(unittest.IsolatedAsyncioTestCase):
         mudae_bot._mobile_runtime_stop_event.clear()
         with mock.patch.object(mudae_bot.commands, "Bot", return_value=client):
             mudae_bot.run_bot("profile #2", {**BASE, "token": "dummy", "_source_preset_name": "profile"})
-        client._preset_reload.path = None
+        client._preset_reload.read = None
         client._live_preset_ready = True
         client._mobile_owned_loop = asyncio.get_running_loop()
         return client

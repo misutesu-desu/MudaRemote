@@ -42,6 +42,7 @@ def emit_update_progress(progress, phase, message):
 # and read-idle limits, including redirected GitHub release downloads.
 UPDATE_DOWNLOAD_TIMEOUT = (5.0, 20.0)
 PROTECTED_UPDATE_PATHS = {"presets.json", "settings.json"}
+PROTECTED_UPDATE_FOLDER = "presets/"
 REQUIRED_SOURCE_PATHS = {
     "mudae_bot.py", "mudae_preset_editor.py", "mudae_core/__init__.py",
     "mudae_core/claiming.py", "mudae_core/config.py", "mudae_core/coordinator.py",
@@ -229,7 +230,8 @@ def _stage_source_manifest(session, manifest, stage_dir, progress=None):
         relative_path = _validate_relative_path(entry.get("path", ""))
         if not relative_path:
             raise UpdateError("The source_files manifest contains an empty path.")
-        if relative_path.replace("\\", "/").casefold() in PROTECTED_UPDATE_PATHS:
+        update_path = relative_path.replace("\\", "/").casefold()
+        if update_path in PROTECTED_UPDATE_PATHS or update_path.startswith(PROTECTED_UPDATE_FOLDER):
             raise UpdateError("The update manifest may not replace user configuration files.")
         canonical_key = relative_path.casefold() if os.name == "nt" else relative_path
         if canonical_key in seen_paths:

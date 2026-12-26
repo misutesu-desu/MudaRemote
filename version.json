@@ -8,12 +8,12 @@
     {
       "path": "mudae_bot.py",
       "url": "https://raw.githubusercontent.com/misutesu-desu/MudaRemote/v5.3.23/mudae_bot.py",
-      "sha256": "f120436a6d31810502299322ec40f64028337d981d8de05b1a1a89475dd1093a"
+      "sha256": "0edb05ec3f108410d147f926473e9c8ed0b094b63f6c54b562a06e512b043fb6"
     },
     {
       "path": "mudae_preset_editor.py",
       "url": "https://raw.githubusercontent.com/misutesu-desu/MudaRemote/v5.3.23/mudae_preset_editor.py",
-      "sha256": "94ef90bd15a4b3a9ef155bdc55e8a96e5e69c3867184dfa9f94f6a97437f9a83"
+      "sha256": "96642149c4a82a434affc7a92b354ff06389d5b9686c057877082322fc3099eb"
     },
     {
       "path": "mudae_core/__init__.py",
@@ -48,7 +48,7 @@
     {
       "path": "mudae_core/secrets.py",
       "url": "https://raw.githubusercontent.com/misutesu-desu/MudaRemote/v5.3.23/mudae_core/secrets.py",
-      "sha256": "45514aa631038a0a3087b14e2ed200a3d236969bd5631db6d863eb0f8e68f502"
+      "sha256": "0e4e2ab0da4684d66e5b42e1e2efc844ac4d59a99511e5aab53164ad71272cd1"
     },
     {
       "path": "mudae_core/status.py",
@@ -73,7 +73,7 @@
     {
       "path": "mudae_core/updater.py",
       "url": "https://raw.githubusercontent.com/misutesu-desu/MudaRemote/v5.3.23/mudae_core/updater.py",
-      "sha256": "62338a7efde2bd08475a71ab59106a2b941063a7cd6d89abe5c177e9f708c6af"
+      "sha256": "2c63fc2b84cb88467c09f1195b99fc447ff9cfdd77feac5ba0ba2aa69ac084ad"
     },
     {
       "path": "mudae_core/versioning.py",
@@ -141,9 +141,14 @@
       "sha256": "7c0bc09929e7c6c00bfb51ae0884b7f8a4d08f0cc3f1dd3930068ba36ef0dae7"
     },
     {
+      "path": "mudae_core/preset_files.py",
+      "url": "https://raw.githubusercontent.com/misutesu-desu/MudaRemote/v5.3.23/mudae_core/preset_files.py",
+      "sha256": "0a08882085e766be44fb828c130f019331981c3dfe6498a2fc5d22b0f864ded6"
+    },
+    {
       "path": "mudae_core/preset_reload.py",
       "url": "https://raw.githubusercontent.com/misutesu-desu/MudaRemote/v5.3.23/mudae_core/preset_reload.py",
-      "sha256": "156154210777cb32106dcabee6be952a4e297c798db9624d45b48ac59875f53b"
+      "sha256": "eef40b5a8725bde0e665081e559bb46a286c938bea583b4f2bb9900a30f2f933"
     },
     {
       "path": "mudae_core/memory_diag.py",
