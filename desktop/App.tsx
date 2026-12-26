@@ -83,7 +83,7 @@ function Portrait({character,save}:{character:string;save:(src:string)=>Promise<
 type Values = Record<string, any>
 type Field = { label:string; section:string; description:string; type:string; default:any; choices?:Record<string,string> }
 type Profile = { name:string; running:boolean; values:Values; webhook:boolean; stats:{live:Values;today:Values;totals:Values} }
-type Panel = {actions?:Record<string,string>; inputs?:Record<string,string|string[]>; message?:string; notice:string; rows:{title:string;detail:string;tag:string}[]}
+type Panel = {actions?:Record<string,string>; inputs?:Record<string,string|string[]>; message?:string; notice:string; busy?:boolean; danger?:string[]; rows:{title:string;detail:string;tag:string;key?:string|number}[]}
 type Data = { updates:Values; profiles:Profile[]; history:{name:string;title:string;time:string}[]; views:string[]; fields:Record<string,Field>; private:string[]; optional:string[]; panels:Record<string,Panel> }
 declare global {interface Window { pywebview:{api:{request:(action:string,payload:Values)=>Promise<{data:Data,error?:string}>}} }}
 
@@ -137,11 +137,14 @@ function App(){
    else window.addEventListener('pywebviewready',init,{once:true})
    return ()=>window.removeEventListener('pywebviewready',init)
  },[])
+ // A service that is still working is asked more often, so a reply shows up as it is written.
+ const working=!!data?.panels[page.slice(1)]?.busy&&page.startsWith('@')
  useEffect(()=>{
    if(!data||busy)return
-   const timer=setInterval(()=>{if(!document.hidden)request(['@Cloud','@Activity'].includes(page)?'refresh':'state',{title:page.slice(1)},true)},page.startsWith("@")?5000:2000)
+   const service=page.startsWith('@')
+   const timer=setInterval(()=>{if(!document.hidden)request(['@Cloud','@Activity'].includes(page)&&!working?'refresh':'state',{title:page.slice(1)},true)},working?700:service?5000:2000)
    return ()=>clearInterval(timer)
- },[!!data,busy,page])
+ },[!!data,busy,page,working])
  useEffect(()=>{
    const guard=(e:BeforeUnloadEvent)=>{if(dirty){e.preventDefault();e.returnValue=''}}
    window.addEventListener('beforeunload',guard)
@@ -230,7 +233,7 @@ function App(){
     <button onClick={()=>run('updates',{command:'check'})}>Check for updates</button>
     <button onClick={()=>run('updates',{command:'versions'})}>Choose version</button></section>:
   panel?<><Service key={title+JSON.stringify(panel.inputs)} panel={panel} disabled={busy||dirty} invoke={payload=>run('extension',{title,...payload})}/><input className="mb-4 w-full" placeholder={'Search '+title} value={query} onChange={e=>search(e.target.value)}/>
-   <section>{panel.rows.filter(r=>match(r.title+' '+r.detail)).map((r,i)=><div className="row" key={i}><Icon name={title}/><b>{r.title}</b><p>{r.detail}</p><small className="ml-auto">{r.tag}</small></div>)}
+   <section>{panel.rows.filter(r=>match(r.title+' '+r.detail)).map((r,i)=><div className="row" key={r.key??i}><Icon name={title}/><b>{r.title}</b><p>{r.detail}</p><small className="ml-auto">{r.tag}</small></div>)}
     {!panel.rows.some(r=>match(r.title+' '+r.detail))&&<p className="p-5">{panel.notice||'No matches.'}</p>}</section></>:
   !current?<section className="welcome"><h2>{dirty?'Preset unavailable':'Your first Mudae preset'}</h2><p>{dirty?'Discard the draft to choose another preset.':'Add a Discord account and roll channel to get started.'}</p>
    {!dirty&&<button className="primary" onClick={()=>startCreate('create')}>Create preset</button>}</section>:<>

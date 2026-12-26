@@ -198,7 +198,7 @@
     {
       "path": "mudae_core/player.json",
       "url": "https://raw.githubusercontent.com/misutesu-desu/MudaRemote/v5.3.19/mudae_core/player.json",
-      "sha256": "1a9504950e3fc80fab67409444a9904a33fd96d5b74b554c0e69fc7728210aef"
+      "sha256": "5ed24fb3c023f59eee259d3c878a77f4cb375793b889ec086599642ef337e7ea"
     },
     {
       "path": "mudae_core/player_stats.py",
