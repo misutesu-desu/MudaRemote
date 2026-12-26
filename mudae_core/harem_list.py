@@ -48,8 +48,8 @@ CLICK_DELAY_SECONDS = (0.9, 1.8)
 RETRY_DELAY_SECONDS = (1.5, 3.0)
 
 _CUSTOM_EMOJI = re.compile(r"<a?:[A-Za-z0-9_~]+:\d+>")
-_PAGE_FOOTER = re.compile(r"(?:page|p[aá]gina|seite)\s*(?P<i>\d+)\s*/\s*(?P<n>\d+)", re.IGNORECASE)
-_MMI_FOOTER = re.compile(r"belongs to\s+(?P<owner>.+?)\s*~~\s*(?P<i>\d+)\s*/\s*(?P<n>\d+)", re.IGNORECASE)
+_PAGE_FOOTER = re.compile(r"(?:page|p[aá]gina|seite)\s*(?P<i>\d[\d,]*)\s*/\s*(?P<n>\d[\d,]*)", re.IGNORECASE)
+_MMI_FOOTER = re.compile(r"belongs to\s+(?P<owner>.+?)\s*~~\s*(?P<i>\d[\d,]*)\s*/\s*(?P<n>\d[\d,]*)", re.IGNORECASE)
 # «Name's harem», «Names' harem» (a name ending in s), and the localized «Harem de/di/von Name».
 _AUTHOR = re.compile(r"^(?P<owner>.+?)(?:'|’)s?\s+harem\b", re.IGNORECASE)
 _AUTHOR_LOCALIZED = re.compile(r"^har[eé]m\s+(?:de|di|da|do|von|van)\s+(?P<owner>.+?)\s*$", re.IGNORECASE)
@@ -138,7 +138,7 @@ def parse_page_footer(text) -> Optional[Tuple[int, int]]:
     match = _PAGE_FOOTER.search(_text(text))
     if not match:
         return None
-    return int(match.group("i")), int(match.group("n"))
+    return parse_amount(match.group("i")), parse_amount(match.group("n"))
 
 
 def parse_mmi_footer(text) -> Optional[Tuple[str, int, int]]:
@@ -146,7 +146,7 @@ def parse_mmi_footer(text) -> Optional[Tuple[str, int, int]]:
     match = _MMI_FOOTER.search(clean_line(text))
     if not match:
         return None
-    return match.group("owner").strip(), int(match.group("i")), int(match.group("n"))
+    return match.group("owner").strip(), parse_amount(match.group("i")), parse_amount(match.group("n"))
 
 
 @dataclass(frozen=True)
@@ -188,6 +188,12 @@ def _parts(message_or_embed):
     }
 
 
+def is_empty_list(lines) -> bool:
+    """«(No results)» in any language: one line, all of it in brackets."""
+    shown = [line for line in lines if has_visible_text(line)]
+    return len(shown) == 1 and re.match(r"^\([^()]*\)$", shown[0]) is not None
+
+
 def parse_harem_page(message, kind) -> Optional[HaremPage]:
     """Parse one list page of ``kind``; None when the message is not that list."""
     parts = _parts(message)
@@ -220,6 +226,9 @@ def parse_harem_page(message, kind) -> Optional[HaremPage]:
         return None
     page, pages = footer if footer is not None else (1, 1)
     lines = [clean_line(line) for line in parts["description"].splitlines()]
+    if pages == 1 and is_empty_list(lines):
+        return HaremPage(kind, owner, page, pages, total_value=0 if kind == LIST_MMRK else None,
+                         message_id=message_id, channel_id=channel_id)
     if kind == LIST_MMRK:
         total = None
         ranked = []
