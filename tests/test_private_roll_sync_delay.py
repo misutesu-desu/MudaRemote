@@ -750,6 +750,23 @@ class PrivateRollSyncDelayTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(client._us_in_flight)
         self.assertEqual(client.us_pulled_this_cycle, 2)
 
+    async def test_a_large_us_that_brought_nothing_lowers_the_next_step(self):
+        for requested, cap in ((100, 20), (20, 100)):
+            with self.subTest(requested=requested):
+                client = _create_test_client(
+                    server_reset_minute=None, last_tu_snapshot_complete=False,
+                    humanization_window_minutes=0,
+                )
+                channel = _attach_status_channel(client)
+                client.tu_query_count = 2
+                client._us_in_flight = True
+                client._us_pending_amount = requested
+                mark_status_dirty(client, {"rolls"}, reason="auto-us-sent")
+                with mock.patch.object(mudae_bot._tu_interval_coordinator, "reserve", return_value=0), \
+                        mock.patch.object(mudae_bot, "pause_interruptible_sleep", new=mock.AsyncMock(return_value=True)):
+                    await client._runtime_check_status(client, channel, "$")
+                self.assertEqual((client._us_in_flight, client._us_batch_cap), (False, cap))
+
     async def test_stale_same_cycle_status_refresh_does_not_delay_roll_again(self):
         client = _create_test_client(
             server_reset_minute=None, last_tu_snapshot_complete=False,

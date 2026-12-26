@@ -6308,7 +6308,7 @@ def run_bot(preset_name, preset_data, log_function=print_log):
             while sent < target:
                 if client.key_limit_hit:
                     break
-                chunk = min(client.us_batch_size, target - sent)
+                chunk = min(client.us_batch_size, client._us_batch_cap, target - sent)
                 command = f"{client.mudae_prefix}us {chunk}"
                 message = await guarded_send(cmd_channel, command)
                 if not message:
@@ -6429,6 +6429,10 @@ def run_bot(preset_name, preset_data, log_function=print_log):
                     client._us_in_flight = False
                     client._us_pending_amount = 0
                 else:
+                    if requested > US_FALLBACK_AMOUNT:
+                        # Fewer may be stacked than one $us asked for, refused in words
+                        # the bot cannot read. Smaller steps still reach those rolls.
+                        client._us_batch_cap = US_FALLBACK_AMOUNT
                     # A $tu response can race the saved-roll command and still
                     # report normal rolls, or the command can be rejected while
                     # those rolls remain.  Either way this request is no longer

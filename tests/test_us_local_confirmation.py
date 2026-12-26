@@ -133,6 +133,13 @@ class UsLocalConfirmationTests(unittest.IsolatedAsyncioTestCase):
                 self.assertTrue(self.bot.us_failed_this_cycle)
                 self.assertEqual((self.bot.rolls_left, self.bot._us_in_flight), (0, False))
 
+    async def test_smaller_steps_after_a_large_us_brought_nothing(self):
+        bot = self.bot
+        bot._us_batch_cap = 20             # set when $tu shows no saved rolls after a $us 100
+        send_auto_us, sent = _send_auto_us(bot, [True, True, True])
+        self.assertTrue(await send_auto_us(60, self.channel))
+        self.assertEqual([c.rsplit(' ', 1)[1] for c in sent], ['20', '20', '20'])
+
     async def test_an_unreadable_lk_falls_back_to_twenty(self):
         send_auto_us, sent, _ = self._answers([(False, 'enough'), (True, None)])
         self.assertTrue(await send_auto_us(100, self.channel))

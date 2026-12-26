@@ -635,6 +635,7 @@ def configure_client(
     client._us_in_flight = False
     client._us_pending_amount = 0
     client._us_retry_after = 0.0
+    client._us_batch_cap = US_BATCH_MAX  # lowered when a large $us brought no rolls
     client._us_refusal_waiter = None     # (channel id, message id, future) of a $us just sent
     client._saved_rolls_waiter = None    # the same for a $lk
     client.us_failed_this_cycle = False
