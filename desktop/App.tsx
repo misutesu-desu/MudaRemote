@@ -1,5 +1,7 @@
 import React, { useEffect, useState } from 'react'
 import { createRoot } from 'react-dom/client'
+import { categories, internal, listPages, needs, splitLabel, type Category } from './settings'
+import { special, wide } from './controls'
 function Service({panel,disabled,invoke}:{panel:Panel,disabled:boolean,invoke:(p:Values)=>Promise<boolean>}){
  const [form,set]=useState<Values>({})
  const inputs=Object.entries(panel.inputs||{})
@@ -89,7 +91,7 @@ const paths:Record<string,string> = {
  Overview:'M3 3h7v9H3z M14 3h7v5h-7z M3 16h7v5H3z M14 12h7v9h-7z',
  Accounts:'M8 21H3v-2a6 6 0 0112 0v2H8 M9 3a4 4 0 100 8 4 4 0 000-8 M16 4a4 4 0 010 7 M18 14q4 1 4 7',
  Wishlist:'M12 2l3 6.5 7 .9-5 5 1.2 7-6.2-3.3-6.2 3.3L7 14.4l-5-5 7-.9z',
- Automation:'M4 6h5m4 0h7M4 12h10m4 0h2M4 18h2m4 0h10M9 4h4v4H9zM14 10h4v4h-4zM6 16h4v4H6z',
+ Settings:'M4 6h5m4 0h7M4 12h10m4 0h2M4 18h2m4 0h10M9 4h4v4H9zM14 10h4v4h-4zM6 16h4v4H6z',
  Activity:'M2 12h5l3-8 4 16 3-8h5',
  Cloud:'M7 18a5 5 0 01-1-10 7 7 0 0113 2 4 4 0 010 8z',
  Play:'M6 4l13 8-13 8z', Stop:'M5 5h14v14H5z', Arrow:'M5 12h14m-6-6 6 6-6 6',
@@ -107,14 +109,16 @@ const strategies:Record<string,Values>={
  Balanced:{rolling:true,reactive_snipe_on_own_rolls:true,snipe_mode:false,kakera_reaction_snipe_mode:false,key_mode:false}
 }
 const quick=['roll_command','rolling','use_slash_rolls','min_kakera','reactive_snipe_on_own_rolls','snipe_mode','kakera_reaction_snipe_mode','key_mode']
-const group=(k:string,f:Field)=> k==='roll_command'?'Rolling': k==='series_wishlist'?'Wishlist and Farming':f.section
+const menu:Category[]=[{title:'Basics',hint:'Pick a play style, then adjust the settings most people change.',groups:[{title:'Essentials',keys:quick}]},...categories]
+// Notes written for the old window's own controls are left out or reworded.
+const note=(f:Field)=>/^(This setting is also|Keep this secret)/.test(f.description||'')?'':(f.description||'').replace('Drag cards from highest to lowest priority.','Highest priority first. Use the arrow to move one up.')
 const format=(v:any)=>typeof v==='boolean'?(v?'On':'Off'):String(v??'—')
 function App(){
  const [data,setData]=useState<Data>(),[page,setPage]=useState('Overview'),[selected,select]=useState('')
  const [draft,edit]=useState<Values>({}),[base,setBase]=useState<Values>({})
- const [query,search]=useState(''),[section,filter]=useState('Quick Setup'),[list,pick]=useState('wishlist')
+ const [query,search]=useState(''),[section,filter]=useState('Basics'),[list,pick]=useState('wishlist')
  const [entry,type]=useState(''),[error,warn]=useState(''),[busy,lock]=useState(false)
- const [strategy,preview]=useState(''),[advanced,expand]=useState(false)
+ const [strategy,preview]=useState(''),[shownNames,showNames]=useState(120)
  const [creating,mode]=useState(''),[target,rename]=useState(''),[revision,bump]=useState(0)
  const dirty=Object.keys(draft).length>0
  const invalidKeys=Object.keys(draft).filter(k=>draft[k]===undefined)
@@ -162,17 +166,38 @@ function App(){
      if(dirty&&!window.confirm('Discard your unsaved settings?'))return
      edit({});select(name)
    }
-   setPage(next);mode('');search('');type('');warn('');preview('')
+   setPage(next);showNames(120);mode('');search('');type('');warn('');preview('')
    document.querySelector('main')?.scrollTo(0,0)
  }
  const running=profiles.filter(p=>p.running).length
- const navigation=['Overview','Accounts','Wishlist','Automation','Activity']
+ const navigation=['Overview','Accounts','Wishlist','Settings','Activity']
  const match=(s:string)=>s.toLowerCase().includes(query.trim().toLowerCase())
  const items:string[]=Array.isArray(get(list))?get(list):[]
- const groups=['All settings',...new Set(Object.entries(fields).map(([k,f])=>group(k,f)))]
- const rows=Object.entries(fields).filter(([key,f])=>query?match(key+' '+f.label+' '+f.description):
-   !advanced?quick.includes(key):section==='All settings'||section===group(key,f))
+ const usable=(key:string)=>!needs[key]||!!get(needs[key])
+ const name=(key:string)=>splitLabel(fields[key].label)[0]
+ const open=menu.find(c=>c.title===section)||menu[0]
+ // While searching, every category is looked through and hidden settings show up too.
+ const sections=query.trim()?categories.map(c=>({...c,groups:c.groups.map(g=>({...g,title:c.title+' · '+g.title,
+   keys:g.keys.filter(k=>match(k+' '+fields[k].label+' '+note(fields[k])+' '+c.title+' '+g.title))})).filter(g=>g.keys.length)})).flatMap(c=>c.groups)
+  :open.groups.map(g=>({...g,keys:g.keys.filter(usable)}))
+ const pending=(c:Category)=>c.groups.flatMap(g=>g.keys).filter(k=>k in draft).length
+ const openSection=(title:string)=>{filter(title);search('');preview('');document.querySelector('main')?.scrollTo(0,0)}
+ function setting(key:string){
+  const f=fields[key], [label,extra]=splitLabel(f.label), text=[extra,note(f)].filter(Boolean).join('. ').replace(/([.!?])\. /g,'$1 ')
+  const list=listPages.includes(key), secret=data!.private.includes(key), override=data!.optional.includes(key)
+  const own=!override||values[key]!=null||invalidKeys.includes(key)
+  return <div className={'row field'+(needs[key]&&!query?' child':'')+(secret||wide.includes(key)||(override&&own)?' tall':'')} key={current!.name+':'+key}>
+   <div className="about"><b>{label}{key in draft&&<span className="changed"> · changed</span>}</b>{text&&<small>{text}</small>}
+    {!!query&&!usable(key)&&<small>Works once {name(needs[key])} is on.</small>}</div>
+   {list?<button onClick={()=>{pick(key);go('Wishlist')}}>{(get(key)?.length||0)+' names'} <Icon name="Arrow"/></button>:
+    secret?<Secret field={key} disabled={busy||dirty} webhook={current!.webhook} run={run}/>:
+    key==='server_reset_minute'?<input aria-label={label} type="number" min="0" max="59" placeholder="Auto-detect" value={get(key)??''} onChange={e=>change({[key]:e.target.value===''?null:Number(e.target.value)})}/>:
+    <div className="control">{own&&<Control setting={key} field={f} value={draft[key]===undefined&&key in draft?undefined:get(key)} update={v=>change({[key]:v})}/>}
+     {override&&<button className="link" onClick={()=>change({[key]:values[key]!=null?null:get(key)})}>{values[key]!=null?'Use the default':'Choose my own'}</button>}</div>}
+  </div>
+ }
  const activity=history.filter(h=>match(h.name+' '+h.title))
+ const found=items.map((item,index)=>({item,index})).filter(x=>match(String(x.item)))
  const add=()=>{const names=entry.split(/[,\n$]/).map(s=>s.trim()).filter(Boolean)
    if(names.length){change({[list]:Array.from(new Set([...items,...names]))});type('')}}
  const hero=page==='Overview'
@@ -210,8 +235,8 @@ function App(){
   !current?<section className="welcome"><h2>{dirty?'Preset unavailable':'Your first Mudae preset'}</h2><p>{dirty?'Discard the draft to choose another preset.':'Add a Discord account and roll channel to get started.'}</p>
    {!dirty&&<button className="primary" onClick={()=>startCreate('create')}>Create preset</button>}</section>:<>
   {hero&&<div className="stats">{[
-    ['Accounts',running+' / '+profiles.length,'Running','Accounts'],['Play',get('rolling')?((get('use_slash_rolls')?'/':'$')+get('roll_command')):'Off','Roll pool','Automation'],
-    ['Automation',get('min_kakera'),'Min. Kakera','Automation'],['Wishlist',get('wishlist')?.length??0,'Characters','Wishlist']
+    ['Accounts',running+' / '+profiles.length,'Running','Accounts'],['Play',get('rolling')?((get('use_slash_rolls')?'/':'$')+get('roll_command')):'Off','Roll pool','Settings'],
+    ['Settings',get('min_kakera'),'Min. Kakera','Settings'],['Wishlist',get('wishlist')?.length??0,'Characters','Wishlist']
   ].map(([icon,count,label,target])=><button key={label} onClick={()=>go(target)}><span><Icon name={icon}/>{label}</span><b>{count}</b></button>)}</div>}
   {(hero||page==='Activity')&&<Earnings profile={current}/>}
   {page==='Accounts'&&<section className="p-5">
@@ -227,11 +252,11 @@ function App(){
   {(hero||page==='Accounts')&&<>
     <div className="heading"><h2>Your accounts</h2>{hero?<button className="link" onClick={()=>go('Accounts')}>View all <Icon name="Arrow"/></button>:<input placeholder="Find a preset" value={query} onChange={e=>search(e.target.value)}/>}</div>
     <section>{profiles.filter(p=>match(p.name)).slice(0,hero?4:undefined).map((p,i)=>
-     <div className="row" key={p.name}><button className="identity" onClick={()=>go('Automation',p.name)}><span className={'avatar tone'+i%4}>{p.name.slice(0,2).toUpperCase()}</span>
+     <div className="row" key={p.name}><button className="identity" onClick={()=>go('Settings',p.name)}><span className={'avatar tone'+i%4}>{p.name.slice(0,2).toUpperCase()}</span>
      <span className="truncate">{p.name}<small>{p.values.roll_command||'—'} · {p.values.wishlist?.length||0} wishes</small></span></button>
      <span className={'status '+(p.running?'live':'')}>● {p.running?'Running':'Stopped'}</span>
      <button onClick={()=>go('Wishlist',p.name)} title="Wishlist"><Icon name="Wishlist"/></button>
-     <button onClick={()=>go('Automation',p.name)}>Settings</button>
+     <button onClick={()=>go('Settings',p.name)}>Settings</button>
      <button className={p.running?'danger':'play'} disabled={busy||dirty} onClick={()=>request(p.running?'stop':'start',{name:p.name})}><Icon name={p.running?'Stop':'Play'}/>{p.running?'Stop':'Start'}</button>
      </div>)}
      {!profiles.some(p=>match(p.name))&&<p className="p-5">No matching presets.</p>}</section>
@@ -240,11 +265,11 @@ function App(){
     <section>{activity.slice(0,hero?5:undefined).map((a,i)=><div key={i} className="row"><Icon name="Activity"/><b>{a.name}</b><p>{a.title}</p><small className="ml-auto">{a.time}</small></div>)}
     {!activity.length&&<div className="empty"><Icon name="Activity"/>{query?'No matches.':'Starts, stops and saved changes from this session appear here.'}</div>}</section></>}
   {page==='Wishlist'&&<>
-    <div className="tabs">{Object.entries(lists).map(([key,name])=><button key={key} className={list===key?'active':''} onClick={()=>{pick(key);search('');type('')}}>{name} · {get(key)?.length||0}</button>)}</div>
+    <div className="tabs">{Object.entries(lists).map(([key,name])=><button key={key} className={list===key?'active':''} onClick={()=>{pick(key);showNames(120);search('');type('')}}>{name} · {get(key)?.length||0}</button>)}</div>
     <section className="p-5"><h2>Add to {lists[list]}</h2><p className="mt-1">Paste multiple names separated by commas, $ or line breaks.</p>
     <div className="flex gap-3 mt-4"><textarea className="flex-1" rows={2} value={entry} placeholder="Enter names" onChange={e=>type(e.target.value)}/><button className="primary" onClick={add}>＋ Add</button></div></section>
     <div className="heading"><h2>{lists[list]}</h2>{list!=='series_wishlist'&&<button onClick={()=>bump(v=>v+1)}>Refresh pictures</button>}<input placeholder="Find a name" value={query} onChange={e=>search(e.target.value)}/></div>
-    <Portraits name={current.name} keys={list==="series_wishlist"?[]:items.filter(i=>match(String(i)))} revision={revision}><div className="targets">{items.map((item,index)=>match(String(item))&&<section key={index} className="p-4"><div className="flex items-center gap-3">{list!=='series_wishlist'&&<Portrait character={String(item)} save={async src=>{if(await run('picture',{character:item,src}))bump(v=>v+1)}}/>}<b>{String(item)}</b></div>
+    <Portraits name={current.name} keys={list==="series_wishlist"?[]:found.slice(0,shownNames).map(x=>String(x.item))} revision={revision}><div className="targets">{found.slice(0,shownNames).map(({item,index})=><section key={index} className="p-4"><div className="flex items-center gap-3">{list!=='series_wishlist'&&<Portrait character={String(item)} save={async src=>{if(await run('picture',{character:item,src}))bump(v=>v+1)}}/>}<b>{String(item)}</b></div>
     <div className="flex justify-between mt-4">
     {list!=='series_wishlist'&&<button className="link" onClick={()=>{
       const dest=list==='wishlist'?'avoid_list':'wishlist'
@@ -252,40 +277,43 @@ function App(){
     }}>{list==='wishlist'?'Move to never claim':'Move to wishlist'}</button>}
     <button className="danger" onClick={()=>change({[list]:items.filter((_,i)=>i!==index)})}>Remove</button></div>
     {index>0&&<button className="link" onClick={()=>change({[list]:[item,...items.filter((_,i)=>i!==index)]})}>↑ Move to top</button>}</section>)}</div></Portraits>
-    {!items.some(v=>match(String(v)))&&<p>{query?'No matches.':'No names in this list yet.'}</p>}
+    {found.length>shownNames&&<button className="mt-4 w-full" onClick={()=>showNames(n=>n+240)}>Show more · {found.length-shownNames} left</button>}
+    {!found.length&&<p>{query?'No matches.':'No names in this list yet.'}</p>}
   </>}
-  {page==='Automation'&&<>
-    <div className="tabs"><button className={!advanced?'active':''} onClick={()=>{expand(false);search('')}}>Quick Setup</button>
-    <button className={advanced?'active':''} onClick={()=>{expand(true);filter('All settings');search('')}}>Advanced Settings</button>
-    <button className="ml-auto" onClick={()=>go('Accounts')}>Account & tools</button></div>
-    {!advanced&&<section className="p-5 mb-5"><h2>Play style</h2><p className="mt-1 mb-4">Preview a strategy before applying it to your draft.</p>
-    <div className="flex flex-wrap gap-2">{Object.keys(strategies).map(key=><button className={strategy===key?'active':''} key={key} onClick={()=>preview(key)}>{key}</button>)}
-    <button disabled={dirty||busy} onClick={()=>run('rearm')}>Rearm fast setup</button>
-    <button disabled={dirty||busy} onClick={()=>run('perk')}>Queue Perk 10</button>
-    <button onClick={()=>{preview('');expand(true);filter('All settings')}}>Custom</button></div>
-    {strategy&&<div className="mt-4">{Object.entries(strategies[strategy]).map(([key,val])=><p key={key}>{fields[key].label} · {format(get(key))} → {format(val)}</p>)}
-    <button className="primary mt-3" onClick={()=>{change(strategies[strategy]);preview('')}}>Apply to draft</button> <button onClick={()=>preview('')}>Cancel</button></div>}</section>}
-    <div className="flex gap-3 mb-4">{advanced&&<select aria-label="Category" value={section} onChange={e=>{filter(e.target.value);search('')}}>{groups.map(g=><option key={g}>{g}</option>)}</select>}
-    <input className="flex-1" placeholder="Search all settings" value={query} onChange={e=>search(e.target.value)}/></div>
-    <section>{rows.map(([key,f])=><div className="row field" key={current.name+':'+key}>
-     <div className="flex-1"><b>{f.label}</b><small>{f.description?.startsWith('This setting is also')?group(key,f):f.description}</small></div>
-     {data.private.includes(key)?<Secret field={key} disabled={busy||dirty} webhook={current.webhook} run={run}/>:
-      key==='server_reset_minute'?<input aria-label={f.label} type="number" min="0" max="59" placeholder="Auto-detect" value={get(key)??''} onChange={e=>change({[key]:e.target.value===''?null:Number(e.target.value)})}/>:
-      <div>{data.optional.includes(key)&&<button className="link" onClick={()=>change({[key]:values[key]!=null?null:get(key)})}>{values[key]!=null?'Use default':'Override default'}</button>}
-      {(!data.optional.includes(key)||values[key]!=null||invalidKeys.includes(key))&&<Control setting={key} field={f} value={draft[key]===undefined&&key in draft?undefined:get(key)} update={v=>change({[key]:v})}/>}</div>}
-    </div>)}{!rows.length&&<p className="p-5">No matching settings.</p>}</section>
+  {page==='Settings'&&<div className="settings">
+   <nav className="categories" aria-label="Setting categories">
+    <input type="search" aria-label="Search all settings" placeholder="Search settings" value={query} onChange={e=>search(e.target.value)}/>
+    {menu.map(c=><button key={c.title} aria-current={!query&&c===open?'page':undefined} className={!query&&c===open?'active':''} onClick={()=>openSection(c.title)}>
+     {c.title}{c!==menu[0]&&pending(c)>0&&<span className="count" aria-label={pending(c)+' unsaved'}>{pending(c)}</span>}</button>)}
+   </nav>
+   <div className="min-w-0">
+    <div className="category"><h2>{query?'Results for “'+query.trim()+'”':open.title}</h2>{!query&&<p>{open.hint}</p>}</div>
+    {!query&&open===menu[0]&&<section className="p-5"><h3>Play style</h3><p className="mt-1 mb-4">See what a style changes before you use it.</p>
+     <div className="flex flex-wrap gap-2">{Object.keys(strategies).map(key=><button className={strategy===key?'active':''} aria-pressed={strategy===key} key={key} onClick={()=>preview(strategy===key?'':key)}>{key}</button>)}</div>
+     {strategy&&<div className="mt-4">{Object.entries(strategies[strategy]).filter(([key,val])=>get(key)!==val).map(([key,val])=><p key={key}>{name(key)}: {format(get(key))} → {format(val)}</p>)}
+      {Object.entries(strategies[strategy]).every(([key,val])=>get(key)===val)?<p>Your settings already match this style.</p>:
+      <button className="primary mt-3" onClick={()=>{change(strategies[strategy]);preview('')}}>Use this style</button>}</div>}</section>}
+    {sections.filter(g=>g.keys.length).map(g=><React.Fragment key={g.title}>
+     <h3 className="group">{g.title}</h3>{g.hint&&<p className="group-hint">{g.hint}</p>}
+     <section>{g.keys.map(setting)}
+      {!query&&g.title==='Startup'&&<div className="row"><p className="flex-1">Send the fast setup message one more time.</p><button disabled={dirty||busy||!get('fast_setup')} onClick={()=>run('rearm')}>Send again</button></div>}
+      {!query&&g.title==='Perk 10'&&<div className="row"><p className="flex-1">Run one upgrade now, even with the switch off.</p><button disabled={dirty||busy} onClick={()=>run('perk')}>Upgrade now</button></div>}
+     </section></React.Fragment>)}
+    {!!query&&!sections.length&&<section><p className="p-5">Nothing found. Try a command such as $dk, or a shorter word.</p></section>}
+   </div></div>}
   </>}
-  </>}
-  {dirty&&<footer><b>{invalidKeys.length?'Invalid JSON: '+invalidKeys.join(', '):Object.keys(draft).length+' pending · '+selected}</b><button className="ml-auto" onClick={()=>{edit({});warn('')}}>Discard</button>
+  {dirty&&<footer><b>{invalidKeys.length?'Check '+invalidKeys.map(name).join(', '):Object.keys(draft).length+' pending · '+selected}</b><button className="ml-auto" onClick={()=>{edit({});warn('')}}>Discard</button>
    <button disabled={!current||busy||invalidKeys.length>0} className="primary" onClick={async()=>{
      if(await request('save',{name:selected,before:base,changes:draft})){edit({});preview('')}
    }}>Save changes</button></footer>}
  </main></div>
 }
 function Control({field:f,value,update,setting}:{setting:string,field:Field,value:any,update:(v:any)=>void}){
+ const Special=special[setting]
+ if(Special)return <Special value={value} label={f.label} update={update}/>
  if(f.choices)return <select aria-label={f.label} value={value} onChange={e=>update(e.target.value)}>{Object.entries(f.choices).map(([k,v])=><option key={k} value={k}>{v}</option>)}</select>
  if(f.type==='boolean')return <button aria-label={f.label} role="switch" aria-checked={!!value} className={'switch '+(value?'on':'')} onClick={()=>update(!value)}><span/></button>
- if(Array.isArray(value)&&value.every(v=>typeof v==='string')&&!['inactive_hours','claim_rounds_thresholds','reactive_kakera_delay_range'].includes(setting))
+ if(Array.isArray(value)&&value.every(v=>typeof v==='string'))
   return <ListControl value={value} label={f.label} update={update}/>
  if(f.type==='json'||typeof f.default==='object'||typeof value==='object')return <JsonControl value={value} update={update} label={f.label} array={Array.isArray(f.default)}/>
  return <input aria-label={f.label} type={f.type==='number'?'number':'text'} step="any" value={value??''} onChange={e=>update(f.type==='number'&&e.target.value!==''?Number(e.target.value):e.target.value)}/>

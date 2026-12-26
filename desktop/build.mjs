@@ -10,7 +10,11 @@ const {fields} = JSON.parse(readFileSync(join(temp, "android_schema.json"), "utf
 fields.inactive_hours = {label:"Inactive hours", section:"Timing and Humanization", default:[], type:"json"}
 Object.assign(fields.kakera_power_thresholds, {type:"json", default:{}})
 fields.series_wishlist.section = "Wishlist and Farming"
-execFileSync(process.execPath, ["node_modules/tailwindcss/lib/cli.js", "--content", "./App.tsx",
+const layout = await build({ entryPoints: ["settings.ts"], bundle:true, write:false, format:"esm" })
+const {layoutProblems} = await import("data:text/javascript;base64," + Buffer.from(layout.outputFiles[0].contents).toString("base64"))
+const problems = layoutProblems(Object.keys(fields))
+if (problems.length) throw Error("settings.ts: " + problems.join("; "))
+execFileSync(process.execPath, ["node_modules/tailwindcss/lib/cli.js", "--content", "./App.tsx,./controls.tsx",
   "-i", "style.css", "-o", join(temp, "style.css"), "--minify"])
 const css = readFileSync(join(temp, "style.css"), "utf8")
 const result = await build({ entryPoints: ["App.tsx"], bundle:true, write:false, minify:true, target:"es2020" })
