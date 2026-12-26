@@ -1,21 +1,27 @@
-import React, { useEffect, useState } from 'react'
+import React, { useEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { categories, internal, listPages, needs, splitLabel, type Category } from './settings'
 import { special, wide } from './controls'
 function Service({panel,disabled,invoke}:{panel:Panel,disabled:boolean,invoke:(p:Values)=>Promise<boolean>}){
  const [form,set]=useState<Values>({})
- const inputs=Object.entries(panel.inputs||{})
+ // The question box goes last, right above the buttons that send it.
+ const inputs=Object.entries(panel.inputs||{}).sort((a,b)=>Number(a[1]==='textarea')-Number(b[1]==='textarea'))
+ const actions=Object.entries(panel.actions||{})
+ const message=(panel.message||'').trim()
+ const shown=useRef<HTMLParagraphElement>(null)
+ useEffect(()=>{shown.current?.scrollTo(0,shown.current.scrollHeight)},[message])
+ const send=async(command:string)=>{if(await invoke({command,form:{...defaults,...form}}))set({})}
  const defaults=Object.fromEntries(inputs.map(([key,v])=>[key,Array.isArray(v)?v[0]: '']))
- return <div className="mb-4">
-  {panel.message&&<p className="message">{panel.message}</p>}
+ return <form className="mb-4" onSubmit={e=>{e.preventDefault();if(actions.length&&!disabled)send(actions[0][0])}}>
+  {message&&<p className="message" ref={shown} role="status">{message}</p>}
   <div className="flex gap-3 flex-wrap">{inputs.map(([key,v])=>{
    const props={'aria-label':key,value:form[key]??defaults[key],onChange:(e:any)=>set({...form,[key]:e.target.value})}
-   return <label key={key}><small>{key}</small>{Array.isArray(v)?<select {...props}>{v.map(item=><option key={item}>{item}</option>)}</select>:
-    v==='textarea'?<textarea rows={3} {...props}/>:<input autoComplete="off" type={v} {...props}/>}</label>
+   return <label key={key} className={v==='textarea'?'w-full':''}><small>{key}</small>{Array.isArray(v)?<select {...props}>{v.map(item=><option key={item} value={item}>{item||'None'}</option>)}</select>:
+    v==='textarea'?<textarea className="w-full" rows={3} {...props} onKeyDown={e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.nativeEvent.isComposing){e.preventDefault();e.currentTarget.form?.requestSubmit()}}}/>:<input autoComplete="off" type={v} {...props}/>}</label>
   })}</div>
-  <div className="flex gap-2 flex-wrap mt-3">{Object.entries(panel.actions||{}).map(([command,label])=>
-   <button key={command} disabled={disabled} onClick={async()=>{if(await invoke({command,form:{...defaults,...form}}))set({})}}>{label}</button>)}</div>
- </div>
+  <div className="flex gap-2 flex-wrap mt-3">{actions.map(([command,label],i)=>
+   <button type="button" key={command} className={panel.danger?.includes(command)?'danger':i?'':'primary'} disabled={disabled} onClick={()=>send(command)}>{label}</button>)}</div>
+ </form>
 }
 function Secret({field,run,disabled,webhook}:{field:string;run:(a:string,p:Values)=>Promise<boolean>;disabled:boolean;webhook:boolean}){
  const [value,set]=useState('')
@@ -83,7 +89,7 @@ function Portrait({character,save}:{character:string;save:(src:string)=>Promise<
 type Values = Record<string, any>
 type Field = { label:string; section:string; description:string; type:string; default:any; choices?:Record<string,string> }
 type Profile = { name:string; running:boolean; values:Values; webhook:boolean; stats:{live:Values;today:Values;totals:Values} }
-type Panel = {actions?:Record<string,string>; inputs?:Record<string,string|string[]>; message?:string; notice:string; busy?:boolean; danger?:string[]; rows:{title:string;detail:string;tag:string;key?:string|number}[]}
+type Panel = {actions?:Record<string,string>; inputs?:Record<string,string|string[]>; message?:string; notice:string; busy?:boolean; hint?:string; danger?:string[]; rows:{title:string;detail:string;tag:string;key?:string|number}[]}
 type Data = { updates:Values; profiles:Profile[]; history:{name:string;title:string;time:string}[]; views:string[]; fields:Record<string,Field>; private:string[]; optional:string[]; panels:Record<string,Panel> }
 declare global {interface Window { pywebview:{api:{request:(action:string,payload:Values)=>Promise<{data:Data,error?:string}>}} }}
 
@@ -94,6 +100,9 @@ const paths:Record<string,string> = {
  Settings:'M4 6h5m4 0h7M4 12h10m4 0h2M4 18h2m4 0h10M9 4h4v4H9zM14 10h4v4h-4zM6 16h4v4H6z',
  Activity:'M2 12h5l3-8 4 16 3-8h5',
  Cloud:'M7 18a5 5 0 01-1-10 7 7 0 0113 2 4 4 0 010 8z',
+ 'AI Assistant':'M4 5h16v11H11l-5 4v-4H4z M8 9h8M8 12h5',
+ Account:'M12 3a4 4 0 100 8 4 4 0 000-8 M4 21v-1a6 6 0 016-6h4a6 6 0 016 6v1',
+ Versions:'M12 3v11m-4-4 4 4 4-4M4 17v4h16v-4',
  Play:'M6 4l13 8-13 8z', Stop:'M5 5h14v14H5z', Arrow:'M5 12h14m-6-6 6 6-6 6',
  More:'M4 6h16M4 12h16M4 18h16'
 }
@@ -213,12 +222,12 @@ function App(){
   {navigation.map(n=><button key={n} className={page===n?'nav active':'nav'} onClick={()=>go(n)}><Icon name={n}/>{n}</button>)}
   {views.length>0&&<><h4>Connected services</h4>{views.map(v=><button className={title===v?'nav active':'nav'} key={v} onClick={()=>{
     go('@'+v);request('refresh',{title:v})
-  }}><Icon name={v}/>{v==='Activity'?'Cloud activity':v}</button>)}</>}
+  }}><Icon name={v}/>{v==='Activity'?'Cloud activity':v}{data.panels[v]?.hint&&<span className="dot" role="img" aria-label={data.panels[v].hint} title={data.panels[v].hint}/>}</button>)}</>}
   <div className="mt-auto pt-6">{!views.length&&<button className="nav" onClick={()=>go('Versions')}><Icon name="More"/>Versions</button>}</div>
  </aside>
  <main>
-  <header><div><div className="eyebrow">{panel?'Connected services':'Local workspace'}</div><h1>{title||page}</h1></div>
-  {panel?<button className="primary" onClick={()=>request('refresh',{title})}>Refresh</button>:
+  <header><div><div className="eyebrow">{panel?'Connected services':'Local workspace'}</div><h1>{title==='Activity'?'Cloud activity':title||page}</h1></div>
+  {panel?<button onClick={()=>request('refresh',{title})}>Refresh</button>:
   <div className="flex gap-3 items-center">{current&&<select aria-label="Active preset" value={current.name} onChange={e=>go(page,e.target.value)}>{profiles.map(p=><option key={p.name}>{p.name}</option>)}</select>}
   <button className="primary" disabled={busy||dirty} onClick={()=>startCreate('create')}>＋ New preset</button></div>}</header>
   {creating&&<form className="row mb-4" onSubmit={async e=>{
@@ -232,7 +241,7 @@ function App(){
     {Object.entries(data.updates).map(([key,value])=><button key={key} onClick={()=>run('updates',{command:key,enabled:!value})}>{key==='beta'?'Beta channel':'Check at launch'} · {format(value)}</button>)}
     <button onClick={()=>run('updates',{command:'check'})}>Check for updates</button>
     <button onClick={()=>run('updates',{command:'versions'})}>Choose version</button></section>:
-  panel?<><Service key={title+JSON.stringify(panel.inputs)} panel={panel} disabled={busy||dirty} invoke={payload=>run('extension',{title,...payload})}/><input className="mb-4 w-full" placeholder={'Search '+title} value={query} onChange={e=>search(e.target.value)}/>
+  panel?<><Service key={title+JSON.stringify(panel.inputs)} panel={panel} disabled={busy||dirty} invoke={payload=>run('extension',{title,...payload})}/>{(panel.rows.length>5||query)&&<input className="mb-4 w-full" placeholder={'Search '+title} value={query} onChange={e=>search(e.target.value)}/>}
    <section>{panel.rows.filter(r=>match(r.title+' '+r.detail)).map((r,i)=><div className="row" key={r.key??i}><Icon name={title}/><b>{r.title}</b><p>{r.detail}</p><small className="ml-auto">{r.tag}</small></div>)}
     {!panel.rows.some(r=>match(r.title+' '+r.detail))&&<p className="p-5">{panel.notice||'No matches.'}</p>}</section></>:
   !current?<section className="welcome"><h2>{dirty?'Preset unavailable':'Your first Mudae preset'}</h2><p>{dirty?'Discard the draft to choose another preset.':'Add a Discord account and roll channel to get started.'}</p>

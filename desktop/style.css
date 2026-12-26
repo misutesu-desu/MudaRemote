@@ -57,6 +57,7 @@ footer{bottom:-42px;margin-top:16px;background:#26213d;border:1px solid #654da2}
 .portrait{position:relative;display:grid;place-items:center;width:94px;height:120px;background:#312758;border-radius:9px;overflow:hidden;cursor:pointer}
 .portrait input{position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:pointer}.portrait:focus-within{outline:2px solid var(--lilac)}
 .portrait img{width:100%;height:120px;object-fit:cover}.portrait small{position:absolute;bottom:0;background:#090c18bb;color:white;text-align:center;width:100%;pointer-events:none}
+.dot{width:8px;height:8px;margin-left:auto;border-radius:50%;background:var(--lilac)}
 .message{white-space:pre-wrap;overflow-wrap:anywhere;max-height:38vh;overflow:auto;padding:14px;background:#171b2a;margin-bottom:14px;border-radius:10px}
 .list-control{display:grid;gap:6px;max-height:260px;overflow:auto}
 .list-control input{min-width:0;flex:1}.list-control button{padding:7px 10px}
