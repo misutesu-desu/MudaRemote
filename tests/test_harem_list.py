@@ -75,6 +75,18 @@ class ParsingTests(unittest.TestCase):
         self.assertEqual(parse_page_footer("Page 1 / 158"), (1, 158))
         self.assertEqual(parse_mmi_footer("Belongs to Side User ~~ 1 / 2655"), ("Side User", 1, 2655))
         self.assertIsNone(parse_page_footer("no footer"))
+        self.assertEqual(parse_page_footer("Page 1 / 1,002"), (1, 1002))
+        self.assertEqual(parse_mmi_footer("Belongs to Side User ~~ 1 / 3,190"), ("Side User", 1, 3190))
+
+    def test_a_list_without_characters_has_no_names(self):
+        def read(kind, description):
+            embed = NS(author=NS(name="TestUser's harem"), title=None, description=description, footer=None)
+            return parse_harem_page(NS(id=9, channel=CHANNEL, embeds=[embed], components=[]), kind)
+
+        for kind in (LIST_MM, LIST_MMZ):
+            self.assertEqual(read(kind, "\u200b\n(No results)").names, ())
+        self.assertEqual(read(LIST_MMRK, "\u200b\n(No results)").total_value, 0)
+        self.assertEqual(read(LIST_MMZ, "Lucy (EL)").names, ("Lucy (EL)",))
 
     def test_one_page_list_without_footer_is_page_one_of_one(self):
         embed = NS(author=NS(name="made_up_login's harem"), title=None, description="Alpha Made Up\nBeta Made Up",

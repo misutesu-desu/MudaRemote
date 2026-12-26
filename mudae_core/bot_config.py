@@ -10,7 +10,7 @@ import datetime
 from datetime import timezone
 from types import SimpleNamespace
 
-from mudae_core.config import dk_schedule_utc_offset
+from mudae_core.config import US_BATCH_MAX, dk_schedule_utc_offset
 from mudae_core.claiming import expand_claim_emojis, valuable_rt_settings
 from mudae_core.fast_setup import setup_round
 from mudae_core.perk_upgrade import Perk10Settings
@@ -28,9 +28,17 @@ from mudae_core.runtime import (
     RollActionTiming,
     RollCommandCorrelation,
 )
-from mudae_core.spheres import SphereButtonBudget
+from mudae_core.spheres import SPHERE_GAME_KINDS, SPHERE_GAME_MAX_USES, SphereButtonBudget
 from mudae_core.status import ResetAnchor, initialize_status_tracking
 from mudae_core.totals import AccountTotals
+
+
+def _bounded_int(value, default, least, most):
+    """A whole number of the preset inside its limits, or the default when it is not one."""
+    try:
+        return max(least, min(most, int(value)))
+    except (TypeError, ValueError, OverflowError):
+        return default
 
 
 def configure_client(
@@ -214,6 +222,7 @@ def configure_client(
 
     client.auto_us_enabled = preset_data.get("auto_us_enabled", False)
     client.auto_us_limit = preset_data.get("auto_us_limit", 0)
+    client.us_batch_size = _bounded_int(preset_data.get("us_batch_size"), US_BATCH_MAX, 1, US_BATCH_MAX)
     client.auto_us_stop_on_claim = preset_data.get("auto_us_stop_on_claim", True)
     client.bulk_us_enabled = preset_data.get("bulk_us_enabled", False)
     client.us_pulled_this_cycle = 0
@@ -349,6 +358,10 @@ def configure_client(
     client.auto_oc_enabled = bool(preset_data.get("auto_oc_enabled", False))
     client.auto_oq_enabled = bool(preset_data.get("auto_oq_enabled", False))
     client.auto_ot_enabled = bool(preset_data.get("auto_ot_enabled", False))
+    for kind in SPHERE_GAME_KINDS:
+        setattr(client, f"{kind}_wait_enabled", bool(preset_data.get(f"{kind}_wait_enabled", False)))
+        setattr(client, f"{kind}_wait_count", _bounded_int(
+            preset_data.get(f"{kind}_wait_count"), SPHERE_GAME_MAX_USES, 1, SPHERE_GAME_MAX_USES))
     client.sphere_games_daily_only = bool(preset_data.get("sphere_games_daily_only", False))
     perk10 = Perk10Settings.from_preset(preset_data)
     client.auto_perk10 = perk10.enabled
@@ -622,6 +635,8 @@ def configure_client(
     client._us_in_flight = False
     client._us_pending_amount = 0
     client._us_retry_after = 0.0
+    client._us_refusal_waiter = None     # (channel id, message id, future) of a $us just sent
+    client._saved_rolls_waiter = None    # the same for a $lk
     client.us_failed_this_cycle = False
     client.dk_consumption = 35
     client._kakera_result_waiters = {}
@@ -713,7 +728,7 @@ LIVE_CONFIG_ATTRIBUTES = frozenset({
     "inactive_hours", "auto_dk_enabled", "dk_power_management",
     "dk_schedule_time", "dk_schedule_utc_offset", "max_dk_power", "auto_dk_min_power", "only_chaos",
     "perk_eight_only", "shop_perk_7_only", "kakera_filter_match_mode",
-    "mk_only", "auto_us_enabled", "auto_us_limit", "auto_us_stop_on_claim",
+    "mk_only", "auto_us_enabled", "auto_us_limit", "us_batch_size", "auto_us_stop_on_claim",
     "bulk_us_enabled", "auto_mk_enabled", "auto_mk_full_power_only",
     "auto_rolls_enabled", "auto_rolls_limit", "auto_rolls_in_key_mode",
     "auto_rolls_only_claim_hour", "panic_roll_minutes", "lurker_mode",
@@ -730,6 +745,8 @@ LIVE_CONFIG_ATTRIBUTES = frozenset({
     "sphere_emojis", "sphere_click_targets", "sphere_collect_any_last", "immediate_kakera_click",
     "collect_purple_kakera", "auto_oh_enabled", "auto_oc_enabled",
     "auto_oq_enabled", "auto_ot_enabled", "sphere_games_daily_only",
+    "oh_wait_enabled", "oh_wait_count", "oc_wait_enabled", "oc_wait_count",
+    "oq_wait_enabled", "oq_wait_count", "ot_wait_enabled", "ot_wait_count",
     "auto_perk10", "perk10_min_spheres", "perk10_max_characters", "perk10_daily_cap",
     "perk10_amount", "perk10_now_round",
     "oh_use_individually", "oh_priority_order", "oh_unknown_explore_clicks",

@@ -394,6 +394,52 @@ class SphereBoardFlowTests(unittest.IsolatedAsyncioTestCase):
             await runtime.run_available_sphere_games("channel", status)
         return run
 
+    async def waiting_round(self, line, **settings):
+        client = SimpleNamespace(
+            _sphere_games_running=False, sphere_game_counts={}, _sphere_game_retry_after={}, oh_use_individually=False,
+            is_processing_cycle=False, auto_oh_enabled=False, auto_oc_enabled=True, auto_oq_enabled=True, auto_ot_enabled=False,
+            _deferred_independent_known_work=False, sphere_game_refill_at_utc=None, loop=mock.Mock(), **settings)
+        log = mock.Mock()
+        runtime = SphereRuntime(
+            client, target_bot_id=1, log=log, send=mock.AsyncMock(), click=mock.AsyncMock(),
+            wait=mock.AsyncMock(return_value=True), maintenance_active=lambda: False,
+            claim_pending=lambda: False, resolve_channel=mock.AsyncMock(),
+            wake_status=lambda: None, ambiguous_error=lambda error: False,
+        )
+        with mock.patch.object(runtime, "run_sphere_game", mock.AsyncMock(return_value=True)) as run:
+            for _ in range(2):
+                await runtime.run_available_sphere_games("channel", parse_sphere_game_status(line))
+        return [call.args[1:] for call in run.await_args_list], [call.args[0] for call in log.call_args_list]
+
+    async def test_a_game_waits_until_its_stack_reaches_the_number(self):
+        wait = dict(oc_wait_enabled=True, oc_wait_count=20)
+        line = "**0** $oh left for today, **2** $oc (+**{}** stored), **3** $oq and **0** $ot.\n8h 11 min before the refill."
+        played, said = await self.waiting_round(line.format(17), **wait)
+        self.assertEqual(played, [("oq", 3)])  # the other game does not wait
+        self.assertEqual([text for text in said if "plays at" in text], ["OC: 19 stacked; plays at 20."])
+        played, _ = await self.waiting_round(line.format(18), **wait)
+        self.assertEqual(played, [("oc", 20), ("oq", 3)])
+        # The stored uses are what is saved up, also with «Daily Uses Only».
+        played, _ = await self.waiting_round(line.format(28), sphere_games_daily_only=True, **wait)
+        self.assertEqual(played, [("oc", 25), ("oc", 5), ("oq", 3)])
+
+    async def test_no_board_for_many_uses_falls_back_to_ten(self):
+        runtime, board = _runtime(lambda client: _HarvestChestBoard(client, "oc", ["spB"] * 25))
+        sent = []
+
+        async def send(_channel, content):
+            sent.append(content)
+            runtime._client._sphere_game_response_future.set_result(None)
+            return True
+
+        runtime._send = send
+        runtime._resolve_channel = mock.AsyncMock(return_value=board)
+        for name, value in dict(_sphere_game_lock=None, mudae_prefix="$", sphere_game_counts={"oc": 25}, oh_use_individually=False).items():
+            setattr(runtime._client, name, value)
+        for _ in range(2):
+            self.assertFalse(await runtime.run_sphere_game(board, "oc", 25))
+        self.assertEqual(sent, ["$oc 25", "$oc 10"])
+
     async def test_stored_uses_are_played_by_default(self):
         run = await self.stock_round(daily_only=False)
         run.assert_awaited_once_with("channel", "oc", 5)
