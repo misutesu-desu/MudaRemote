@@ -133,11 +133,15 @@ class SphereGameStatus:
 
 
 def sphere_game_ready_uses(client, kind) -> int:
-    """Uses of one game to play now: all of them, or 0 while its stack is below the player's number."""
+    """Uses of one game to play now: all of them, or only today's while its stack is below the player's number.
+
+    The uses of the day do not stack: the refill replaces them, so waiting would lose them.
+    """
     available = int((getattr(client, "sphere_game_counts", None) or {}).get(kind, 0) or 0)
     if getattr(client, f"{kind}_wait_enabled", False):
         if available < int(getattr(client, f"{kind}_wait_count", SPHERE_GAME_MAX_USES) or 1):
-            return 0
+            daily = int((getattr(client, "sphere_game_daily_counts", None) or {}).get(kind, 0) or 0)
+            return min(daily, available)
     return available
 
 

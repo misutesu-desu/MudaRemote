@@ -463,7 +463,8 @@ class SphereRuntime:
                     self._log(f"${kind}: Game board did not arrive; retrying later.", "WARN")
                     return False
                 # Starting the board consumes the selected stock even if the chest is lost.
-                self._client.sphere_game_counts[kind] = max(0, self._client.sphere_game_counts.get(kind, 0) - uses)
+                for counts in (self._client.sphere_game_counts, self._daily_counts()):
+                    counts[kind] = max(0, counts.get(kind, 0) - uses)
                 return await self.play_sphere_game(channel, game_message, kind)
             finally:
                 if self._client._sphere_game_response_future is response_future:
@@ -478,10 +479,22 @@ class SphereRuntime:
 
     def _say_waiting(self, kind, ready):
         """One line whenever the stack of a waiting game changes."""
-        stacked = 0 if ready else int(self._client.sphere_game_counts.get(kind, 0) or 0)
+        stacked = int(self._client.sphere_game_counts.get(kind, 0) or 0) - ready
         if stacked and self._waiting_said.get(kind) != stacked:
             self._log(f"{kind.upper()}: {stacked} stacked; plays at {getattr(self._client, f'{kind}_wait_count')}.", "INFO")
         self._waiting_said[kind] = stacked
+
+    def _daily_counts(self):
+        """Today's uses of each game, the part of its count that the refill replaces."""
+        counts = getattr(self._client, "sphere_game_daily_counts", None)
+        if counts is None:
+            counts = self._client.sphere_game_daily_counts = {}
+        return counts
+
+    def _take_counts(self, status, kinds):
+        for kind in kinds:
+            self._client.sphere_game_counts[kind] = self._playable_uses(status, kind)
+            self._daily_counts()[kind] = status.count_for(kind)
 
     def _playable_uses(self, status, kind):
         # With Daily Uses Only the stored uses stay in the inventory for the user.
@@ -500,9 +513,7 @@ class SphereRuntime:
             self._client._deferred_independent_known_work = True
             return
         if status is not None:
-            self._client.sphere_game_counts = {
-                kind: self._playable_uses(status, kind) for kind in ("oh", "oc", "oq", "ot")
-            }
+            self._take_counts(status, SPHERE_GAME_KINDS)
         if status is not None and status.refill_minutes is not None:
             previous_refill = self._client.sphere_game_refill_at_utc
             self._client.sphere_game_refill_at_utc = (
@@ -570,9 +581,7 @@ class SphereRuntime:
             if late_status is not None:
                 # Games played this round keep their local count: the late
                 # $tu may predate the boards that spent that stock.
-                for kind in SPHERE_GAME_KINDS:
-                    if kind not in touched:
-                        self._client.sphere_game_counts[kind] = self._playable_uses(late_status, kind)
+                self._take_counts(late_status, [kind for kind in SPHERE_GAME_KINDS if kind not in touched])
         if round_finished and late_status is not None and any(
             kind not in touched
             and getattr(self._client, f"auto_{kind}_enabled", False)

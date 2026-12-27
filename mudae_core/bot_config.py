@@ -388,6 +388,7 @@ def configure_client(
         preset_data.get("oc_collect_after_red", True)
     )
     client.sphere_game_counts = {"oh": 0, "oc": 0, "oq": 0, "ot": 0}
+    client.sphere_game_daily_counts = {"oh": 0, "oc": 0, "oq": 0, "ot": 0}
     client.sphere_button_budget = SphereButtonBudget()
     client._sphere_quota_recheck_requested = False
     client.sphere_game_refill_at_utc = None

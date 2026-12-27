@@ -99,7 +99,7 @@ class SphereStockReplay(unittest.IsolatedAsyncioTestCase):
             wake_status=lambda: None, ambiguous_error=lambda error: False,
         )
         status = lambda stock: SimpleNamespace(
-            available_for=lambda kind: stock if kind == "oh" else 0, refill_minutes=962,
+            available_for=lambda kind: stock if kind == "oh" else 0, count_for=lambda kind: 0, refill_minutes=962,
         )
         with mock.patch.object(runtime, "run_sphere_game", mock.AsyncMock(return_value=True)) as run, \
                 mock.patch("mudae_core.sphere_runtime.time.monotonic") as clock:
@@ -126,7 +126,7 @@ class SphereStockReplay(unittest.IsolatedAsyncioTestCase):
             wake_status=lambda: None, ambiguous_error=lambda error: False,
         )
         status = lambda **stock: SimpleNamespace(
-            available_for=lambda kind: stock.get(kind, 0), refill_minutes=1410,
+            available_for=lambda kind: stock.get(kind, 0), count_for=lambda kind: 0, refill_minutes=1410,
         )
         played = []
 

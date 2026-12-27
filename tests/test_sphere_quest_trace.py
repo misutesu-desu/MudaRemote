@@ -365,7 +365,8 @@ class SphereBoardFlowTests(unittest.IsolatedAsyncioTestCase):
             claim_pending=lambda: False, resolve_channel=mock.AsyncMock(),
             wake_status=lambda: None, ambiguous_error=lambda error: False,
         )
-        status = SimpleNamespace(available_for=lambda kind: 2 if kind == "oq" else 0, refill_minutes=960)
+        status = SimpleNamespace(available_for=lambda kind: 2 if kind == "oq" else 0,
+                                 count_for=lambda kind: 0, refill_minutes=960)
         with mock.patch.object(runtime, "run_sphere_game", mock.AsyncMock(return_value=True)), \
                 mock.patch("mudae_core.sphere_runtime.time.monotonic", return_value=1000.0):
             await runtime.run_available_sphere_games("channel", status)
@@ -415,13 +416,19 @@ class SphereBoardFlowTests(unittest.IsolatedAsyncioTestCase):
         wait = dict(oc_wait_enabled=True, oc_wait_count=20)
         line = "**0** $oh left for today, **2** $oc (+**{}** stored), **3** $oq and **0** $ot.\n8h 11 min before the refill."
         played, said = await self.waiting_round(line.format(17), **wait)
-        self.assertEqual(played, [("oq", 3)])  # the other game does not wait
-        self.assertEqual([text for text in said if "plays at" in text], ["OC: 19 stacked; plays at 20."])
+        # Today's 2 do not stack, so they are played. The other game does not wait.
+        self.assertEqual(played, [("oc", 2), ("oq", 3)])
+        self.assertEqual([text for text in said if "plays at" in text], ["OC: 17 stacked; plays at 20."])
         played, _ = await self.waiting_round(line.format(18), **wait)
         self.assertEqual(played, [("oc", 20), ("oq", 3)])
         # The stored uses are what is saved up, also with «Daily Uses Only».
         played, _ = await self.waiting_round(line.format(28), sphere_games_daily_only=True, **wait)
         self.assertEqual(played, [("oc", 25), ("oc", 5), ("oq", 3)])
+
+    async def test_a_waiting_game_plays_nothing_once_the_uses_of_the_day_are_gone(self):
+        line = "**0** $oh left for today, **0** $oc (+**17** stored), **0** $oq and **0** $ot.\n8h 11 min before the refill."
+        played, _ = await self.waiting_round(line, oc_wait_enabled=True, oc_wait_count=20)
+        self.assertEqual(played, [])
 
     async def test_no_board_for_many_uses_falls_back_to_ten(self):
         runtime, board = _runtime(lambda client: _HarvestChestBoard(client, "oc", ["spB"] * 25))
