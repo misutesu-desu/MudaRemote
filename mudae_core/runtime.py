@@ -2,6 +2,7 @@
 
 import asyncio
 import datetime
+import math
 from dataclasses import dataclass, field
 import random
 import time
@@ -1757,6 +1758,11 @@ def split_command_batches(total, maximum_batch_size=10):
 def active_stagger_seconds(active_index, interval=AUTOMATED_STAGGER_INTERVAL_SECONDS):
     """Return the deterministic delay for a preset's position in the active launch set."""
     return max(0, int(active_index or 0)) * max(0.0, float(interval or 0.0))
+
+
+def next_stagger_index(now, turns_end, interval=AUTOMATED_STAGGER_INTERVAL_SECONDS) -> int:
+    """Turns a new launch waits for: only launches whose own turn is not over yet count."""
+    return max(0, math.ceil((max(turns_end, default=now) - now) / interval))
 
 
 def can_resume_claim_interrupted_rolls(client) -> bool:

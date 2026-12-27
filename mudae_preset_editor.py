@@ -21,7 +21,7 @@ import webbrowser
 REPO_URL = "https://github.com/misutesu-desu/MudaRemote"
 
 try:
-    from mudae_core import SecretStore, active_stagger_seconds, prepare_active_presets
+    from mudae_core import SecretStore, active_stagger_seconds, next_stagger_index, prepare_active_presets
     from mudae_core.config import (
         atomic_write_json,
         load_json,
@@ -48,7 +48,7 @@ except (ModuleNotFoundError, ImportError) as core_error:
     if not missing_module and "mudae_core" not in str(core_error):
         raise
     import mudae_bot  # noqa: F401
-    from mudae_core import SecretStore, active_stagger_seconds, prepare_active_presets
+    from mudae_core import SecretStore, active_stagger_seconds, next_stagger_index, prepare_active_presets
     from mudae_core.config import atomic_write_json, load_json, parse_inactive_hours, parse_scheduled_times, validate_preset
     from mudae_core.fast_setup import rearm, setup_round
     from mudae_core.filters import split_dollar_names
@@ -1337,6 +1337,7 @@ class PresetEditor:
         self.subframe_controls = {}  # Map of subframe -> control_key
         self.secret_store = SecretStore(get_base_path())
         self.bot_processes = {}
+        self.start_turns = {}  # preset name -> when the accounts it started have had their turn
         self._update_busy = False
         self._update_events = queue.Queue()
         self._update_last_error = None
@@ -4652,20 +4653,13 @@ class PresetEditor:
                 return
 
         try:
-            running_preset_names = [
-                name for name, process in self.bot_processes.items()
+            now = time.monotonic()
+            stagger_index = next_stagger_index(now, [
+                self.start_turns.get(name, now) for name, process in self.bot_processes.items()
                 if process and process.poll() is None
-            ]
-            stagger_index = sum(
-                max(
-                    1,
-                    len(self.secret_store.get_tokens(
-                        name,
-                        self.presets.get(name, {}).get("token", ""),
-                    )),
-                )
-                for name in running_preset_names
-            )
+            ])
+            accounts = max(1, len(self.secret_store.get_tokens(
+                self.current_preset, self.presets.get(self.current_preset, {}).get("token", ""))))
             player_env = dict(os.environ, MUDAREMOTE_PLAYER_DB=os.path.join(get_base_path(), "player.sqlite3"))
             if is_frozen:
                 # In frozen (.exe) mode, sys.executable IS the .exe itself.
@@ -4692,6 +4686,7 @@ class PresetEditor:
                     )
 
             self.bot_processes[self.current_preset] = process
+            self.start_turns[self.current_preset] = now + active_stagger_seconds(stagger_index + accounts)
             self.run_status_label.configure(text=f"Running: {self.current_preset}", fg=COLOR_SUCCESS)
             self.root.after(1500, lambda name=self.current_preset: self._poll_bot_process(name))
         except Exception as e:

@@ -46,6 +46,7 @@ from .filters import (
 )
 from .runtime import (
     AUTOMATED_STAGGER_INTERVAL_SECONDS,
+    next_stagger_index,
     NORMAL_ROLL_PREROLL_RESERVE_SECONDS,
     ROLL_BOUNDARY_ATTRIBUTION_GUARD_SECONDS,
     CommandPacer,
@@ -249,6 +250,7 @@ __all__ = [
     "roll_cycle_matches_anchor_lineage",
     "WebhookDispatcher",
     "AUTOMATED_STAGGER_INTERVAL_SECONDS",
+    "next_stagger_index",
     "NORMAL_ROLL_PREROLL_RESERVE_SECONDS",
     "ROLL_BOUNDARY_ATTRIBUTION_GUARD_SECONDS",
     "SecretStore",
