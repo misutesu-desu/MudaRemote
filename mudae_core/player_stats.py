@@ -20,6 +20,7 @@ def connect(path):
             PRIMARY KEY(profile, character));
         CREATE TABLE IF NOT EXISTS folders(name TEXT PRIMARY KEY, closed INTEGER);
         CREATE TABLE IF NOT EXISTS placed(profile TEXT PRIMARY KEY, folder TEXT);
+        CREATE TABLE IF NOT EXISTS archived(profile TEXT PRIMARY KEY);
         CREATE INDEX IF NOT EXISTS timeline ON events(profile,seen);
     """)
     return db

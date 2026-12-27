@@ -81,7 +81,7 @@ class Dashboard:
         self.editor._manage_autostart(name, False)
         self.editor.secret_store.delete_token(name)
         with self.db:
-            for table in ("events", "rolls", "pictures", "placed"):
+            for table in ("events", "rolls", "pictures", "placed", "archived"):
                 self.db.execute("DELETE FROM " + table + " WHERE profile=?", (name,))
 
     def _copy_name(self, name):
@@ -188,10 +188,19 @@ class Dashboard:
                 self.db.execute("INSERT INTO placed VALUES(?,?)", (name, folder))
         return self._state()
 
-    def _place_beside(self, source, name):
-        """Show a copy in the folder of its original; a new preset starts without one."""
+    def _archive(self, name, archived):
+        """Leave a preset out of the main list. It keeps its settings and keeps running."""
         with self.db:
-            self.db.execute("DELETE FROM placed WHERE profile=?", (name,))
+            self.db.execute("INSERT OR IGNORE INTO archived VALUES(?)" if archived
+                            else "DELETE FROM archived WHERE profile=?", (name,))
+        return self._state()
+
+    def _place_beside(self, source, name):
+        """Show a copy in the folder and list of its original; a new preset starts on the main list."""
+        with self.db:
+            for table in ("placed", "archived"):
+                self.db.execute("DELETE FROM " + table + " WHERE profile=?", (name,))
+            self.db.execute("INSERT INTO archived SELECT ? FROM archived WHERE profile=?", (name, source))
             self.db.execute("INSERT INTO placed SELECT ?,folder FROM placed WHERE profile=?", (name, source))
 
     def _manage(self, action, name, payload):
@@ -257,6 +266,7 @@ class Dashboard:
         profiles = []
         found = editor.running_bots()
         placed = dict(self.db.execute("SELECT profile,folder FROM placed"))
+        archived = {row[0] for row in self.db.execute("SELECT profile FROM archived")}
         for name in editor.presets:
             process = editor.bot_processes.get(name)
             bots = found.get(name, [])
@@ -265,7 +275,7 @@ class Dashboard:
             # One process can run several presets; stopping one of them stops them all.
             together = sorted({other for bot in bots for other in bot.presets} - {name})
             profiles.append(dict(name=name, running=running, together=together, folder=placed.get(name, ""),
-                                 stats=stats, values=self._values(name),
+                                 archived=name in archived, stats=stats, values=self._values(name),
                                  webhook=bool(editor.presets[name].get("webhook_url"))))
         panels = {x.title: x.dashboard_panel() for x in editor.extensions if hasattr(x, "dashboard_panel")}
         return dict(profiles=profiles, folders=self._folders(), history=self.history, views=[x.title for x in editor.extensions],
@@ -322,6 +332,8 @@ class Dashboard:
             raise ValueError("Select a saved preset.")
         if action == "move":
             return self._move(name, payload.get("folder"))
+        if action == "archive":
+            return self._archive(name, bool(payload.get("archived")))
         if action in ("duplicate", "delete", "applyAll"):
             return self._manage(action, name, payload)
         if action == "export":
