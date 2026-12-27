@@ -352,7 +352,7 @@ If you're not sure how to get your token or set things up, check the wiki or ask
 
 ## 💬 Discord
 
-There are **310+ people** in the MudaRemote Discord now.
+There are **400+ people** in the MudaRemote Discord now.
 
 People use it for:
 
