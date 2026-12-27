@@ -90,7 +90,7 @@ const kakera=['kakeraP','kakeraD','kakeraC','kakeraL','kakeraW','kakeraR','kaker
 const spheres=['spP','spB','spT','spG','spY','spO','spR','spW','spL','spD','spM','spU']
 const pick=(options:string[],ordered=false)=>(p:Props)=><Crystals {...p} options={options} ordered={ordered}/>
 
-const rolls=['wa','ha','ma','wg','hg','mg','wx','hx','mx']
+const rolls=['wa','ha','ma','wg','hg','mg','wx','hx','mx','wb','hb','mb']
 function RollType({value,label,update}:Props){
  return <select aria-label={label} value={value} onChange={e=>update(e.target.value)}>{(rolls.includes(value)?rolls:[value,...rolls]).map(r=><option key={r}>{r}</option>)}</select>
 }

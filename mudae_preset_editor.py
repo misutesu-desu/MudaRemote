@@ -2383,7 +2383,7 @@ class PresetEditor:
             inner,
             "roll_command",
             "Roll pool",
-            ("wa", "ha", "ma", "wx", "hx", "mx", "wg", "hg", "mg"),
+            ("wa", "ha", "ma", "wx", "hx", "mx", "wg", "hg", "mg", "wb", "hb", "mb"),
             "",
         )
         self.quick_goal_vars["roll"] = self._quick_check(
