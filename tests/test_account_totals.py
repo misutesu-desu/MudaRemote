@@ -97,6 +97,11 @@ class SphereGameResultTests(unittest.TestCase):
         totals.apply_sphere_game_result(900, GAME_NO_STOCK)
         self.assertIsNone(totals.spheres)
 
+    def test_a_dark_sphere_that_changes_color_counts_on_its_own_line(self):
+        text = ("<:spT:1> +304\n<:spD:2> turns into <:spP:3> (Free) +56\n"
+                "<:spD:2> turns into <:spP:3>\n<:spP:3> (Free) +1,224")
+        self.assertEqual(parse_sphere_game_result(text).gains, (304, 56, 1224))
+
     def test_new_gain_lines_count_once_across_edits(self):
         totals = AccountTotals()
         totals.set_total(SPHERES, 1000, SOURCE_TU)

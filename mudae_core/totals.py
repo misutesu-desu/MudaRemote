@@ -27,7 +27,9 @@ _TU_STOCK_RE = re.compile(
 )
 _GAME_STOCK_RE = re.compile(r"\(\s*" + _STOCK + r"\)", re.IGNORECASE)
 _GAME_GAIN_RE = re.compile(
-    r"^\s*(?:" + _EMOJI + r")\s*(?:\(\s*(?:free|gr[a\u00e1]tis)\s*\)\s*)?"
+    # A dark sphere can show its new color and the gain on one line: spD turns into spP (Free) +56
+    r"^\s*(?:(?:<a?:\w+:\d+>|:\w+:)\s*turns\s+into\s*)?"
+    r"(?:" + _EMOJI + r")\s*(?:\(\s*(?:free|gr[a\u00e1]tis)\s*\)\s*)?"
     r"\+\s*\**\s*(?P<num>" + _NUMBER + r")(?=\s|\*|$)",
     re.IGNORECASE,
 )
