@@ -10120,14 +10120,18 @@ def bot_lifecycle_wrapper(preset_name, preset_data):
 _presence = Presence(get_base_path())
 
 
+def _show_running(preset_name, preset_data):
+    if not preset_data.get("_live_preset_push_only"):  # Android shows its own state
+        _presence.add(preset_data.get("_source_preset_name", preset_name))
+
+
 def start_preset_thread(preset_name, preset_data):
     if not preset_data.get("token"):
         print_log("Preset has no token. Save it in the editor or set the preset token environment variable.", preset_name, "ERROR")
         return None
     t = threading.Thread(target=bot_lifecycle_wrapper, args=(preset_name, preset_data), daemon=True)
     t.start()
-    if not preset_data.get("_live_preset_push_only"):  # Android shows its own state
-        _presence.add(preset_data.get("_source_preset_name", preset_name))
+    _show_running(preset_name, preset_data)
     return t
 
 
@@ -10336,6 +10340,7 @@ def run_cli(argv=None):
             prepared = prepare_active_presets([args.preset], presets, start_index=args.stagger_index)
             if prepared:
                 if len(prepared) == 1:
+                    _show_running(*prepared[0])
                     bot_lifecycle_wrapper(*prepared[0])
                 else:
                     launched = [

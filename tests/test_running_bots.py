@@ -9,6 +9,7 @@ import time
 import unittest
 from unittest import mock
 
+import mudae_bot
 import mudae_preset_editor as editor_module
 from mudae_core import running_bots as module
 from mudae_core.running_bots import Presence, running_bots, stop
@@ -78,6 +79,20 @@ class RunningBotsTests(unittest.TestCase):
         with mock.patch.object(module.os, "makedirs", side_effect=PermissionError(13, "denied")):
             Presence(self.base).add("Main")
         self.assertEqual(running_bots(self.base), [])
+
+
+class CommandLineTests(unittest.TestCase):
+    def test_one_account_started_from_a_terminal_is_shown_as_running(self):
+        preset = {"token": "x", "channel_id": "1"}
+        with mock.patch.object(mudae_bot, "load_desktop_presets"), \
+                mock.patch.object(mudae_bot, "cleanup_after_update"), \
+                mock.patch.object(mudae_bot, "load_startup_update_check_setting", return_value=False), \
+                mock.patch.object(mudae_bot, "presets", {"Main": preset}), \
+                mock.patch.object(mudae_bot, "bot_lifecycle_wrapper") as run, \
+                mock.patch.object(mudae_bot, "_presence") as presence:
+            run.side_effect = lambda *_: presence.add.assert_called_once_with("Main")
+            mudae_bot.run_cli(["--preset", "Main"])
+        run.assert_called_once()
 
 
 class StopFromTheAppTests(unittest.TestCase):
