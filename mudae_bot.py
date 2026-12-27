@@ -295,6 +295,7 @@ try:
     )
     from mudae_core.bot_config import configure_client, apply_live_config
     from mudae_core.preset_reload import LivePresetReload, clean_preset, validate_live_preset
+    from mudae_core.running_bots import Presence
     from mudae_core.config import atomic_write_json, load_json, seconds_until_window_end, validate_preset
     from mudae_core.loot import LootAutomation
     from mudae_core.roll_mode import adaptive_slash_ledger
@@ -334,6 +335,7 @@ except (ModuleNotFoundError, ImportError) as core_error:
     )
     from mudae_core.bot_config import configure_client, apply_live_config
     from mudae_core.preset_reload import LivePresetReload, clean_preset, validate_live_preset
+    from mudae_core.running_bots import Presence
     from mudae_core.config import atomic_write_json, load_json, seconds_until_window_end, validate_preset
     from mudae_core.roll_mode import adaptive_slash_ledger
     from mudae_core.loot import LootAutomation
@@ -10111,12 +10113,17 @@ def bot_lifecycle_wrapper(preset_name, preset_data):
         if _mobile_runtime_stop_event.wait(60):
             return
 
+_presence = Presence(get_base_path())
+
+
 def start_preset_thread(preset_name, preset_data):
     if not preset_data.get("token"):
         print_log("Preset has no token. Save it in the editor or set the preset token environment variable.", preset_name, "ERROR")
         return None
     t = threading.Thread(target=bot_lifecycle_wrapper, args=(preset_name, preset_data), daemon=True)
     t.start()
+    if not preset_data.get("_live_preset_push_only"):  # Android shows its own state
+        _presence.add(preset_data.get("_source_preset_name", preset_name))
     return t
 
 

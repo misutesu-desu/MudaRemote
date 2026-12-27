@@ -88,7 +88,7 @@ function Portrait({character,save}:{character:string;save:(src:string)=>Promise<
 }
 type Values = Record<string, any>
 type Field = { label:string; section:string; description:string; type:string; default:any; choices?:Record<string,string> }
-type Profile = { name:string; running:boolean; values:Values; webhook:boolean; stats:{live:Values;today:Values;totals:Values} }
+type Profile = { name:string; running:boolean; together:string[]; values:Values; webhook:boolean; stats:{live:Values;today:Values;totals:Values} }
 type Panel = {actions?:Record<string,string>; inputs?:Record<string,string|string[]>; message?:string; notice:string; busy?:boolean; hint?:string; danger?:string[]; rows:{title:string;detail:string;tag:string;key?:string|number}[]}
 type Data = { updates:Values; profiles:Profile[]; history:{name:string;title:string;time:string}[]; views:string[]; fields:Record<string,Field>; private:string[]; optional:string[]; panels:Record<string,Panel> }
 declare global {interface Window { pywebview:{api:{request:(action:string,payload:Values)=>Promise<{data:Data,error?:string}>}} }}
@@ -269,7 +269,7 @@ function App(){
      <span className={'status '+(p.running?'live':'')}>● {p.running?'Running':'Stopped'}</span>
      <button onClick={()=>go('Wishlist',p.name)} title="Wishlist"><Icon name="Wishlist"/></button>
      <button onClick={()=>go('Settings',p.name)}>Settings</button>
-     <button className={p.running?'danger':'play'} disabled={busy||dirty} onClick={()=>request(p.running?'stop':'start',{name:p.name})}><Icon name={p.running?'Stop':'Play'}/>{p.running?'Stop':'Start'}</button>
+     <button className={p.running?'danger':'play'} disabled={busy||dirty} onClick={()=>(!p.running||!p.together.length||confirm(p.name+' runs in one process with '+p.together.join(', ')+'. Stop all of them?'))&&request(p.running?'stop':'start',{name:p.name})}><Icon name={p.running?'Stop':'Play'}/>{p.running?'Stop':'Start'}</button>
      </div>)}
      {!profiles.some(p=>match(p.name))&&<p className="p-5">No matching presets.</p>}</section>
   </>}

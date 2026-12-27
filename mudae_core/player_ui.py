@@ -67,8 +67,7 @@ class Dashboard:
                 presets[target]["token"] = ""
             name = target
         elif action == "delete":
-            process = editor.bot_processes.get(name)
-            if process and process.poll() is None:
+            if editor.is_running(name):
                 raise ValueError("Stop this preset before deleting it.")
             del presets[name]
         elif action == "applyAll":
@@ -114,11 +113,15 @@ class Dashboard:
     def _state(self):
         editor = self.editor
         profiles = []
+        found = editor.running_bots()
         for name in editor.presets:
             process = editor.bot_processes.get(name)
-            running = process is not None and process.poll() is None
-            stats = player_stats.summary(self.db, name, process.pid if running else None)
-            profiles.append(dict(name=name, running=running, stats=stats, values=self._values(name),
+            bots = found.get(name, [])
+            running = bool(bots) or (process is not None and process.poll() is None)
+            stats = player_stats.summary(self.db, name, bots[0].pid if bots else process.pid if running else None)
+            # One process can run several presets; stopping one of them stops them all.
+            together = sorted({other for bot in bots for other in bot.presets} - {name})
+            profiles.append(dict(name=name, running=running, together=together, stats=stats, values=self._values(name),
                                  webhook=bool(editor.presets[name].get("webhook_url"))))
         panels = {x.title: x.dashboard_panel() for x in editor.extensions if hasattr(x, "dashboard_panel")}
         return dict(profiles=profiles, history=self.history, views=[x.title for x in editor.extensions],
@@ -256,6 +259,8 @@ class Dashboard:
         elif action in ("start", "stop"):
             editor.select_preset(name)
             if action == "start":
+                if editor.is_running(name):
+                    raise ValueError(name + " is already running.")
                 editor.run_bot(saved=True)
                 process = editor.bot_processes.get(name)
                 if process is None or process.poll() is not None:

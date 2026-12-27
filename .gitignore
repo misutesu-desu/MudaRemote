@@ -8,6 +8,7 @@ presets.json
 # Runtime output
 logs.txt*
 logs/
+/running/
 __pycache__/
 *.py[cod]
 

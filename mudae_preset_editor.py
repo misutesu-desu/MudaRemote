@@ -32,6 +32,7 @@ try:
     from mudae_core.fast_setup import rearm, setup_round
     from mudae_core.filters import split_dollar_names
     from mudae_core.key_limit import normalize_scope
+    from mudae_core.running_bots import running_bots, stop as stop_running_bot
     from mudae_core.secrets import SecretStoreError
     from mudae_core.versioning import (
         CURRENT_VERSION,
@@ -53,6 +54,7 @@ except (ModuleNotFoundError, ImportError) as core_error:
     from mudae_core.fast_setup import rearm, setup_round
     from mudae_core.filters import split_dollar_names
     from mudae_core.key_limit import normalize_scope
+    from mudae_core.running_bots import running_bots, stop as stop_running_bot
     from mudae_core.secrets import SecretStoreError
     from mudae_core.versioning import (
         CURRENT_VERSION,
@@ -3888,8 +3890,7 @@ class PresetEditor:
         self.title_label.config(text=preset_name)
         if changed_profile:
             self._show_quick_page("Rolls & claims" if data.get("channel_id") else "Connection")
-        process = self.bot_processes.get(preset_name)
-        if process and process.poll() is None:
+        if self.is_running(preset_name):
             self.run_status_label.configure(text=f"Running: {preset_name}", fg=COLOR_SUCCESS)
         else:
             self.run_status_label.configure(text="Not running", fg=TEXT_MUTED)
@@ -4602,9 +4603,8 @@ class PresetEditor:
             if not self.save_presets():
                 self.presets[preset_name] = deleted_data
                 return
-            process = self.bot_processes.pop(preset_name, None)
-            if process and process.poll() is None:
-                process.terminate()
+            self._stop_processes(preset_name)
+            self.bot_processes.pop(preset_name, None)
             self._manage_autostart(preset_name, False)
             try:
                 self.secret_store.delete_token(preset_name)
@@ -4638,8 +4638,7 @@ class PresetEditor:
         elif not self.save_active_preset(show_success=False, require_runtime=True):
             return
 
-        existing = self.bot_processes.get(self.current_preset)
-        if existing and existing.poll() is None:
+        if self.is_running(self.current_preset):
             messagebox.showinfo("Already Running", f"'{self.current_preset}' is already running.\nSaved changes will be applied automatically where supported; check the bot log.")
             return
 
@@ -4652,10 +4651,10 @@ class PresetEditor:
                 return
 
         try:
-            running_preset_names = [
+            running_preset_names = set(self.running_bots()).union(
                 name for name, process in self.bot_processes.items()
                 if process and process.poll() is None
-            ]
+            )
             stagger_index = sum(
                 max(
                     1,
@@ -4706,19 +4705,43 @@ class PresetEditor:
             self.root.after(1500, lambda: self._poll_bot_process(preset_name))
             return
         self.bot_processes.pop(preset_name, None)
+        # Stopping a bot here ends it with a code of its own; that is not a failure to report.
+        asked = getattr(process, "stop_requested", False) is True
         if self.current_preset == preset_name:
-            self.run_status_label.configure(text=f"Stopped: {preset_name} (exit {exit_code})", fg=COLOR_DANGER)
-        if exit_code != 0:
+            self.run_status_label.configure(
+                text=f"Stopped: {preset_name}" + ("" if asked else f" (exit {exit_code})"),
+                fg=TEXT_MUTED if asked else COLOR_DANGER)
+        if exit_code != 0 and not asked:
             messagebox.showerror("Bot Stopped", f"'{preset_name}' exited with code {exit_code}. Check the logs folder for details.")
+
+    def running_bots(self):
+        """``{preset name: [bot process, ...]}``, also for bots this window did not start."""
+        found = {}
+        for bot in running_bots(get_base_path()):
+            for name in bot.presets:
+                found.setdefault(name, []).append(bot)
+        return found
+
+    def is_running(self, preset_name):
+        process = self.bot_processes.get(preset_name)
+        return bool(process and process.poll() is None) or preset_name in self.running_bots()
+
+    def _stop_processes(self, preset_name):
+        process = self.bot_processes.get(preset_name)
+        if process:
+            process.stop_requested = True
+        for bot in self.running_bots().get(preset_name, ()):
+            stop_running_bot(bot)
+        if process and process.poll() is None:
+            process.terminate()
 
     def stop_bot(self):
         if not self.current_preset:
             return
-        process = self.bot_processes.get(self.current_preset)
-        if not process or process.poll() is not None:
-            messagebox.showinfo("Not Running", f"'{self.current_preset}' is not running from this editor session.")
+        if not self.is_running(self.current_preset):
+            messagebox.showinfo("Not Running", f"'{self.current_preset}' is not running.")
             return
-        process.terminate()
+        self._stop_processes(self.current_preset)
         self.run_status_label.configure(text=f"Stopping: {self.current_preset}", fg=TEXT_MUTED)
 
     def _handle_update_outcome(self, result, subject):
