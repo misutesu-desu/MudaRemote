@@ -1216,7 +1216,7 @@ async def detect_roll_origin(client, message) -> tuple:
             )
 
     # 3. History is only a best-effort fallback for generic/manual ownership.
-    commands = {"w", "h", "m", "wx", "mx", "hx", "wa", "ha", "ma", "mg", "hg", "wg", "mk", str(getattr(client, "roll_command", "") or "").strip().lower()}
+    commands = {"w", "h", "m", "wx", "mx", "hx", "wa", "ha", "ma", "mg", "hg", "wg", "mb", "hb", "wb", "mk", str(getattr(client, "roll_command", "") or "").strip().lower()}
     commands.discard("")
     pattern = re.compile(r"^\s*" + re.escape(client.mudae_prefix) + r"(" + "|".join(map(re.escape, sorted(commands, key=len, reverse=True))) + r")\s*$", re.IGNORECASE)
 
@@ -6621,7 +6621,7 @@ def run_bot(preset_name, preset_data, log_function=print_log):
             return None
         commands = {
             "w", "h", "m", "wx", "mx", "hx", "wa", "ha", "ma",
-            "mg", "hg", "wg", "mk", "rolls",
+            "mg", "hg", "wg", "mb", "hb", "wb", "mk", "rolls",
             str(getattr(client, "roll_command", "") or "").strip().lower(),
         }
         commands.discard("")

@@ -60,7 +60,7 @@ function Choices({value,label,update,options}:Props&{options:string[]}){
   onClick={()=>update(has(o)?chosen.filter(c=>c.toLowerCase()!==o.toLowerCase()):[...chosen,o])}>{o}</button>)}</div>
 }
 
-const rolls=['wa','ha','ma','wg','hg','mg','wx','hx','mx']
+const rolls=['wa','ha','ma','wg','hg','mg','wx','hx','mx','wb','hb','mb']
 function RollType({value,label,update}:Props){
  return <select aria-label={label} value={value} onChange={e=>update(e.target.value)}>{(rolls.includes(value)?rolls:[value,...rolls]).map(r=><option key={r}>{r}</option>)}</select>
 }
