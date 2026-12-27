@@ -250,7 +250,7 @@ function App(){
    {!dirty&&<button className="primary" onClick={()=>startCreate('create')}>Create preset</button>}</section>:<>
   {hero&&<div className="stats">{[
     ['Accounts',running+' / '+profiles.length,'Running','Accounts'],['Play',get('rolling')?((get('use_slash_rolls')?'/':'$')+get('roll_command')):'Off','Roll pool','Settings'],
-    ['Settings',get('min_kakera'),'Min. Kakera','Settings'],['Wishlist',get('wishlist')?.length??0,'Characters','Wishlist']
+    ['Settings',get('min_kakera'),'Min. Kakera','Settings'],['Wishlist',get('wishlist')?.length??0,'Wishes','Wishlist']
   ].map(([icon,count,label,target])=><button key={label} onClick={()=>go(target)}><span><Icon name={icon}/>{label}</span><b>{count}</b></button>)}</div>}
   {(hero||page==='Activity')&&<Earnings profile={current}/>}
   {page==='Accounts'&&<section className="p-5">
