@@ -217,8 +217,12 @@ class AccountTotalsBotTests(unittest.IsolatedAsyncioTestCase):
         bot._sphere_game_response_kind = None
         bot._sphere_game_response_channel_id = None
         edited = SimpleNamespace(**{**vars(first), "content": first.content + "\n<:spB:11> +28"})
-        await bot.events["on_message_edit"](first, edited)
-        await bot.events["on_message_edit"](edited, edited)
+        with mock.patch("mudae_core.player_stats.Recorder.send") as recorded:
+            await bot.events["on_message_edit"](first, edited)
+            await bot.events["on_message_edit"](edited, edited)
+        # Each line keeps its number, so the counter takes it once however often the board is edited.
+        self.assertEqual({call.args for call in recorded.call_args_list},
+                         {("spheres", "900:0", 28), ("spheres", "900:1", 28)})
         self.assertEqual(bot.account_totals.spheres, 1056)
         self.assertEqual(list(bot._own_sphere_result_ids), [first.id])
         logs = [call.args[0] for call in mudae_bot.BotLogger.log.call_args_list

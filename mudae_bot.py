@@ -9154,6 +9154,10 @@ def run_bot(preset_name, preset_data, log_function=print_log):
             while len(tracked) > 50:
                 tracked.pop(next(iter(tracked)))
 
+        # The result grows with every edit, so each line is counted under its own number.
+        for index, amount in enumerate(parse_sphere_game_result(text).gains):
+            stats.send("spheres", f"{message_id}:{index}", amount)
+
         totals = client.account_totals
         before = totals.spheres
         totals.apply_sphere_game_result(message_id, text)

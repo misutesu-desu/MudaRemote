@@ -47,6 +47,7 @@ function Earnings({profile}:{profile:Profile}){
  <div><small>Rolls sent</small><b>{counts.sent||0}</b></div>
  <div><small>Claims</small><b>{counts.claims||0}</b></div>
  <div><small>Kakera earned</small><b>{((counts.kakera||0)+(counts.divorce||0)).toLocaleString()}</b><small>{counts.divorce||0} from divorce</small></div>
+ <div><small>Spheres earned</small><b>{(counts.spheres||0).toLocaleString()}</b><small>from sphere games</small></div>
  </section></>
 }
 const Images=React.createContext<Values>({})

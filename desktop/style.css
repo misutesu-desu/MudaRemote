@@ -51,9 +51,9 @@ footer{bottom:-42px;margin-top:16px;background:#26213d;border:1px solid #654da2}
 @media(max-width:980px){.shell{grid-template-columns:178px minmax(0,1fr)}aside{padding:20px 8px}.brand{font-size:15px}.stats{gap:7px}.stats button{padding:13px 9px}.stats span{font-size:12px}.row{padding:12px;gap:8px}.row button{padding:8px}.row .switch{padding:4px}.status{margin:0}.field input,.field select,.field textarea{max-width:165px}header select{max-width:155px}}
 @media(prefers-reduced-motion:reduce){*{transition:none!important}}
 .brand strong{font-size:20px;letter-spacing:-1px;transform:skewX(-7deg)}.brand i{font-style:normal;color:var(--lilac)}
-.earnings{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));padding:18px 0}
+.earnings{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));padding:18px 0}
 .earnings>div{padding:0 18px;overflow-wrap:anywhere}.earnings>div+div{border-left:1px solid #30354a}
-.earnings b{display:block;font-size:21px;font-variant-numeric:tabular-nums}.earnings>div:first-child b{color:#75e4c3}.earnings>div:last-child b{color:var(--lilac)}
+.earnings b{display:block;font-size:21px;font-variant-numeric:tabular-nums}.earnings>div:first-child b{color:#75e4c3}.earnings>div:nth-child(n+4) b{color:var(--lilac)}
 .portrait{position:relative;display:grid;place-items:center;width:94px;height:120px;background:#312758;border-radius:9px;overflow:hidden;cursor:pointer}
 .portrait input{position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:pointer}.portrait:focus-within{outline:2px solid var(--lilac)}
 .portrait img{width:100%;height:120px;object-fit:cover}.portrait small{position:absolute;bottom:0;background:#090c18bb;color:white;text-align:center;width:100%;pointer-events:none}
