@@ -108,12 +108,12 @@ class StopFromTheAppTests(unittest.TestCase):
         self.process = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
         self.addCleanup(self.process.wait)
         self.addCleanup(self.process.kill)
-        self.editor.bot_processes = {"Main": self.process}
+        self.editor.bot_processes, self.editor.restarting = {"Main": self.process}, {}
 
     def finished(self):
         with mock.patch.object(editor_module, "messagebox") as box:
             self.process.wait(15)
-            self.editor._poll_bot_process("Main")
+            self.editor._poll_bot_process("Main", self.process)
         return box.showerror.call_count
 
     def test_stopping_a_bot_is_not_reported_as_a_failure(self):
@@ -162,7 +162,7 @@ class StartSeveralTests(unittest.TestCase):
         preset = dict(editor_module.build_recommended_preset(), channel_id="123456789012345678")
         self.editor.presets = {name: dict(preset) for name in ("Open", "No token", "A", "B")}
         self.editor.current_preset, self.editor.bot_processes, self.editor.start_turns = "Open", {}, {}
-        self.editor.running_bots = lambda: {"Open": [mock.Mock(pid=1)]}
+        self.editor.running_bots, self.editor.restarting = lambda: {"Open": [mock.Mock(pid=1)]}, {}
 
     def turns(self, popen):
         return {call.args[0][call.args[0].index("--preset") + 1]: call.args[0][-1] for call in popen.call_args_list}

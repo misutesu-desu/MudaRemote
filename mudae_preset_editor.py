@@ -655,6 +655,7 @@ class EmojiOptionPicker(tk.Frame):
 # --- Constants ---
 PRESETS_FILE = os.path.join(get_base_path(), "presets.json")
 BOT_SCRIPT = os.path.join(get_base_path(), "mudae_bot.py")
+RESTART_WAIT_SECONDS = 15  # for a bot to close before it is opened again
 
 # Default values (for display hints)
 DEFAULTS = {
@@ -1339,6 +1340,7 @@ class PresetEditor:
         self.subframe_controls = {}  # Map of subframe -> control_key
         self.secret_store = SecretStore(get_base_path())
         self.bot_processes = {}
+        self.restarting = {}  # preset name -> how long to wait for its old process to end
         self.start_turns = {}  # preset name -> when the accounts it started have had their turn
         self._update_busy = False
         self._update_events = queue.Queue()
@@ -1429,6 +1431,9 @@ class PresetEditor:
 
     def on_close(self):
         """Prompt to save changes when closing the window."""
+        if self.restarting:  # they are closed right now and would stay closed
+            self.root.after(200, self.on_close)
+            return
         if self.prompt_unsaved_changes():
             for extension in self.extensions:
                 closer = getattr(extension, "on_close", None)
@@ -4676,6 +4681,48 @@ class PresetEditor:
                 started.append(name)
         return started, problems
 
+    def restart_presets(self, preset_names):
+        """Close the running ones and open each again as soon as it has ended.
+
+        A preset that could not start again keeps running.
+        Returns the names that restart and what keeps the others from it."""
+        found, ready, problems = self.running_bots(), [], {}
+        for name in preset_names:
+            if name in ready or name in self.restarting or not self.is_running(name):
+                continue
+            # Presets in one process close together, so they also come back together.
+            group = [name] + sorted({other for bot in found.get(name, ()) for other in bot.presets
+                                     if other in self.presets and other not in ready} - {name})
+            try:
+                for member in group:
+                    self._check_can_run(member)
+                ready.extend(group)
+            except ValueError as error:
+                problems[name] = str(error)
+        if ready:
+            self._stop_processes(*ready)
+            for name in ready:
+                self.start_turns.pop(name, None)
+                self.restarting[name] = time.monotonic() + RESTART_WAIT_SECONDS
+            self.root.after(200, self._finish_restarts)
+        return ready, problems
+
+    def _finish_restarts(self):
+        """Open what has closed by now and look again later for the rest, so the window never waits."""
+        for name, deadline in list(self.restarting.items()):
+            closed = not self._has_process(name)
+            if not closed and time.monotonic() < deadline:
+                continue
+            if self.restarting.pop(name, None) is None:
+                continue  # stopped while a message was open
+            if closed:
+                self.bot_processes.pop(name, None)
+                self._launch_bot(name)
+            else:
+                messagebox.showerror("Not Restarted", f"'{name}' did not close in time, so it was not started again.")
+        if self.restarting:
+            self.root.after(200, self._finish_restarts)
+
     def _launch_bot(self, preset_name):
         """Open the bot process. It waits behind the launches whose turn is not over yet."""
         is_frozen = getattr(sys, 'frozen', False)
@@ -4723,17 +4770,16 @@ class PresetEditor:
             self.start_turns[preset_name] = now + active_stagger_seconds(stagger_index + accounts)
             if preset_name == self.current_preset:
                 self.run_status_label.configure(text=f"Running: {preset_name}", fg=COLOR_SUCCESS)
-            self.root.after(1500, lambda name=preset_name: self._poll_bot_process(name))
+            self.root.after(1500, lambda: self._poll_bot_process(preset_name, process))
         except Exception as e:
             messagebox.showerror("Error", f"Failed to start bot:\n{e}")
 
-    def _poll_bot_process(self, preset_name):
-        process = self.bot_processes.get(preset_name)
-        if not process:
-            return
+    def _poll_bot_process(self, preset_name, process):
+        if self.bot_processes.get(preset_name) is not process:
+            return  # restarted; the new process has its own check
         exit_code = process.poll()
         if exit_code is None:
-            self.root.after(1500, lambda: self._poll_bot_process(preset_name))
+            self.root.after(1500, lambda: self._poll_bot_process(preset_name, process))
             return
         self.bot_processes.pop(preset_name, None)
         # Stopping a bot here ends it with a code of its own; that is not a failure to report.
@@ -4754,10 +4800,15 @@ class PresetEditor:
         return found
 
     def is_running(self, preset_name):
+        return preset_name in self.restarting or self._has_process(preset_name)
+
+    def _has_process(self, preset_name):
         process = self.bot_processes.get(preset_name)
         return bool(process and process.poll() is None) or preset_name in self.running_bots()
 
     def _stop_processes(self, *preset_names):
+        for name in preset_names:
+            self.restarting.pop(name, None)
         found = self.running_bots()
         # Presets that share a process are stopped once.
         bots = {bot.pid: bot for name in preset_names for bot in found.get(name, ())}

@@ -104,7 +104,7 @@ const paths:Record<string,string> = {
  'AI Assistant':'M4 5h16v11H11l-5 4v-4H4z M8 9h8M8 12h5',
  Account:'M12 3a4 4 0 100 8 4 4 0 000-8 M4 21v-1a6 6 0 016-6h4a6 6 0 016 6v1',
  Versions:'M12 3v11m-4-4 4 4 4-4M4 17v4h16v-4',
- Play:'M6 4l13 8-13 8z', Stop:'M5 5h14v14H5z', Arrow:'M5 12h14m-6-6 6 6-6 6',
+ Play:'M6 4l13 8-13 8z', Restart:'M20 12a8 8 0 11-2.5-5.8M20 3v5h-5', Stop:'M5 5h14v14H5z', Arrow:'M5 12h14m-6-6 6 6-6 6',
  More:'M4 6h16M4 12h16M4 18h16'
 }
 function Icon({name}:{name:string}) {
@@ -203,6 +203,11 @@ function App(){
    if(confirm('Delete '+list.length+(list.length===1?' preset':' presets')+' including history and pictures? This cannot be undone.\n\n'+names(list).join('\n')+
      (kept.length?'\n\nStill running, so not deleted: '+names(kept).join(', '):'')))onChosen('delete',list)
  }
+ const restart=(names:string[])=>request('restart',{names})
+ async function save(){
+   if(!await request('save',{name:selected,before:base,changes:draft}))return false
+   edit({});preview('');return true
+ }
  const navigation=['Overview','Accounts','Wishlist','Settings','Activity']
  const match=(s:string)=>s.toLowerCase().includes(query.trim().toLowerCase())
  const items:string[]=Array.isArray(get(list))?get(list):[]
@@ -284,7 +289,9 @@ function App(){
     <button className="danger" disabled={busy||dirty||current.running} onClick={()=>confirm('Delete '+current.name+' including its history and pictures?')&&run('delete')}>Delete</button>
     </div></section>}
   {(hero||page==='Accounts')&&<>
-    <div className="heading"><h2>Your accounts</h2>{hero?<button className="link" onClick={()=>go('Accounts')}>View all <Icon name="Arrow"/></button>:<input placeholder="Find a preset" value={query} onChange={e=>search(e.target.value)}/>}</div>
+    <div className="heading"><h2>Your accounts</h2><div className="flex gap-3 items-center">
+     {running>0&&<button disabled={busy||dirty} title="Close every running preset and start it again" onClick={()=>restart(profiles.filter(p=>p.running).map(p=>p.name))}><Icon name="Restart"/>Restart all</button>}
+     {hero?<button className="link" onClick={()=>go('Accounts')}>View all <Icon name="Arrow"/></button>:<input placeholder="Find a preset" value={query} onChange={e=>search(e.target.value)}/>}</div></div>
     {!hero&&<div className="flex flex-wrap gap-2 mb-4 items-center">
      <label className="pick"><input type="checkbox" checked={!!chosen.length&&chosen.length===profiles.length} onChange={e=>pickAccounts(e.target.checked?names(profiles):[])}/>{chosen.length?chosen.length+' selected':'Select all'}</label>
      <button disabled={busy||dirty||!chosen.length} onClick={()=>onChosen('export')}>Copy without secrets</button>
@@ -301,6 +308,7 @@ function App(){
      <span className={'status '+(p.running?'live':'')}>● {p.running?'Running':'Stopped'}</span>
      <button onClick={()=>go('Wishlist',p.name)} title="Wishlist"><Icon name="Wishlist"/></button>
      <button onClick={()=>go('Settings',p.name)}>Settings</button>
+     {p.running&&<button className="restart" disabled={busy||dirty} onClick={()=>restart([p.name])}><Icon name="Restart"/>Restart</button>}
      <button className={p.running?'danger':'play'} disabled={busy||dirty} onClick={()=>(!p.running||!p.together.length||confirm(p.name+' runs in one process with '+p.together.join(', ')+'. Stop all of them?'))&&request(p.running?'stop':'start',{name:p.name})}><Icon name={p.running?'Stop':'Play'}/>{p.running?'Stop':'Start'}</button>
      </div>)}
      {!profiles.some(p=>match(p.name))&&<p className="p-5">No matching presets.</p>}</section>
@@ -347,9 +355,8 @@ function App(){
    </div></div>}
   </>}
   {dirty&&<footer><b>{invalidKeys.length?'Check '+invalidKeys.map(name).join(', '):Object.keys(draft).length+' pending · '+selected}</b><button className="ml-auto" onClick={()=>{edit({});warn('')}}>Discard</button>
-   <button disabled={!current||busy||invalidKeys.length>0} className="primary" onClick={async()=>{
-     if(await request('save',{name:selected,before:base,changes:draft})){edit({});preview('')}
-   }}>Save changes</button></footer>}
+   {current?.running&&<button disabled={busy||invalidKeys.length>0} onClick={async()=>{if(await save())restart([selected])}}>Apply and Restart</button>}
+   <button disabled={!current||busy||invalidKeys.length>0} className="primary" onClick={save}>Save changes</button></footer>}
  </main></div></Icons.Provider>
 }
 function Control({field:f,value,update,setting}:{setting:string,field:Field,value:any,update:(v:any)=>void}){
