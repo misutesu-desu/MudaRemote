@@ -76,6 +76,19 @@ class PlayerDashboardTests(unittest.TestCase):
         self.dashboard.request("delete", dict(name="Copy"))
         self.assertEqual(set(self.editor.presets), {"Main", "Second"})
 
+    def test_restart_reports_what_could_not_restart(self):
+        self.editor.presets["Alt"] = dict(self.original)
+        self.editor.restart_presets.return_value = (["Main"], {})
+        state = self.dashboard.request("restart", dict(names=["Alt", "Main", "Gone"]))
+        self.editor.restart_presets.assert_called_once_with(["Main", "Alt"])
+        self.assertEqual([(h["name"], h["title"]) for h in state["history"]], [("Main", "Restarted")])
+        self.editor.restart_presets.return_value = (["Main"], {"Alt": "Token is missing."})
+        with self.assertRaisesRegex(ValueError, "Not restarted:\nAlt: Token is missing."):
+            self.dashboard.request("restart", dict(names=["Main", "Alt"]))
+        self.editor.restart_presets.return_value = ([], {})
+        with self.assertRaisesRegex(ValueError, "no longer running"):
+            self.dashboard.request("restart", dict(names=["Main"]))
+
     def test_bundle_covers_all_generated_settings_and_defaults(self):
         with tempfile.TemporaryDirectory() as directory:
             generate_schema(str(Path(__file__).resolve().parents[1]), directory)

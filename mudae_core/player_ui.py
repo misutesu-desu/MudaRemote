@@ -127,6 +127,16 @@ class Dashboard:
                         (("startup", "startup_update_check_var"), ("beta", "beta_channel_var"))
                         if hasattr(editor, attr)})
 
+    def _restart(self, names):
+        restarted, problems = self.editor.restart_presets([name for name in self.editor.presets if name in names])
+        now = datetime.now().strftime("%H:%M:%S")
+        self.history = ([dict(name=name, title="Restarted", time=now) for name in restarted] + self.history)[:100]
+        if problems:
+            raise ValueError("Not restarted:\n" + "\n".join("{}: {}".format(*item) for item in problems.items()))
+        if not restarted:
+            raise ValueError("It is no longer running. Use Start instead.")
+        return self._state()
+
     def request(self, action, payload):
         editor = self.editor
         if action == "init":
@@ -154,6 +164,8 @@ class Dashboard:
             raise ValueError("Another operation is still in progress.")
         if action == "create":
             return self._manage(action, name, payload)
+        if action == "restart":
+            return self._restart(payload.get("names") or [])
         if name not in editor.presets:
             raise ValueError("Select a saved preset.")
         if action in ("duplicate", "delete", "applyAll"):

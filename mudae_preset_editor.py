@@ -4630,11 +4630,7 @@ class PresetEditor:
             return
 
         if saved:
-            data = self.presets[self.current_preset]
-            tokens = self.secret_store.get_tokens(self.current_preset, data.get("tokens") or data.get("token", ""))
-            errors = validate_preset(data, resolved_token=tokens, require_runtime=True)
-            if errors:
-                raise ValueError("\n".join(errors))
+            self._check_can_run(self.current_preset)
         elif not self.save_active_preset(show_success=False, require_runtime=True):
             return
 
@@ -4643,6 +4639,49 @@ class PresetEditor:
             messagebox.showinfo("Already Running", f"'{self.current_preset}' is already running.\nSaved changes will be applied automatically where supported; check the bot log.")
             return
 
+        self._launch_bot(self.current_preset)
+
+    def _check_can_run(self, preset_name):
+        data = self.presets[preset_name]
+        tokens = self.secret_store.get_tokens(preset_name, data.get("tokens") or data.get("token", ""))
+        errors = validate_preset(data, resolved_token=tokens, require_runtime=True)
+        if errors:
+            raise ValueError("\n".join(errors))
+
+    def restart_presets(self, preset_names):
+        """Close the running ones and open them again together, none waiting for a turn.
+
+        A preset that could not start again keeps running.
+        Returns the restarted names and what kept the others from it."""
+        ready, problems = {}, {}
+        for name in preset_names:
+            process = self.bot_processes.get(name)
+            if process is None or process.poll() is not None:
+                continue
+            try:
+                self._check_can_run(name)
+                ready[name] = process
+            except ValueError as error:
+                problems[name] = str(error)
+        for process in ready.values():
+            process.terminate()
+        restarted = []
+        for name, process in ready.items():
+            try:
+                process.wait(timeout=10)
+            except subprocess.TimeoutExpired:
+                problems[name] = "It did not close in time."
+                continue
+            self.bot_processes.pop(name, None)
+            self._launch_bot(name, stagger_index=0)
+            if name in self.bot_processes:
+                restarted.append(name)
+            else:
+                problems[name] = "It was closed but could not start again."
+        return restarted, problems
+
+    def _launch_bot(self, preset_name, stagger_index=None):
+        """Open the bot process. Without a given turn it waits behind the bots already running."""
         is_frozen = getattr(sys, 'frozen', False)
 
         if not is_frozen:
@@ -4652,58 +4691,59 @@ class PresetEditor:
                 return
 
         try:
-            running_preset_names = [
-                name for name, process in self.bot_processes.items()
-                if process and process.poll() is None
-            ]
-            stagger_index = sum(
-                max(
-                    1,
-                    len(self.secret_store.get_tokens(
-                        name,
-                        self.presets.get(name, {}).get("token", ""),
-                    )),
+            if stagger_index is None:
+                running_preset_names = [
+                    name for name, process in self.bot_processes.items()
+                    if process and process.poll() is None
+                ]
+                stagger_index = sum(
+                    max(
+                        1,
+                        len(self.secret_store.get_tokens(
+                            name,
+                            self.presets.get(name, {}).get("token", ""),
+                        )),
+                    )
+                    for name in running_preset_names
                 )
-                for name in running_preset_names
-            )
             player_env = dict(os.environ, MUDAREMOTE_PLAYER_DB=os.path.join(get_base_path(), "player.sqlite3"))
             if is_frozen:
                 # In frozen (.exe) mode, sys.executable IS the .exe itself.
                 # We relaunch the same .exe with --preset to run in headless bot mode.
                 if sys.platform == "win32":
                     process = subprocess.Popen(
-                        [sys.executable, "--preset", self.current_preset, "--stagger-index", str(stagger_index)],
+                        [sys.executable, "--preset", preset_name, "--stagger-index", str(stagger_index)],
                         creationflags=subprocess.CREATE_NEW_CONSOLE, env=player_env
                     )
                 else:
                     process = subprocess.Popen(
-                        [sys.executable, "--preset", self.current_preset, "--stagger-index", str(stagger_index)], env=player_env
+                        [sys.executable, "--preset", preset_name, "--stagger-index", str(stagger_index)], env=player_env
                     )
             else:
                 # In script (.py) mode, launch python with the bot script
                 if sys.platform == "win32":
                     process = subprocess.Popen(
-                        [sys.executable, BOT_SCRIPT, "--preset", self.current_preset, "--stagger-index", str(stagger_index)],
+                        [sys.executable, BOT_SCRIPT, "--preset", preset_name, "--stagger-index", str(stagger_index)],
                         creationflags=subprocess.CREATE_NEW_CONSOLE, env=player_env
                     )
                 else:
                     process = subprocess.Popen(
-                        [sys.executable, BOT_SCRIPT, "--preset", self.current_preset, "--stagger-index", str(stagger_index)], env=player_env
+                        [sys.executable, BOT_SCRIPT, "--preset", preset_name, "--stagger-index", str(stagger_index)], env=player_env
                     )
 
-            self.bot_processes[self.current_preset] = process
-            self.run_status_label.configure(text=f"Running: {self.current_preset}", fg=COLOR_SUCCESS)
-            self.root.after(1500, lambda name=self.current_preset: self._poll_bot_process(name))
+            self.bot_processes[preset_name] = process
+            if preset_name == self.current_preset:
+                self.run_status_label.configure(text=f"Running: {preset_name}", fg=COLOR_SUCCESS)
+            self.root.after(1500, lambda: self._poll_bot_process(preset_name, process))
         except Exception as e:
             messagebox.showerror("Error", f"Failed to start bot:\n{e}")
 
-    def _poll_bot_process(self, preset_name):
-        process = self.bot_processes.get(preset_name)
-        if not process:
-            return
+    def _poll_bot_process(self, preset_name, process):
+        if self.bot_processes.get(preset_name) is not process:
+            return  # restarted; the new process has its own check
         exit_code = process.poll()
         if exit_code is None:
-            self.root.after(1500, lambda: self._poll_bot_process(preset_name))
+            self.root.after(1500, lambda: self._poll_bot_process(preset_name, process))
             return
         self.bot_processes.pop(preset_name, None)
         if self.current_preset == preset_name:
