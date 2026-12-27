@@ -13,7 +13,7 @@
     {
       "path": "mudae_preset_editor.py",
       "url": "https://raw.githubusercontent.com/misutesu-desu/MudaRemote/v5.3.20/mudae_preset_editor.py",
-      "sha256": "471e94a6a986e8752be673ebbb02421ffb6db96376ec21e10f3401feeb057ac6"
+      "sha256": "93f0eef9e41bd8197570c9d569cfb489c7c4a9ea0820e7ceaadeb23b59dddc37"
     },
     {
       "path": "mudae_core/__init__.py",
@@ -213,7 +213,7 @@
     {
       "path": "mudae_core/running_bots.py",
       "url": "https://raw.githubusercontent.com/misutesu-desu/MudaRemote/v5.3.20/mudae_core/running_bots.py",
-      "sha256": "7f5e19af62c6b69f83aad5229cba99373ec8563d698d1ea9b363605cac69a7db"
+      "sha256": "2dff8071b29adc04c3fc66d44d7975fc0d660cfa3abe7a19a32d078a92d6e44a"
     }
   ],
   "apk_version": "1.2.37",

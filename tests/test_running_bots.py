@@ -24,6 +24,10 @@ for name in sys.argv[2:]:
 print("ready", flush=True)
 time.sleep(60)
 """
+LAUNCHER = """
+import subprocess, sys
+subprocess.Popen([sys.executable, "-c", sys.argv[1], sys.argv[2], "Main"]).wait()
+"""
 
 
 class RunningBotsTests(unittest.TestCase):
@@ -115,6 +119,34 @@ class StopFromTheAppTests(unittest.TestCase):
     def test_stopping_a_bot_is_not_reported_as_a_failure(self):
         self.editor._stop_processes("Main")
         self.assertEqual(self.finished(), 0)
+
+    @unittest.skipUnless(os.name == "nt", "the executable starts its bot through a second process on Windows")
+    def test_a_bot_that_is_not_listed_yet_ends_with_its_launcher(self):
+        with tempfile.TemporaryDirectory() as folder:
+            launcher = subprocess.Popen([sys.executable, "-c", LAUNCHER, BOT, folder], cwd=ROOT, stdout=subprocess.PIPE)
+            self.addCleanup(launcher.stdout.close)
+            self.assertEqual(launcher.stdout.readline().strip(), b"ready")
+            self.editor.bot_processes = {"Main": launcher}
+            self.editor._stop_processes("Main")
+            launcher.wait(15)
+            deadline = time.time() + 5
+            while running_bots(folder) and time.time() < deadline:
+                time.sleep(0.05)
+            left = running_bots(folder)
+            for bot in left:
+                stop(bot)
+            self.assertEqual(left, [])
+
+    def test_a_listed_bot_is_ended_and_its_launcher_left_to_clean_up(self):
+        launcher = mock.Mock(pid=1, **{"poll.return_value": None})
+        self.editor.bot_processes = {"Main": launcher}
+        self.editor.running_bots = lambda: {"Main": [module.RunningBot(2, ["Main"])]}
+        with mock.patch.object(editor_module, "stop_running_bot") as end, \
+                mock.patch.object(editor_module, "end_process_tree") as end_tree:
+            self.editor._stop_processes("Main")
+        end.assert_called_once_with(module.RunningBot(2, ["Main"]))
+        end_tree.assert_not_called()
+        launcher.terminate.assert_not_called()
 
     def test_a_bot_that_ends_by_itself_still_is(self):
         self.process.kill()

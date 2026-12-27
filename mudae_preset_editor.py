@@ -32,7 +32,7 @@ try:
     from mudae_core.fast_setup import rearm, setup_round
     from mudae_core.filters import split_dollar_names
     from mudae_core.key_limit import normalize_scope
-    from mudae_core.running_bots import running_bots, stop as stop_running_bot
+    from mudae_core.running_bots import end_process_tree, running_bots, stop as stop_running_bot
     from mudae_core.secrets import SecretStoreError
     from mudae_core.versioning import (
         CURRENT_VERSION,
@@ -54,7 +54,7 @@ except (ModuleNotFoundError, ImportError) as core_error:
     from mudae_core.fast_setup import rearm, setup_round
     from mudae_core.filters import split_dollar_names
     from mudae_core.key_limit import normalize_scope
-    from mudae_core.running_bots import running_bots, stop as stop_running_bot
+    from mudae_core.running_bots import end_process_tree, running_bots, stop as stop_running_bot
     from mudae_core.secrets import SecretStoreError
     from mudae_core.versioning import (
         CURRENT_VERSION,
@@ -4761,14 +4761,16 @@ class PresetEditor:
         found = self.running_bots()
         # Presets that share a process are stopped once.
         bots = {bot.pid: bot for name in preset_names for bot in found.get(name, ())}
-        started_here = [self.bot_processes[name] for name in preset_names if self.bot_processes.get(name)]
-        for process in started_here:
+        started_here = {name: self.bot_processes[name] for name in preset_names if self.bot_processes.get(name)}
+        for process in started_here.values():
             process.stop_requested = True
         for bot in bots.values():
             stop_running_bot(bot)
-        for process in started_here:
-            if process.pid not in bots and process.poll() is None:
-                process.terminate()
+        for name, process in started_here.items():
+            # The executable's own launcher ends after its bot and removes its temporary files.
+            # A bot that is still opening is not listed yet, so everything under the launcher goes.
+            if name not in found and process.poll() is None:
+                end_process_tree(process)
 
     def stop_bot(self):
         if not self.current_preset:

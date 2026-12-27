@@ -6,6 +6,7 @@ when the process ends, even after a crash, so a file that can be locked belongs 
 import json
 import os
 import signal
+import subprocess
 import threading
 import time
 from collections import namedtuple
@@ -128,3 +129,16 @@ def stop(bot):
         # Windows says "invalid parameter" (87) for a process that is already gone.
         if not isinstance(error, ProcessLookupError) and getattr(error, "winerror", None) != 87:
             raise
+
+
+def end_process_tree(process):
+    """End a process with everything it started. On Windows its children would outlive it."""
+    if os.name == "nt":
+        try:
+            subprocess.run(["taskkill", "/PID", str(process.pid), "/T", "/F"], timeout=10,
+                           stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                           creationflags=subprocess.CREATE_NO_WINDOW)
+        except (OSError, subprocess.SubprocessError):
+            pass
+    if process.poll() is None:
+        process.terminate()
