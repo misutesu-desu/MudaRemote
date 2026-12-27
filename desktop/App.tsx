@@ -90,7 +90,7 @@ function Portrait({character,save}:{character:string;save:(src:string)=>Promise<
 }
 type Values = Record<string, any>
 type Field = { label:string; section:string; description:string; type:string; default:any; choices?:Record<string,string> }
-type Profile = { name:string; running:boolean; folder:string; archived:boolean; together:string[]; values:Values; webhook:boolean; stats:{live:Values;today:Values;totals:Values} }
+type Profile = { name:string; running:boolean; folder:string; archived:boolean; together:string[]; used:number|null; edited:number|null; values:Values; webhook:boolean; stats:{live:Values;today:Values;totals:Values} }
 type Panel = {actions?:Record<string,string>; inputs?:Record<string,string|string[]>; message?:string; notice:string; busy?:boolean; hint?:string; danger?:string[]; rows:{title:string;detail:string;tag:string;key?:string|number}[]}
 type Data = { updates:Values; icons:Record<string,string>; profiles:Profile[]; folders:{name:string;closed:boolean}[]; sort:string; history:{name:string;title:string;time:string}[]; views:string[]; fields:Record<string,Field>; private:string[]; optional:string[]; panels:Record<string,Panel> }
 declare global {interface Window { pywebview:{api:{request:(action:string,payload:Values)=>Promise<{data:Data,error?:string}>}} }}
@@ -113,11 +113,19 @@ function Icon({name}:{name:string}) {
 }
 const byName=(a:Profile,b:Profile)=>a.name.localeCompare(b.name,undefined,{numeric:true,sensitivity:'base'})
 const wishes=(p:Profile)=>p.values.wishlist?.length||0, pool=(p:Profile)=>String(p.values.roll_command||'')
-// Equal ones follow the alphabet.
-const orders:Record<string,Order<Profile>>={
+// A preset without a date counts as the oldest; equal ones follow the alphabet.
+const byDate=(key:'used'|'edited')=>(a:Profile,b:Profile)=>(a[key]||0)-(b[key]||0)||byName(a,b)
+const orders:Record<string,Order<Profile>&{date?:'used'|'edited'}>={
  '':{label:'My order'}, name:{label:'ABC',compare:byName},
  wishlist:{label:'Wishlist amount',down:true,compare:(a,b)=>wishes(a)-wishes(b)||byName(a,b)},
- roll:{label:'Roll pool',compare:(a,b)=>pool(a).localeCompare(pool(b))||byName(a,b)}
+ roll:{label:'Roll pool',compare:(a,b)=>pool(a).localeCompare(pool(b))||byName(a,b)},
+ used:{label:'Date used',date:'used',down:true,compare:byDate('used')},
+ edited:{label:'Date edited',date:'edited',down:true,compare:byDate('edited')}
+}
+const day=(seconds:number)=>{
+ const d=new Date(seconds*1000), days=Math.round((new Date().setHours(0,0,0,0)-new Date(d).setHours(0,0,0,0))/864e5)
+ const time=d.toLocaleTimeString(undefined,{hour:'2-digit',minute:'2-digit'})
+ return days===0?'today '+time:days===1?'yesterday '+time:d.toLocaleDateString(undefined,{day:'numeric',month:'short',year:'numeric'})
 }
 const lists:Record<string,string>={wishlist:'Characters',series_wishlist:'Series',avoid_list:'Never claim'}
 const strategies:Record<string,Values>={
@@ -174,6 +182,7 @@ function App(){
  if(!data)return <main>{error||'Opening your presets...'}</main>
  const {profiles,folders,fields,views,history}=data
  const {by,down}=readSort(data.sort,orders), shown=sorted(profiles,orders[by],down)
+ const dated=orders[by].date
  const current=profiles.find(p=>p.name===selected) || (!dirty?profiles.find(p=>!p.archived)||profiles[0]:undefined)
  const values={...(dirty?base:current?.values),...draft}
  const get=(key:string)=>values[key]??fields[key]?.default
@@ -261,7 +270,7 @@ function App(){
      <div className={'row'+(hero?'':' account')+(!hero&&picked.includes(p.name)?' picked':'')} key={p.name}>
      {!hero&&<input type="checkbox" aria-label={'Select '+p.name} checked={picked.includes(p.name)} onChange={()=>{}} onClick={e=>choose(p.name,e.shiftKey)}/>}
      <button className="identity" title={hero?undefined:'Ctrl+click or Shift+click to select'} onClick={e=>!hero&&(e.ctrlKey||e.metaKey||e.shiftKey)?choose(p.name,e.shiftKey):go('Settings',p.name)}><span className={'avatar tone'+i%4}>{p.name.slice(0,2).toUpperCase()}</span>
-     <span className="truncate">{p.name}<small>{p.values.roll_command||'—'} · {p.values.wishlist?.length||0} wishes</small></span></button>
+     <span className="truncate">{p.name}<small>{p.values.roll_command||'—'} · {p.values.wishlist?.length||0} wishes{dated&&' · '+(p[dated]?dated+' '+day(p[dated]!):'not '+dated+' yet')}</small></span></button>
      <span className={'status '+(p.running?'live':'')}>● {p.running?'Running':'Stopped'}</span>
      {!hero&&<select className="folder-of" aria-label={'Folder of '+p.name} title="Folder" disabled={busy} value={folders.findIndex(f=>f.name===p.folder)} onChange={e=>{const i=Number(e.target.value);i===-2?nameFolder({move:p.name,text:''}):request('move',{name:p.name,folder:folders[i]?.name})}}>
       <option value={-1}>No folder</option>{folders.map((f,i)=><option key={f.name} value={i}>{f.name}</option>)}<option value={-2}>New folder…</option></select>}

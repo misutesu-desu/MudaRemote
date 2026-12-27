@@ -5,6 +5,7 @@ import json
 import copy
 import multiprocessing
 import threading
+import time
 from datetime import datetime
 from pathlib import Path
 
@@ -60,11 +61,17 @@ class Dashboard:
         self.history = []
         folders = [Path(__file__).resolve().parents[1]] + ([Path(directory)] if directory else [])
         self.icons = crystal_icons(*[folder / "mudae_emoji_assets" for folder in folders])
+        self.directory = directory
         self.db = player_stats.connect(str(Path(directory) / "player.sqlite3") if directory else ":memory:")
 
     def _tokens(self, name):
         source = self.editor.presets[name]
         return self.editor.secret_store.get_tokens(name, source.get("tokens") or source.get("token", ""))
+
+    def _edited(self, *names):
+        """Remember when settings were changed in this window."""
+        with self.db:
+            self.db.executemany("INSERT OR REPLACE INTO edited VALUES(?,?)", [(name, time.time()) for name in names])
 
     def _copy(self, name, target):
         presets = self.editor.presets
@@ -81,7 +88,7 @@ class Dashboard:
         self.editor._manage_autostart(name, False)
         self.editor.secret_store.delete_token(name)
         with self.db:
-            for table in ("events", "rolls", "pictures", "placed", "archived"):
+            for table in ("events", "rolls", "pictures", "placed", "archived", "edited"):
                 self.db.execute("DELETE FROM " + table + " WHERE profile=?", (name,))
 
     def _copy_name(self, name):
@@ -132,6 +139,7 @@ class Dashboard:
                 raise
             for name, target in zip(names, copies):
                 self._place_beside(name, target)
+            self._edited(*copies)
             if command == "delete":
                 for name in names:
                     self._forget(name)
@@ -243,6 +251,9 @@ class Dashboard:
             raise ValueError("Could not save presets.")
         if action in ("create", "duplicate"):
             self._place_beside(source, name)
+            self._edited(name)
+        elif action == "applyAll":
+            self._edited(*(key for key in presets if key != name))
         if action == "delete":
             self._forget(name)
             name = next(iter(presets), None)
@@ -267,6 +278,8 @@ class Dashboard:
         found = editor.running_bots()
         placed = dict(self.db.execute("SELECT profile,folder FROM placed"))
         archived = {row[0] for row in self.db.execute("SELECT profile FROM archived")}
+        used = player_stats.last_used(self.directory) if self.directory else {}
+        edited = dict(self.db.execute("SELECT profile,seen FROM edited"))
         for name in editor.presets:
             process = editor.bot_processes.get(name)
             bots = found.get(name, [])
@@ -275,7 +288,8 @@ class Dashboard:
             # One process can run several presets; stopping one of them stops them all.
             together = sorted({other for bot in bots for other in bot.presets} - {name})
             profiles.append(dict(name=name, running=running, together=together, folder=placed.get(name, ""),
-                                 archived=name in archived, stats=stats, values=self._values(name),
+                                 archived=name in archived, used=used.get(player_stats.log_stem(name)),
+                                 edited=edited.get(name), stats=stats, values=self._values(name),
                                  webhook=bool(editor.presets[name].get("webhook_url"))))
         panels = {x.title: x.dashboard_panel() for x in editor.extensions if hasattr(x, "dashboard_panel")}
         chosen = self.db.execute("SELECT value FROM view WHERE name='sort'").fetchone()
@@ -387,6 +401,7 @@ class Dashboard:
                     raise ValueError("Could not update account.")
             else:
                 raise ValueError("Unknown field.")
+            self._edited(name)
             editor.select_preset(name)
             return self._state()
         if action in ("rearm", "perk"):
@@ -433,6 +448,7 @@ class Dashboard:
             if not editor.save_presets():
                 editor.presets[name] = original
                 raise ValueError("Saving failed.")
+            self._edited(name)
             if "autostart" in patch:
                 editor._manage_autostart(name, updated["autostart"])
             if editor.current_preset == name:

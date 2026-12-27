@@ -260,11 +260,49 @@ class PlayerDashboardTests(unittest.TestCase):
     def test_the_chosen_order_is_kept_and_only_changes_the_view(self):
         self.editor.presets["Alt"] = dict(self.original)
         self.assertEqual(self.dashboard.request("state", {})["sort"], "")
-        self.dashboard.request("sort", dict(by="wishlist"))
+        self.dashboard.request("sort", dict(by="used"))
         state = self.dashboard.request("state", {})
-        self.assertEqual((state["sort"], [p["name"] for p in state["profiles"]]), ("wishlist", ["Main", "Alt"]))
+        self.assertEqual((state["sort"], [p["name"] for p in state["profiles"]]), ("used", ["Main", "Alt"]))
         self.editor.save_presets.assert_not_called()
         self.editor._manage_autostart.assert_not_called()
+
+    def test_last_used_comes_from_the_logs(self):
+        with tempfile.TemporaryDirectory() as base:
+            logs = Path(base, "logs")
+            logs.mkdir()
+            for name, seen in (("Main-2026-01-01_10-00-00", 100), ("Main-2026-01-02_10-00-00", 300),
+                               ("Main #2-2026-01-03_10-00-00", 900), ("a_b-2026-01-03_10-00-00", 500), ("Main-notes", 999)):
+                path = logs / (name + "_log.txt")
+                path.write_text("x")
+                os.utime(path, (seen, seen))
+            self.dashboard.directory = base
+            self.editor.presets["a/b"] = dict(self.original)
+            self.editor.presets["New"] = dict(self.original)
+            used = {p["name"]: p["used"] for p in self.dashboard.request("state", {})["profiles"]}
+        self.assertEqual(used, {"Main": 300, "a/b": 500, "New": None})
+
+    def test_log_names_match_the_bot(self):
+        from mudae_bot import BotLogger
+        for name in ("Main", "a/b:c?", "  dots.. ", "x" * 90, "レム"):
+            self.assertEqual(player_stats.log_stem(name), BotLogger._log_file_stem(name))
+
+    def test_last_edited_follows_saved_changes_only(self):
+        self.editor.presets["Alt"] = dict(self.original)
+        edited = lambda: {p["name"]: bool(p["edited"]) for p in self.dashboard.request("state", {})["profiles"]}
+        self.assertEqual(edited(), {"Main": False, "Alt": False})
+        change = dict(name="Main", changes=dict(min_kakera=321), before=self.dashboard._values("Main"))
+        self.editor.save_presets.return_value = False
+        with self.assertRaises(ValueError):
+            self.dashboard.request("save", change)
+        self.assertEqual(edited(), {"Main": False, "Alt": False})
+        self.editor.save_presets.return_value = True
+        self.dashboard.request("save", change)
+        self.assertEqual(edited(), {"Main": True, "Alt": False})
+        self.editor.secret_store.get_tokens.return_value = []
+        self.dashboard.request("duplicate", dict(name="Alt", target="Copy"))
+        self.assertEqual(edited(), {"Main": True, "Alt": False, "Copy": True})
+        self.select("duplicate", "Alt")
+        self.assertEqual(edited(), {"Main": True, "Alt": False, "Copy": True, "Alt copy": True})
 
     def test_bundle_covers_all_generated_settings_and_defaults(self):
         with tempfile.TemporaryDirectory() as directory:
