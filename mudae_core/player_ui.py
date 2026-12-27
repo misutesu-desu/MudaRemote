@@ -4,6 +4,7 @@ import json
 import copy
 import multiprocessing
 import threading
+import time
 from datetime import datetime
 from pathlib import Path
 
@@ -39,11 +40,17 @@ class Dashboard:
         self.editor = editor
         self.fields = json.loads(BUNDLE.read_text(encoding="utf-8"))["fields"]
         self.history = []
+        self.directory = directory
         self.db = player_stats.connect(str(Path(directory) / "player.sqlite3") if directory else ":memory:")
 
     def _tokens(self, name):
         source = self.editor.presets[name]
         return self.editor.secret_store.get_tokens(name, source.get("tokens") or source.get("token", ""))
+
+    def _edited(self, *names):
+        """Remember when settings were changed in this window."""
+        with self.db:
+            self.db.executemany("INSERT OR REPLACE INTO edited VALUES(?,?)", [(name, time.time()) for name in names])
 
     def _manage(self, action, name, payload):
         editor = self.editor
@@ -89,11 +96,15 @@ class Dashboard:
             if action == "duplicate":
                 editor.secret_store.delete_token(name)
             raise ValueError("Could not save presets.")
+        if action in ("create", "duplicate"):
+            self._edited(name)
+        elif action == "applyAll":
+            self._edited(*(key for key in presets if key != name))
         if action == "delete":
             editor._manage_autostart(name, False)
             editor.secret_store.delete_token(name)
             with self.db:
-                for table in ("events", "rolls", "pictures"):
+                for table in ("events", "rolls", "pictures", "edited"):
                     self.db.execute("DELETE FROM " + table + " WHERE profile=?", (name,))
             name = next(iter(presets), None)
         elif action == "applyAll" and payload.get("includeIdentity"):
@@ -114,14 +125,18 @@ class Dashboard:
     def _state(self):
         editor = self.editor
         profiles = []
+        used = player_stats.last_used(self.directory) if self.directory else {}
+        edited = dict(self.db.execute("SELECT profile,seen FROM edited"))
         for name in editor.presets:
             process = editor.bot_processes.get(name)
             running = process is not None and process.poll() is None
             stats = player_stats.summary(self.db, name, process.pid if running else None)
-            profiles.append(dict(name=name, running=running, stats=stats, values=self._values(name),
+            profiles.append(dict(name=name, running=running, used=used.get(player_stats.log_stem(name)),
+                                 edited=edited.get(name), stats=stats, values=self._values(name),
                                  webhook=bool(editor.presets[name].get("webhook_url"))))
         panels = {x.title: x.dashboard_panel() for x in editor.extensions if hasattr(x, "dashboard_panel")}
-        return dict(profiles=profiles, history=self.history, views=[x.title for x in editor.extensions],
+        chosen = self.db.execute("SELECT value FROM view WHERE name='sort'").fetchone()
+        return dict(profiles=profiles, sort=chosen[0] if chosen else "", history=self.history, views=[x.title for x in editor.extensions],
                     panels=panels, updates={} if editor.extensions else {
                         key: bool(getattr(editor, attr).get()) for key, attr in
                         (("startup", "startup_update_check_var"), ("beta", "beta_channel_var"))
@@ -137,6 +152,11 @@ class Dashboard:
             for extension in editor.extensions:
                 if extension.title == payload.get("title") and hasattr(extension, "dashboard_panel"):
                     extension.refresh()
+            return self._state()
+        if action == "sort":
+            # Only how the list is shown; presets keep their own order and start in it.
+            with self.db:
+                self.db.execute("INSERT OR REPLACE INTO view VALUES('sort',?)", (str(payload.get("by") or ""),))
             return self._state()
         name = payload.get("name")
         if action == "extension":
@@ -202,6 +222,7 @@ class Dashboard:
                     raise ValueError("Could not update account.")
             else:
                 raise ValueError("Unknown field.")
+            self._edited(name)
             editor.select_preset(name)
             return self._state()
         if action in ("rearm", "perk"):
@@ -248,6 +269,7 @@ class Dashboard:
             if not editor.save_presets():
                 editor.presets[name] = original
                 raise ValueError("Saving failed.")
+            self._edited(name)
             if "autostart" in patch:
                 editor._manage_autostart(name, updated["autostart"])
             if editor.current_preset == name:

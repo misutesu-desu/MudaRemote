@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { categories, internal, listPages, needs, splitLabel, type Category } from './settings'
 import { special, wide } from './controls'
+import { SortMenu, readSort, sorted, type Order } from './sort'
 function Service({panel,disabled,invoke}:{panel:Panel,disabled:boolean,invoke:(p:Values)=>Promise<boolean>}){
  const [form,set]=useState<Values>({})
  // The question box goes last, right above the buttons that send it.
@@ -88,9 +89,9 @@ function Portrait({character,save}:{character:string;save:(src:string)=>Promise<
 }
 type Values = Record<string, any>
 type Field = { label:string; section:string; description:string; type:string; default:any; choices?:Record<string,string> }
-type Profile = { name:string; running:boolean; values:Values; webhook:boolean; stats:{live:Values;today:Values;totals:Values} }
+type Profile = { name:string; running:boolean; used:number|null; edited:number|null; values:Values; webhook:boolean; stats:{live:Values;today:Values;totals:Values} }
 type Panel = {actions?:Record<string,string>; inputs?:Record<string,string|string[]>; message?:string; notice:string; busy?:boolean; hint?:string; danger?:string[]; rows:{title:string;detail:string;tag:string;key?:string|number}[]}
-type Data = { updates:Values; profiles:Profile[]; history:{name:string;title:string;time:string}[]; views:string[]; fields:Record<string,Field>; private:string[]; optional:string[]; panels:Record<string,Panel> }
+type Data = { updates:Values; profiles:Profile[]; sort:string; history:{name:string;title:string;time:string}[]; views:string[]; fields:Record<string,Field>; private:string[]; optional:string[]; panels:Record<string,Panel> }
 declare global {interface Window { pywebview:{api:{request:(action:string,payload:Values)=>Promise<{data:Data,error?:string}>}} }}
 
 const paths:Record<string,string> = {
@@ -108,6 +109,17 @@ const paths:Record<string,string> = {
 }
 function Icon({name}:{name:string}) {
  return <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinejoin="round" strokeLinecap="round" aria-hidden><path d={paths[name] || paths.More}/></svg>
+}
+const byName=(a:Profile,b:Profile)=>a.name.localeCompare(b.name,undefined,{numeric:true,sensitivity:'base'})
+// A preset without a date counts as the oldest; equal ones follow the alphabet.
+const byDate=(key:'used'|'edited')=>(a:Profile,b:Profile)=>(a[key]||0)-(b[key]||0)||byName(a,b)
+const orders:Record<string,Order<Profile>&{date?:'used'|'edited'}>={
+ '':{label:'My order'}, used:{label:'Date used',date:'used',down:true,compare:byDate('used')}, edited:{label:'Date edited',date:'edited',down:true,compare:byDate('edited')}
+}
+const day=(seconds:number)=>{
+ const d=new Date(seconds*1000), days=Math.round((new Date().setHours(0,0,0,0)-new Date(d).setHours(0,0,0,0))/864e5)
+ const time=d.toLocaleTimeString(undefined,{hour:'2-digit',minute:'2-digit'})
+ return days===0?'today '+time:days===1?'yesterday '+time:d.toLocaleDateString(undefined,{day:'numeric',month:'short',year:'numeric'})
 }
 const lists:Record<string,string>={wishlist:'Characters',series_wishlist:'Series',avoid_list:'Never claim'}
 const strategies:Record<string,Values>={
@@ -161,6 +173,8 @@ function App(){
  },[dirty])
  if(!data)return <main>{error||'Opening your presets...'}</main>
  const {profiles,fields,views,history}=data
+ const {by,down}=readSort(data.sort,orders), shown=sorted(profiles,orders[by],down)
+ const dated=orders[by].date
  const current=profiles.find(p=>p.name===selected) || (!dirty?profiles[0]:undefined)
  const values={...(dirty?base:current?.values),...draft}
  const get=(key:string)=>values[key]??fields[key]?.default
@@ -262,10 +276,11 @@ function App(){
     <button className="danger" disabled={busy||dirty||current.running} onClick={()=>confirm('Delete '+current.name+' including its history and pictures?')&&run('delete')}>Delete</button>
     </div></section>}
   {(hero||page==='Accounts')&&<>
-    <div className="heading"><h2>Your accounts</h2>{hero?<button className="link" onClick={()=>go('Accounts')}>View all <Icon name="Arrow"/></button>:<input placeholder="Find a preset" value={query} onChange={e=>search(e.target.value)}/>}</div>
-    <section>{profiles.filter(p=>match(p.name)).slice(0,hero?4:undefined).map((p,i)=>
+    <div className="heading"><h2>Your accounts</h2><div className="flex gap-3 items-center"><SortMenu orders={orders} by={by} down={down} choose={by=>request('sort',{by})}/>
+     {hero?<button className="link" onClick={()=>go('Accounts')}>View all <Icon name="Arrow"/></button>:<input placeholder="Find a preset" value={query} onChange={e=>search(e.target.value)}/>}</div></div>
+    <section>{shown.filter(p=>match(p.name)).slice(0,hero?4:undefined).map((p,i)=>
      <div className="row" key={p.name}><button className="identity" onClick={()=>go('Settings',p.name)}><span className={'avatar tone'+i%4}>{p.name.slice(0,2).toUpperCase()}</span>
-     <span className="truncate">{p.name}<small>{p.values.roll_command||'—'} · {p.values.wishlist?.length||0} wishes</small></span></button>
+     <span className="truncate">{p.name}<small>{p.values.roll_command||'—'} · {p.values.wishlist?.length||0} wishes{dated&&' · '+(p[dated]?dated+' '+day(p[dated]!):'not '+dated+' yet')}</small></span></button>
      <span className={'status '+(p.running?'live':'')}>● {p.running?'Running':'Stopped'}</span>
      <button onClick={()=>go('Wishlist',p.name)} title="Wishlist"><Icon name="Wishlist"/></button>
      <button onClick={()=>go('Settings',p.name)}>Settings</button>

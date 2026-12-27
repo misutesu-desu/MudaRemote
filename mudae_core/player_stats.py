@@ -2,11 +2,15 @@
 import base64
 import os
 import queue
+import re
 import sqlite3
 import threading
 import time
 from contextlib import closing
 from urllib.parse import urlsplit
+
+
+LOG_NAME = re.compile(r"(.+)-\d{4}-\d\d-\d\d_\d\d-\d\d-\d\d_log\.txt")
 
 
 def connect(path):
@@ -18,9 +22,30 @@ def connect(path):
             amount INTEGER, seen REAL, PRIMARY KEY(profile,account,kind,event));
         CREATE TABLE IF NOT EXISTS pictures(profile TEXT, character TEXT, src TEXT, custom INTEGER,
             PRIMARY KEY(profile, character));
+        CREATE TABLE IF NOT EXISTS edited(profile TEXT PRIMARY KEY, seen REAL);
+        CREATE TABLE IF NOT EXISTS view(name TEXT PRIMARY KEY, value TEXT);
         CREATE INDEX IF NOT EXISTS timeline ON events(profile,seen);
     """)
     return db
+
+
+def log_stem(profile):
+    """The start of a preset's log file names, as BotLogger in mudae_bot.py writes them."""
+    return re.sub(r'[<>:"/\\|?*\x00-\x1f]', "_", str(profile or "")).strip().rstrip(". ")[:80]
+
+
+def last_used(directory):
+    """``{log stem: time}`` of the last line each bot wrote, whoever started it."""
+    used = {}
+    try:
+        with os.scandir(os.path.join(directory, "logs")) as entries:
+            for entry in entries:
+                match = LOG_NAME.fullmatch(entry.name)
+                if match:
+                    used[match.group(1)] = max(used.get(match.group(1), 0), entry.stat().st_mtime)
+    except OSError:
+        pass
+    return used
 
 
 def picture(db, profile, name, src, custom):
