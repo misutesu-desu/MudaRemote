@@ -21,6 +21,7 @@ def connect(path):
         CREATE TABLE IF NOT EXISTS folders(name TEXT PRIMARY KEY, closed INTEGER);
         CREATE TABLE IF NOT EXISTS placed(profile TEXT PRIMARY KEY, folder TEXT);
         CREATE TABLE IF NOT EXISTS archived(profile TEXT PRIMARY KEY);
+        CREATE TABLE IF NOT EXISTS view(name TEXT PRIMARY KEY, value TEXT);
         CREATE INDEX IF NOT EXISTS timeline ON events(profile,seen);
     """)
     return db

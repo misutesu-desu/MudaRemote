@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { categories, internal, listPages, needs, splitLabel, type Category } from './settings'
 import { Icons, special, wide } from './controls'
+import { SortMenu, readSort, sorted, type Order } from './sort'
 function Service({panel,disabled,invoke}:{panel:Panel,disabled:boolean,invoke:(p:Values)=>Promise<boolean>}){
  const [form,set]=useState<Values>({})
  // The question box goes last, right above the buttons that send it.
@@ -91,7 +92,7 @@ type Values = Record<string, any>
 type Field = { label:string; section:string; description:string; type:string; default:any; choices?:Record<string,string> }
 type Profile = { name:string; running:boolean; folder:string; archived:boolean; together:string[]; values:Values; webhook:boolean; stats:{live:Values;today:Values;totals:Values} }
 type Panel = {actions?:Record<string,string>; inputs?:Record<string,string|string[]>; message?:string; notice:string; busy?:boolean; hint?:string; danger?:string[]; rows:{title:string;detail:string;tag:string;key?:string|number}[]}
-type Data = { updates:Values; icons:Record<string,string>; profiles:Profile[]; folders:{name:string;closed:boolean}[]; history:{name:string;title:string;time:string}[]; views:string[]; fields:Record<string,Field>; private:string[]; optional:string[]; panels:Record<string,Panel> }
+type Data = { updates:Values; icons:Record<string,string>; profiles:Profile[]; folders:{name:string;closed:boolean}[]; sort:string; history:{name:string;title:string;time:string}[]; views:string[]; fields:Record<string,Field>; private:string[]; optional:string[]; panels:Record<string,Panel> }
 declare global {interface Window { pywebview:{api:{request:(action:string,payload:Values)=>Promise<{data:Data,error?:string}>}} }}
 
 const paths:Record<string,string> = {
@@ -109,6 +110,14 @@ const paths:Record<string,string> = {
 }
 function Icon({name}:{name:string}) {
  return <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinejoin="round" strokeLinecap="round" aria-hidden><path d={paths[name] || paths.More}/></svg>
+}
+const byName=(a:Profile,b:Profile)=>a.name.localeCompare(b.name,undefined,{numeric:true,sensitivity:'base'})
+const wishes=(p:Profile)=>p.values.wishlist?.length||0, pool=(p:Profile)=>String(p.values.roll_command||'')
+// Equal ones follow the alphabet.
+const orders:Record<string,Order<Profile>>={
+ '':{label:'My order'}, name:{label:'ABC',compare:byName},
+ wishlist:{label:'Wishlist amount',down:true,compare:(a,b)=>wishes(a)-wishes(b)||byName(a,b)},
+ roll:{label:'Roll pool',compare:(a,b)=>pool(a).localeCompare(pool(b))||byName(a,b)}
 }
 const lists:Record<string,string>={wishlist:'Characters',series_wishlist:'Series',avoid_list:'Never claim'}
 const strategies:Record<string,Values>={
@@ -164,6 +173,7 @@ function App(){
  },[dirty])
  if(!data)return <main>{error||'Opening your presets...'}</main>
  const {profiles,folders,fields,views,history}=data
+ const {by,down}=readSort(data.sort,orders), shown=sorted(profiles,orders[by],down)
  const current=profiles.find(p=>p.name===selected) || (!dirty?profiles.find(p=>!p.archived)||profiles[0]:undefined)
  const values={...(dirty?base:current?.values),...draft}
  const get=(key:string)=>values[key]??fields[key]?.default
@@ -188,7 +198,7 @@ function App(){
  const navigation=['Overview','Accounts','Wishlist','Settings','Activity']
  const match=(s:string)=>s.toLowerCase().includes(query.trim().toLowerCase())
  // Archived accounts keep working; they are only left out of the main list.
- const archived=profiles.filter(p=>p.archived), listed=profiles.filter(p=>p.archived===(shelf&&page==='Accounts'))
+ const archived=profiles.filter(p=>p.archived), listed=shown.filter(p=>p.archived===(shelf&&page==='Accounts'))
  const archive=(p:Profile)=>(p.archived||!p.values.autostart||confirm('Archiving only hides '+p.name+'. It will still start with Windows. Archive anyway?'))&&request('archive',{name:p.name,archived:!p.archived})
  // Searching looks inside closed folders too; empty folders are left out of the results.
  const groups=[...folders,{name:'',closed:false}].map(f=>({...f,closed:f.closed&&!query.trim(),list:listed.filter(p=>p.folder===f.name&&match(p.name))}))
@@ -200,8 +210,8 @@ function App(){
  const visible=listed.filter(p=>match(p.name)), chosen=listed.filter(p=>picked.includes(p.name)), names=(list:Profile[])=>list.map(p=>p.name)
  // Ctrl adds or removes one account; Shift takes everything between the last one and this one.
  function choose(name:string,range:boolean){
-   const shown=names(groups.flatMap(g=>g.closed?[]:g.list)), from=shown.indexOf(anchor), to=shown.indexOf(name)
-   if(range&&from>=0&&to>=0)pickAccounts(Array.from(new Set([...picked,...shown.slice(Math.min(from,to),Math.max(from,to)+1)])))
+   const order=names(groups.flatMap(g=>g.closed?[]:g.list)), from=order.indexOf(anchor), to=order.indexOf(name)
+   if(range&&from>=0&&to>=0)pickAccounts(Array.from(new Set([...picked,...order.slice(Math.min(from,to),Math.max(from,to)+1)])))
    else{pickAccounts(picked.includes(name)?picked.filter(n=>n!==name):[...picked,name]);setAnchor(name)}
  }
  async function onChosen(command:string,list=chosen){
@@ -317,6 +327,7 @@ function App(){
   {(hero||page==='Accounts')&&<>
     <div className="heading"><h2>Your accounts</h2><div className="flex gap-3 items-center">
      {running>0&&<button disabled={busy||dirty} title="Close every running preset and start it again" onClick={()=>restart(profiles.filter(p=>p.running).map(p=>p.name))}><Icon name="Restart"/>Restart all</button>}
+     <SortMenu orders={orders} by={by} down={down} choose={by=>request('sort',{by})}/>
      {hero?<button className="link" onClick={()=>go('Accounts')}>View all <Icon name="Arrow"/></button>:<><input placeholder="Find a preset" value={query} onChange={e=>search(e.target.value)}/><button disabled={busy} onClick={()=>nameFolder({text:''})}>＋ New folder</button></>}</div></div>
     {!hero&&(shelf||!!archived.length)&&<div className="tabs">{[false,true].map(side=><button key={String(side)} className={shelf===side?'active':''} onClick={()=>showShelf(side)}>
      {side?'Archived · '+archived.length+(archived.some(p=>p.running)?' ('+archived.filter(p=>p.running).length+' running)':''):'Main list · '+(profiles.length-archived.length)}</button>)}</div>}
