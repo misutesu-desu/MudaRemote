@@ -18,6 +18,7 @@ def connect(path):
             amount INTEGER, seen REAL, PRIMARY KEY(profile,account,kind,event));
         CREATE TABLE IF NOT EXISTS pictures(profile TEXT, character TEXT, src TEXT, custom INTEGER,
             PRIMARY KEY(profile, character));
+        CREATE TABLE IF NOT EXISTS view(name TEXT PRIMARY KEY, value TEXT);
         CREATE INDEX IF NOT EXISTS timeline ON events(profile,seen);
     """)
     return db

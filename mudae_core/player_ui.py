@@ -121,7 +121,8 @@ class Dashboard:
             profiles.append(dict(name=name, running=running, stats=stats, values=self._values(name),
                                  webhook=bool(editor.presets[name].get("webhook_url"))))
         panels = {x.title: x.dashboard_panel() for x in editor.extensions if hasattr(x, "dashboard_panel")}
-        return dict(profiles=profiles, history=self.history, views=[x.title for x in editor.extensions],
+        chosen = self.db.execute("SELECT value FROM view WHERE name='sort'").fetchone()
+        return dict(profiles=profiles, sort=chosen[0] if chosen else "", history=self.history, views=[x.title for x in editor.extensions],
                     panels=panels, updates={} if editor.extensions else {
                         key: bool(getattr(editor, attr).get()) for key, attr in
                         (("startup", "startup_update_check_var"), ("beta", "beta_channel_var"))
@@ -137,6 +138,11 @@ class Dashboard:
             for extension in editor.extensions:
                 if extension.title == payload.get("title") and hasattr(extension, "dashboard_panel"):
                     extension.refresh()
+            return self._state()
+        if action == "sort":
+            # Only how the list is shown; presets keep their own order and start in it.
+            with self.db:
+                self.db.execute("INSERT OR REPLACE INTO view VALUES('sort',?)", (str(payload.get("by") or ""),))
             return self._state()
         name = payload.get("name")
         if action == "extension":

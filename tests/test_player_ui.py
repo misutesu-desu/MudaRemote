@@ -76,6 +76,15 @@ class PlayerDashboardTests(unittest.TestCase):
         self.dashboard.request("delete", dict(name="Copy"))
         self.assertEqual(set(self.editor.presets), {"Main", "Second"})
 
+    def test_the_chosen_order_is_kept_and_only_changes_the_view(self):
+        self.editor.presets["Alt"] = dict(self.original)
+        self.assertEqual(self.dashboard.request("state", {})["sort"], "")
+        self.dashboard.request("sort", dict(by="wishlist"))
+        state = self.dashboard.request("state", {})
+        self.assertEqual((state["sort"], [p["name"] for p in state["profiles"]]), ("wishlist", ["Main", "Alt"]))
+        self.editor.save_presets.assert_not_called()
+        self.editor._manage_autostart.assert_not_called()
+
     def test_bundle_covers_all_generated_settings_and_defaults(self):
         with tempfile.TemporaryDirectory() as directory:
             generate_schema(str(Path(__file__).resolve().parents[1]), directory)
