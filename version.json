@@ -198,17 +198,17 @@
     {
       "path": "mudae_core/player.json",
       "url": "https://raw.githubusercontent.com/misutesu-desu/MudaRemote/v5.3.20/mudae_core/player.json",
-      "sha256": "d0e63978449e7e755bf111a16203d82fc1acbfc1a5d9aa8ddeef8ef095ade96c"
+      "sha256": "80ba4a7207614c8c95110a20ce48e7cfc5e7d44ffbd62a315c5e04285a0a5e21"
     },
     {
       "path": "mudae_core/player_stats.py",
       "url": "https://raw.githubusercontent.com/misutesu-desu/MudaRemote/v5.3.20/mudae_core/player_stats.py",
-      "sha256": "ea5028d6de361a577b9f93fd7e1d860392779a55162499724b86574b923bd026"
+      "sha256": "0d6352c883a4d1d096dd93db2bea3150fc25445decfcdca9264f7230b97f34d5"
     },
     {
       "path": "mudae_core/player_ui.py",
       "url": "https://raw.githubusercontent.com/misutesu-desu/MudaRemote/v5.3.20/mudae_core/player_ui.py",
-      "sha256": "2eaacde15ebf9265cb3b4dafa49bbdc608099ee224c8f016a40e8fa6d9f889ca"
+      "sha256": "d49b881e1e62fdb45bfe4f7985e758968d1ae66fcb7c62516a7a3dea8a2f628b"
     }
   ],
   "apk_version": "1.2.37",

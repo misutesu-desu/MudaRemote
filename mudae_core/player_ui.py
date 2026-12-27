@@ -83,10 +83,19 @@ class Dashboard:
                 self.db.execute("INSERT INTO placed VALUES(?,?)", (name, folder))
         return self._state()
 
-    def _place_beside(self, source, name):
-        """Show a copy in the folder of its original; a new preset starts without one."""
+    def _archive(self, name, archived):
+        """Leave a preset out of the main list. It keeps its settings and keeps running."""
         with self.db:
-            self.db.execute("DELETE FROM placed WHERE profile=?", (name,))
+            self.db.execute("INSERT OR IGNORE INTO archived VALUES(?)" if archived
+                            else "DELETE FROM archived WHERE profile=?", (name,))
+        return self._state()
+
+    def _place_beside(self, source, name):
+        """Show a copy in the folder and list of its original; a new preset starts on the main list."""
+        with self.db:
+            for table in ("placed", "archived"):
+                self.db.execute("DELETE FROM " + table + " WHERE profile=?", (name,))
+            self.db.execute("INSERT INTO archived SELECT ? FROM archived WHERE profile=?", (name, source))
             self.db.execute("INSERT INTO placed SELECT ?,folder FROM placed WHERE profile=?", (name, source))
 
     def _manage(self, action, name, payload):
@@ -140,7 +149,7 @@ class Dashboard:
             editor._manage_autostart(name, False)
             editor.secret_store.delete_token(name)
             with self.db:
-                for table in ("events", "rolls", "pictures", "placed"):
+                for table in ("events", "rolls", "pictures", "placed", "archived"):
                     self.db.execute("DELETE FROM " + table + " WHERE profile=?", (name,))
             name = next(iter(presets), None)
         elif action == "applyAll" and payload.get("includeIdentity"):
@@ -162,11 +171,12 @@ class Dashboard:
         editor = self.editor
         profiles = []
         placed = dict(self.db.execute("SELECT profile,folder FROM placed"))
+        archived = {row[0] for row in self.db.execute("SELECT profile FROM archived")}
         for name in editor.presets:
             process = editor.bot_processes.get(name)
             running = process is not None and process.poll() is None
             stats = player_stats.summary(self.db, name, process.pid if running else None)
-            profiles.append(dict(name=name, running=running, folder=placed.get(name, ""),
+            profiles.append(dict(name=name, running=running, folder=placed.get(name, ""), archived=name in archived,
                                  stats=stats, values=self._values(name),
                                  webhook=bool(editor.presets[name].get("webhook_url"))))
         panels = {x.title: x.dashboard_panel() for x in editor.extensions if hasattr(x, "dashboard_panel")}
@@ -209,6 +219,8 @@ class Dashboard:
             raise ValueError("Select a saved preset.")
         if action == "move":
             return self._move(name, payload.get("folder"))
+        if action == "archive":
+            return self._archive(name, bool(payload.get("archived")))
         if action in ("duplicate", "delete", "applyAll"):
             return self._manage(action, name, payload)
         if action == "export":

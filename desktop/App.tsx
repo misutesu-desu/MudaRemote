@@ -88,7 +88,7 @@ function Portrait({character,save}:{character:string;save:(src:string)=>Promise<
 }
 type Values = Record<string, any>
 type Field = { label:string; section:string; description:string; type:string; default:any; choices?:Record<string,string> }
-type Profile = { name:string; running:boolean; folder:string; values:Values; webhook:boolean; stats:{live:Values;today:Values;totals:Values} }
+type Profile = { name:string; running:boolean; folder:string; archived:boolean; values:Values; webhook:boolean; stats:{live:Values;today:Values;totals:Values} }
 type Panel = {actions?:Record<string,string>; inputs?:Record<string,string|string[]>; message?:string; notice:string; busy?:boolean; hint?:string; danger?:string[]; rows:{title:string;detail:string;tag:string;key?:string|number}[]}
 type Data = { updates:Values; profiles:Profile[]; folders:{name:string;closed:boolean}[]; history:{name:string;title:string;time:string}[]; views:string[]; fields:Record<string,Field>; private:string[]; optional:string[]; panels:Record<string,Panel> }
 declare global {interface Window { pywebview:{api:{request:(action:string,payload:Values)=>Promise<{data:Data,error?:string}>}} }}
@@ -129,7 +129,7 @@ function App(){
  const [entry,type]=useState(''),[error,warn]=useState(''),[busy,lock]=useState(false)
  const [strategy,preview]=useState(''),[shownNames,showNames]=useState(120)
  const [creating,mode]=useState(''),[target,rename]=useState(''),[revision,bump]=useState(0)
- const [folderName,nameFolder]=useState<{was?:string;move?:string;text:string}>()
+ const [folderName,nameFolder]=useState<{was?:string;move?:string;text:string}>(),[shelf,showShelf]=useState(false)
  const dirty=Object.keys(draft).length>0
  const invalidKeys=Object.keys(draft).filter(k=>draft[k]===undefined)
  async function request(action:string,payload:Values={},silent=false){
@@ -162,7 +162,7 @@ function App(){
  },[dirty])
  if(!data)return <main>{error||'Opening your presets...'}</main>
  const {profiles,folders,fields,views,history}=data
- const current=profiles.find(p=>p.name===selected) || (!dirty?profiles[0]:undefined)
+ const current=profiles.find(p=>p.name===selected) || (!dirty?profiles.find(p=>!p.archived)||profiles[0]:undefined)
  const values={...(dirty?base:current?.values),...draft}
  const get=(key:string)=>values[key]??fields[key]?.default
  const run=(action:string,payload:Values={})=>request(action,{name:current?.name,...payload})
@@ -185,9 +185,12 @@ function App(){
  const running=profiles.filter(p=>p.running).length
  const navigation=['Overview','Accounts','Wishlist','Settings','Activity']
  const match=(s:string)=>s.toLowerCase().includes(query.trim().toLowerCase())
+ // Archived accounts keep working; they are only left out of the main list.
+ const archived=profiles.filter(p=>p.archived), listed=profiles.filter(p=>p.archived===(shelf&&page==='Accounts'))
+ const archive=(p:Profile)=>(p.archived||!p.values.autostart||confirm('Archiving only hides '+p.name+'. It will still start with Windows. Archive anyway?'))&&request('archive',{name:p.name,archived:!p.archived})
  // Searching looks inside closed folders too; empty folders are left out of the results.
- const groups=[...folders,{name:'',closed:false}].map(f=>({...f,closed:f.closed&&!query.trim(),list:profiles.filter(p=>p.folder===f.name&&match(p.name))}))
-   .filter(g=>g.list.length||(g.name&&!query.trim()))
+ const groups=[...folders,{name:'',closed:false}].map(f=>({...f,closed:f.closed&&!query.trim(),list:listed.filter(p=>p.folder===f.name&&match(p.name))}))
+   .filter(g=>g.list.length||(g.name&&!shelf&&!query.trim()))
  async function saveFolder(){
    const {was,move,text}=folderName!
    if(await request('folder',{command:was?'rename':'create',name:was,target:text})){nameFolder(undefined);if(move)await request('move',{name:move,folder:text.trim()})}
@@ -225,6 +228,7 @@ function App(){
       <option value={-1}>No folder</option>{folders.map((f,i)=><option key={f.name} value={i}>{f.name}</option>)}<option value={-2}>New folder…</option></select>}
      <button onClick={()=>go('Wishlist',p.name)} title="Wishlist"><Icon name="Wishlist"/></button>
      <button onClick={()=>go('Settings',p.name)}>Settings</button>
+     {!hero&&<button disabled={busy} onClick={()=>archive(p)}>{p.archived?'Restore':'Archive'}</button>}
      <button className={p.running?'danger':'play'} disabled={busy||dirty} onClick={()=>request(p.running?'stop':'start',{name:p.name})}><Icon name={p.running?'Stop':'Play'}/>{p.running?'Stop':'Start'}</button>
      </div>
  const activity=history.filter(h=>match(h.name+' '+h.title))
@@ -247,11 +251,11 @@ function App(){
  <main>
   <header><div><div className="eyebrow">{panel?'Connected services':'Local workspace'}</div><h1>{title==='Activity'?'Cloud activity':title||page}</h1></div>
   {panel?<button onClick={()=>request('refresh',{title})}>Refresh</button>:
-  <div className="flex gap-3 items-center">{current&&<select aria-label="Active preset" value={current.name} onChange={e=>go(page,e.target.value)}>{profiles.map(p=><option key={p.name}>{p.name}</option>)}</select>}
+  <div className="flex gap-3 items-center">{current&&<select aria-label="Active preset" value={current.name} onChange={e=>go(page,e.target.value)}>{profiles.filter(p=>!p.archived).map(p=><option key={p.name}>{p.name}</option>)}{!!archived.length&&<optgroup label="Archived">{archived.map(p=><option key={p.name}>{p.name}</option>)}</optgroup>}</select>}
   <button className="primary" disabled={busy||dirty} onClick={()=>startCreate('create')}>＋ New preset</button></div>}</header>
   {creating&&<form className="row mb-4" onSubmit={async e=>{
     e.preventDefault()
-    if(await run(creating,{target})){mode('');go('Accounts',target.trim())}
+    if(await run(creating,{target})){if(creating==='create')showShelf(false);mode('');go('Accounts',target.trim())}
   }}><input autoFocus required maxLength={80} placeholder="Preset name" value={target} onChange={e=>rename(e.target.value)}/>
   <button disabled={busy||dirty} className="primary">{creating==='create'?'Create':'Duplicate'}</button>
   <button type="button" onClick={()=>mode('')}>Cancel</button></form>}
@@ -282,10 +286,12 @@ function App(){
     </div></section>}
   {(hero||page==='Accounts')&&<>
     <div className="heading"><h2>Your accounts</h2>{hero?<button className="link" onClick={()=>go('Accounts')}>View all <Icon name="Arrow"/></button>:<div className="flex gap-2"><input placeholder="Find a preset" value={query} onChange={e=>search(e.target.value)}/><button disabled={busy} onClick={()=>nameFolder({text:''})}>＋ New folder</button></div>}</div>
+    {!hero&&(shelf||!!archived.length)&&<div className="tabs">{[false,true].map(side=><button key={String(side)} className={shelf===side?'active':''} onClick={()=>showShelf(side)}>
+     {side?'Archived · '+archived.length+(archived.some(p=>p.running)?' ('+archived.filter(p=>p.running).length+' running)':''):'Main list · '+(profiles.length-archived.length)}</button>)}</div>}
     {!hero&&folderName&&<form className="flex gap-2 mb-4" onSubmit={e=>{e.preventDefault();saveFolder()}}>
      <input autoFocus required maxLength={80} aria-label="Folder name" placeholder="Folder name" value={folderName.text} onChange={e=>nameFolder({...folderName,text:e.target.value})}/>
      <button className="primary" disabled={busy}>{folderName.was?'Rename':folderName.move?'Create and move '+folderName.move:'Create'}</button><button type="button" onClick={()=>nameFolder(undefined)}>Cancel</button></form>}
-    {hero?<section>{profiles.slice(0,4).map(account)}</section>:<>
+    {hero?<section>{listed.slice(0,4).map(account)}{!listed.length&&<p className="p-5">Every preset is archived.</p>}</section>:<>
      {groups.map(g=><section className="mb-4" key={g.name}>
       {(g.name||groups.length>1)&&<div className="row folder">
        {g.name?<button className="identity" aria-expanded={!g.closed} onClick={()=>request('folder',{command:'fold',name:g.name,closed:!g.closed},true)}><span className={'chevron'+(g.closed?'':' open')}><Icon name="Play"/></span>{g.name}</button>:<b className="identity">No folder</b>}
@@ -294,7 +300,7 @@ function App(){
        <button className="danger" disabled={busy} onClick={()=>confirm('Delete the folder '+g.name+'? Its presets are kept and go back to the list.')&&request('folder',{command:'delete',name:g.name})}>Delete folder</button></>}</div>}
       {!g.closed&&g.list.map(account)}
       {!g.closed&&!g.list.length&&<p className="p-5">Empty. Pick this folder on a preset to move it here.</p>}</section>)}
-     {!groups.length&&<section><p className="p-5">No matching presets.</p></section>}
+     {!groups.length&&<section><p className="p-5">{listed.length?'No matching presets.':shelf?'Nothing is archived.':'Every preset is archived.'}</p></section>}
     </>}
   </>}
   {(hero||page==='Activity')&&<><div className="heading"><h2>Session activity</h2>{hero?<button className="link" onClick={()=>go('Activity')}>See history <Icon name="Arrow"/></button>:<input placeholder="Search activity" value={query} onChange={e=>search(e.target.value)}/>}</div>

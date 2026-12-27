@@ -106,6 +106,27 @@ class PlayerDashboardTests(unittest.TestCase):
         state = self.folder("delete", "Work")
         self.assertEqual((set(where(state).values()), len(state["profiles"])), ({""}, 4))
 
+    def test_archived_presets_only_change_list(self):
+        self.editor.presets["Alt"] = dict(self.original)
+        before = dict(self.editor.presets)
+        self.folder("create", target="Work")
+        self.move("Main", "Work")
+        archive = lambda name, archived: self.dashboard.request("archive", dict(name=name, archived=archived))
+        hidden = lambda state: [p["name"] for p in state["profiles"] if p["archived"]]
+        archive("Main", True)
+        self.assertEqual(hidden(archive("Main", True)), ["Main"])
+        self.assertEqual(self.editor.presets, before)
+        self.editor.save_presets.assert_not_called()
+        self.editor._manage_autostart.assert_not_called()
+        self.editor.secret_store.get_tokens.return_value = []
+        self.editor.new_profile.side_effect = build_recommended_preset
+        self.assertEqual(hidden(self.dashboard.request("duplicate", dict(name="Main", target="Copy"))), ["Main", "Copy"])
+        self.assertEqual(hidden(self.dashboard.request("create", dict(name="Main", target="New"))), ["Main", "Copy"])
+        state = archive("Main", False)
+        self.assertEqual((hidden(state), state["profiles"][0]["folder"]), (["Copy"], "Work"))
+        self.dashboard.request("delete", dict(name="Copy"))
+        self.assertEqual(hidden(self.dashboard.request("create", dict(target="Copy"))), [])
+
     def test_folder_names_are_checked(self):
         self.folder("create", target="Work")
         for target in ("WORK", " ", "x" * 81):
