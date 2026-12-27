@@ -45,10 +45,55 @@ class Dashboard:
         source = self.editor.presets[name]
         return self.editor.secret_store.get_tokens(name, source.get("tokens") or source.get("token", ""))
 
+    def _folders(self):
+        rows = self.db.execute("SELECT name,closed FROM folders").fetchall()
+        return [dict(name=name, closed=bool(closed)) for name, closed in sorted(rows, key=lambda row: row[0].casefold())]
+
+    def _folder(self, command, name, payload):
+        """Folders only sort the list; presets never notice them."""
+        existing = [folder["name"] for folder in self._folders()]
+        if command != "create" and name not in existing:
+            raise ValueError("This folder no longer exists.")
+        target = str(payload.get("target") or "").strip()
+        if command in ("create", "rename"):
+            if not target or len(target) > 80 or any(
+                    other.casefold() == target.casefold() for other in existing if command == "create" or other != name):
+                raise ValueError("Use a unique folder name of 1–80 characters.")
+        with self.db:
+            if command == "create":
+                self.db.execute("INSERT INTO folders VALUES(?,0)", (target,))
+            elif command == "rename":
+                self.db.execute("UPDATE folders SET name=? WHERE name=?", (target, name))
+                self.db.execute("UPDATE placed SET folder=? WHERE folder=?", (target, name))
+            elif command == "delete":
+                self.db.execute("DELETE FROM folders WHERE name=?", (name,))
+                self.db.execute("DELETE FROM placed WHERE folder=?", (name,))
+            elif command == "fold":
+                self.db.execute("UPDATE folders SET closed=? WHERE name=?", (bool(payload.get("closed")), name))
+            else:
+                raise ValueError("Unknown action")
+        return self._state()
+
+    def _move(self, name, folder):
+        if folder and folder not in [other["name"] for other in self._folders()]:
+            raise ValueError("This folder no longer exists.")
+        with self.db:
+            self.db.execute("DELETE FROM placed WHERE profile=?", (name,))
+            if folder:
+                self.db.execute("INSERT INTO placed VALUES(?,?)", (name, folder))
+        return self._state()
+
+    def _place_beside(self, source, name):
+        """Show a copy in the folder of its original; a new preset starts without one."""
+        with self.db:
+            self.db.execute("DELETE FROM placed WHERE profile=?", (name,))
+            self.db.execute("INSERT INTO placed SELECT ?,folder FROM placed WHERE profile=?", (name, source))
+
     def _manage(self, action, name, payload):
         editor = self.editor
         presets = editor.presets
         old = copy.deepcopy(presets)
+        source = name if action == "duplicate" else None
         if action in ("create", "duplicate"):
             target = payload.get("target", "").strip()
             if not target or target in presets or len(target) > 80:
@@ -89,11 +134,13 @@ class Dashboard:
             if action == "duplicate":
                 editor.secret_store.delete_token(name)
             raise ValueError("Could not save presets.")
+        if action in ("create", "duplicate"):
+            self._place_beside(source, name)
         if action == "delete":
             editor._manage_autostart(name, False)
             editor.secret_store.delete_token(name)
             with self.db:
-                for table in ("events", "rolls", "pictures"):
+                for table in ("events", "rolls", "pictures", "placed"):
                     self.db.execute("DELETE FROM " + table + " WHERE profile=?", (name,))
             name = next(iter(presets), None)
         elif action == "applyAll" and payload.get("includeIdentity"):
@@ -114,14 +161,16 @@ class Dashboard:
     def _state(self):
         editor = self.editor
         profiles = []
+        placed = dict(self.db.execute("SELECT profile,folder FROM placed"))
         for name in editor.presets:
             process = editor.bot_processes.get(name)
             running = process is not None and process.poll() is None
             stats = player_stats.summary(self.db, name, process.pid if running else None)
-            profiles.append(dict(name=name, running=running, stats=stats, values=self._values(name),
+            profiles.append(dict(name=name, running=running, folder=placed.get(name, ""),
+                                 stats=stats, values=self._values(name),
                                  webhook=bool(editor.presets[name].get("webhook_url"))))
         panels = {x.title: x.dashboard_panel() for x in editor.extensions if hasattr(x, "dashboard_panel")}
-        return dict(profiles=profiles, history=self.history, views=[x.title for x in editor.extensions],
+        return dict(profiles=profiles, folders=self._folders(), history=self.history, views=[x.title for x in editor.extensions],
                     panels=panels, updates={} if editor.extensions else {
                         key: bool(getattr(editor, attr).get()) for key, attr in
                         (("startup", "startup_update_check_var"), ("beta", "beta_channel_var"))
@@ -154,8 +203,12 @@ class Dashboard:
             raise ValueError("Another operation is still in progress.")
         if action == "create":
             return self._manage(action, name, payload)
+        if action == "folder":
+            return self._folder(payload.get("command"), name, payload)
         if name not in editor.presets:
             raise ValueError("Select a saved preset.")
+        if action == "move":
+            return self._move(name, payload.get("folder"))
         if action in ("duplicate", "delete", "applyAll"):
             return self._manage(action, name, payload)
         if action == "export":

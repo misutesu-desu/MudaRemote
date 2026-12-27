@@ -76,6 +76,46 @@ class PlayerDashboardTests(unittest.TestCase):
         self.dashboard.request("delete", dict(name="Copy"))
         self.assertEqual(set(self.editor.presets), {"Main", "Second"})
 
+    def folder(self, command, name=None, **payload):
+        return self.dashboard.request("folder", dict(payload, command=command, name=name))
+
+    def move(self, name, folder):
+        return self.dashboard.request("move", dict(name=name, folder=folder))
+
+    def test_folders_sort_presets_without_changing_them(self):
+        self.editor.presets["Alt"] = dict(self.original)
+        before = dict(self.editor.presets)
+        self.folder("create", target=" work ")
+        state = self.folder("create", target="Alts")
+        self.assertEqual(state["folders"], [dict(name="Alts", closed=False), dict(name="work", closed=False)])
+        where = lambda state: {p["name"]: p["folder"] for p in state["profiles"]}
+        self.move("Main", "Alts")
+        self.move("Alt", "Alts")
+        self.assertEqual(where(self.move("Main", "work")), {"Main": "work", "Alt": "Alts"})
+        state = self.folder("rename", "work", target="Work")
+        self.assertEqual((where(state)["Main"], self.folder("fold", "Work", closed=True)["folders"][1]["closed"]), ("Work", True))
+        self.assertEqual(where(self.move("Alt", None))["Alt"], "")
+        self.assertEqual(self.editor.presets, before)
+        self.editor.save_presets.assert_not_called()
+        self.editor.secret_store.get_tokens.return_value = []
+        self.editor.new_profile.side_effect = build_recommended_preset
+        self.assertEqual(where(self.dashboard.request("duplicate", dict(name="Main", target="Copy")))["Copy"], "Work")
+        self.assertEqual(where(self.dashboard.request("create", dict(name="Main", target="New")))["New"], "")
+        self.dashboard.request("delete", dict(name="Copy"))
+        self.assertEqual(where(self.dashboard.request("create", dict(target="Copy")))["Copy"], "")
+        state = self.folder("delete", "Work")
+        self.assertEqual((set(where(state).values()), len(state["profiles"])), ({""}, 4))
+
+    def test_folder_names_are_checked(self):
+        self.folder("create", target="Work")
+        for target in ("WORK", " ", "x" * 81):
+            with self.assertRaisesRegex(ValueError, "unique folder name"):
+                self.folder("create", target=target)
+        with self.assertRaisesRegex(ValueError, "no longer exists"):
+            self.folder("rename", "Gone", target="New")
+        with self.assertRaisesRegex(ValueError, "no longer exists"):
+            self.move("Main", "Gone")
+
     def test_bundle_covers_all_generated_settings_and_defaults(self):
         with tempfile.TemporaryDirectory() as directory:
             generate_schema(str(Path(__file__).resolve().parents[1]), directory)
