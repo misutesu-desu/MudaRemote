@@ -9,6 +9,7 @@ from unittest.mock import Mock
 from android.generate_schema import main as generate_schema
 from mudae_core.player_ui import BUNDLE, Dashboard, PRIVATE, crystal_icons
 from mudae_core import player_stats
+from mudae_core.running_bots import RunningBot
 from mudae_preset_editor import build_recommended_preset
 
 
@@ -20,6 +21,8 @@ class PlayerDashboardTests(unittest.TestCase):
         self.editor = Mock(presets={"Main": self.original}, extensions=[], bot_processes={},
                            current_preset="Main", is_dirty=False)
         self.editor.save_presets.return_value = True
+        self.editor.running_bots.return_value = {}
+        self.editor.is_running.return_value = False
         self.dashboard = Dashboard(self.editor)
         self.addCleanup(self.dashboard.db.close)
 
@@ -35,6 +38,21 @@ class PlayerDashboardTests(unittest.TestCase):
         self.assertNotIn("hidden-webhook", json.dumps(self.dashboard.request("state", {})))
         self.dashboard.request("credentials", dict(name="Main", field="webhook_url", value=""))
         self.assertFalse(self.editor.presets["Main"]["webhook_url"])
+
+    def test_a_bot_started_outside_the_app_shows_as_running(self):
+        bot = RunningBot(77, ["Main", "Other"])
+        self.editor.running_bots.return_value = {"Main": [bot], "Other": [bot]}
+        self.editor.is_running.return_value = True
+        player_stats.write(self.dashboard.db, "Main", "Main", "remaining", "", 4, time.time())
+        self.dashboard.db.execute("UPDATE rolls SET pid=77")
+        profile = self.dashboard.request("state", {})["profiles"][0]
+        self.assertEqual((profile["running"], profile["together"], profile["stats"]["live"]), (True, ["Other"], {"Main": 4}))
+        for action, message in (("start", "already running"), ("delete", "Stop this preset")):
+            with self.assertRaisesRegex(ValueError, message):
+                self.dashboard.request(action, {"name": "Main"})
+        self.editor.run_bot.assert_not_called()
+        self.dashboard.request("stop", {"name": "Main"})
+        self.editor.stop_bot.assert_called_once()
 
     def test_live_rolls_and_unique_confirmations(self):
         db = self.dashboard.db
