@@ -3,7 +3,7 @@
   "changelog": "**🆕 MudaRemote v5.3.22**\n\n### 🐛 Bug Fixes\n- **Spheres Earned Counts Color Changes:** When a dark sphere turned into another color and showed its reward on the same line, the Overview could miss it. It now counts those too.\n\nRestart the bot after updating.",
   "download_url": "https://raw.githubusercontent.com/misutesu-desu/MudaRemote/v5.3.22/mudae_bot.py",
   "exe_download_url": "https://github.com/misutesu-desu/MudaRemote/releases/download/v5.3.22/MudaRemote.exe",
-  "exe_sha256": "pending-github-actions",
+  "exe_sha256": "e91aab3228e836db88752c4a3133e5fbc75320c98be03007be861d33f4b9e555",
   "source_files": [
     {
       "path": "mudae_bot.py",
