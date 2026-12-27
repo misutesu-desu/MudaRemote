@@ -3,7 +3,7 @@
   "changelog": "**🆕 MudaRemote v5.3.21**\n\n### ✨ New Features\n- **Restart Buttons:** Restart one account, all of them, or save and restart right from the settings.\n- **Select Several Accounts:** Tick accounts to start, stop, copy, duplicate or delete them together. They still start 20 seconds apart.\n- **Tidy Accounts List:** Put accounts into folders, archive the ones you do not need to see, and sort by name, wishlist, roll type or date.\n- **Roulette Rolls:** `$wb`, `$hb` and `$mb` can be picked as roll type.\n- **Kakera And Sphere Pictures:** Pick colors by picture again, and change the priority order with the arrows.\n- **Spheres Earned:** The Overview now counts the spheres you got from sphere games.\n\n### 🐛 Bug Fixes\n- **Stop Closes The Bot:** In the Windows app, Stop could leave the bot running in the background. It now closes the bot itself.\n- **Bots Started Elsewhere Show Up:** Bots opened by Windows startup, a .bat or a terminal now show as running and can be stopped from the app.\n- **Daily Sphere Games Are Not Lost:** With Wait Until Enough Uses Are Stacked on, the bot now plays the uses of the day right away and only saves the stored ones.\n- **Faster Start:** Starting a preset no longer waits for bots that were started long ago.\n\nRestart the bot after updating.",
   "download_url": "https://raw.githubusercontent.com/misutesu-desu/MudaRemote/v5.3.21/mudae_bot.py",
   "exe_download_url": "https://github.com/misutesu-desu/MudaRemote/releases/download/v5.3.21/MudaRemote.exe",
-  "exe_sha256": "pending-github-actions",
+  "exe_sha256": "9cf8633161e6de45415fdb58d513b8a73fca26f0615817dede3a43404548ca7a",
   "source_files": [
     {
       "path": "mudae_bot.py",
