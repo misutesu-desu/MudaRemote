@@ -93,7 +93,7 @@ input[type=checkbox]{width:17px;height:17px;padding:0;flex:none;accent-color:#82
 footer button{white-space:nowrap}@media(max-width:980px){.restart svg{display:none}}
 .folder{padding-top:11px;padding-bottom:11px;background:#1b2030;border-radius:14px 14px 0 0}.folder:last-child{border-radius:14px}.folder .identity{font-weight:600}.chevron{color:var(--faint);transition:transform .16s}.chevron.open{transform:rotate(90deg)}.chevron svg{width:12px;height:12px}
 .folder-of{width:118px;padding:9px 10px}
-@media(max-width:1120px){.account{flex-wrap:wrap}.account .identity{flex-basis:100%}.account .status{margin-right:auto}}
+@media(max-width:1120px){.account{flex-wrap:wrap}.account .identity{flex-basis:calc(100% - 40px)}.account .status{margin-right:auto}}
 .sort{position:relative;display:flex;align-items:center;gap:8px;font-size:13px;color:var(--faint)}.sort>button{color:#eff1fb}.sort>button span{color:var(--lilac)}
 .sort-menu{position:absolute;z-index:3;top:calc(100% + 6px);right:0;min-width:190px;padding:6px;background:#1b2030;border:1px solid #33394c;border-radius:12px;box-shadow:0 8px 28px #0008}.sort-menu hr{margin:6px 0;border:0;border-top:1px solid #33394c}
 .sort-menu button{width:100%;justify-content:flex-start;gap:12px;padding:8px 12px;font-weight:500;color:#eff1fb;background:transparent}.sort-menu button:hover{background:#30364b}.sort-menu button::before{content:'';width:6px;height:6px;border-radius:50%}.sort-menu [aria-checked=true]::before{background:var(--lilac)}
