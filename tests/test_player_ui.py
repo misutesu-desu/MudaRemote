@@ -7,7 +7,7 @@ from pathlib import Path
 from unittest.mock import Mock
 
 from android.generate_schema import main as generate_schema
-from mudae_core.player_ui import BUNDLE, Dashboard, PRIVATE
+from mudae_core.player_ui import BUNDLE, Dashboard, PRIVATE, crystal_icons
 from mudae_core import player_stats
 from mudae_preset_editor import build_recommended_preset
 
@@ -50,6 +50,15 @@ class PlayerDashboardTests(unittest.TestCase):
         self.assertEqual(stats["today"], {"kakera": 50})
         self.assertEqual(stats["totals"], {"kakera": 50, "divorce": 10})
         self.assertFalse(player_stats.summary(db, "Main", None)["live"])
+
+    def test_crystal_pictures_reach_the_window_and_cached_ones_win(self):
+        icons = self.dashboard.request("init", {})["icons"]
+        self.assertTrue({"kakera", "kakerap", "spu"} <= set(icons))
+        with tempfile.TemporaryDirectory() as folder:
+            Path(folder, "kakeraP.png").write_bytes(b"\x89PNG new")
+            Path(folder, "spU.png").write_bytes(b"not a picture")
+            Path(folder, "other.png").write_bytes(b"\x89PNG")
+            self.assertEqual(crystal_icons(folder), {"kakerap": "data:image/png;base64,iVBORyBuZXc="})
 
     def test_picture_precedence_and_origin(self):
         db = self.dashboard.db

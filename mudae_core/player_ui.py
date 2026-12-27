@@ -1,5 +1,6 @@
 """Local dashboard. Tk owns preset storage, processes, and native dialogs."""
 
+import base64
 import json
 import copy
 import multiprocessing
@@ -15,6 +16,23 @@ BUNDLE = Path(__file__).with_name("player.json")
 PRIVATE = {"token", "tokens", "additional_tokens", "webhook_url"}
 OPTIONAL = {"claim_emojis", "kakera_emojis", "chaos_emojis", "sphere_perk_emojis",
             "mk_kakera_emojis", "op5_kakera_emojis"}
+
+
+def crystal_icons(*folders):
+    """Pictures of the kakera and spheres by lower-case name; a later folder wins."""
+    icons = {}
+    for folder in folders:
+        for path in sorted(Path(folder).glob("*.png")):
+            name = path.stem.lower()
+            if not name.startswith(("kakera", "sp")):
+                continue
+            try:
+                data = path.read_bytes() if path.stat().st_size <= 200000 else b""
+            except OSError:
+                continue
+            if data.startswith(b"\x89PNG"):
+                icons[name] = "data:image/png;base64," + base64.b64encode(data).decode("ascii")
+    return icons
 
 
 def _window(pipe):
@@ -39,6 +57,8 @@ class Dashboard:
         self.editor = editor
         self.fields = json.loads(BUNDLE.read_text(encoding="utf-8"))["fields"]
         self.history = []
+        folders = [Path(__file__).resolve().parents[1]] + ([Path(directory)] if directory else [])
+        self.icons = crystal_icons(*[folder / "mudae_emoji_assets" for folder in folders])
         self.db = player_stats.connect(str(Path(directory) / "player.sqlite3") if directory else ":memory:")
 
     def _tokens(self, name):
@@ -130,7 +150,8 @@ class Dashboard:
     def request(self, action, payload):
         editor = self.editor
         if action == "init":
-            return dict(self._state(), fields=self.fields, private=list(PRIVATE), optional=list(OPTIONAL))
+            return dict(self._state(), fields=self.fields, private=list(PRIVATE), optional=list(OPTIONAL),
+                        icons=self.icons)
         if action == "state":
             return self._state()
         if action == "refresh":

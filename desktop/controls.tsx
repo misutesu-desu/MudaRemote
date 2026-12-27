@@ -60,6 +60,36 @@ function Choices({value,label,update,options}:Props&{options:string[]}){
   onClick={()=>update(has(o)?chosen.filter(c=>c.toLowerCase()!==o.toLowerCase()):[...chosen,o])}>{o}</button>)}</div>
 }
 
+/** Kakera and sphere pictures by lower-case name. */
+export const Icons=React.createContext<Record<string,string>>({})
+function Crystal({name}:{name:string}){
+ const icons=React.useContext(Icons), src=icons[name.toLowerCase()]||icons[name.toLowerCase().replace(/2$/,'')]
+ return <>{src&&<img src={src} alt="" width="22" height="22"/>}<span>{name}</span></>
+}
+
+/** Crystals to switch on and off. With `ordered` the chosen ones also have a place in line. */
+function Crystals({value,label,update,options,ordered}:Props&{options:string[];ordered?:boolean}){
+ const [name,type]=React.useState('')
+ const chosen:string[]=Array.isArray(value)?value:[]
+ const remove=(i:number)=>update(chosen.filter((_,j)=>j!==i))
+ const move=(i:number,to:number)=>{const next=chosen.slice();next.splice(to,0,...next.splice(i,1));update(next)}
+ const toggle=(o:string)=>update(chosen.includes(o)?chosen.filter(c=>c!==o):[...chosen,o])
+ const add=()=>{const key=name.trim();if(key&&!chosen.includes(key))update([...chosen,key]);type('')}
+ const rest=options.filter(o=>!chosen.includes(o))
+ const shown=ordered?rest:[...options,...chosen.filter(c=>!options.includes(c))]
+ return <div className="crystals" role="group" aria-label={label}>
+  {ordered&&chosen.length>0&&<ol>{chosen.map((c,i)=><li key={c+i}><small>{i+1}</small><Crystal name={c}/>
+   <button aria-label={'Move '+c+' earlier'} disabled={!i} onClick={()=>move(i,i-1)}>←</button>
+   <button aria-label={'Move '+c+' later'} disabled={i===chosen.length-1} onClick={()=>move(i,i+1)}>→</button>
+   <button aria-label={'Remove '+c} onClick={()=>remove(i)}>×</button></li>)}</ol>}
+  {ordered&&rest.length>0&&<small>Not in the order yet. Click one to add it at the end.</small>}
+  <div className="choices">{shown.map(o=><button key={o} aria-pressed={ordered?undefined:chosen.includes(o)} className={!ordered&&chosen.includes(o)?'active':''} onClick={()=>toggle(o)}><Crystal name={o}/></button>)}</div>
+  <div className="inline"><input aria-label={'Another emoji for '+label} placeholder="Emoji name" value={name} onChange={e=>type(e.target.value)} onKeyDown={e=>{if(e.key==='Enter')add()}}/><button onClick={add}>Add</button></div></div>
+}
+const kakera=['kakeraP','kakeraD','kakeraC','kakeraL','kakeraW','kakeraR','kakeraO','kakeraY','kakeraG','kakeraT','kakera']
+const spheres=['spP','spB','spT','spG','spY','spO','spR','spW','spL','spD','spM','spU']
+const pick=(options:string[],ordered=false)=>(p:Props)=><Crystals {...p} options={options} ordered={ordered}/>
+
 const rolls=['wa','ha','ma','wg','hg','mg','wx','hx','mx']
 function RollType({value,label,update}:Props){
  return <select aria-label={label} value={value} onChange={e=>update(e.target.value)}>{(rolls.includes(value)?rolls:[value,...rolls]).map(r=><option key={r}>{r}</option>)}</select>
@@ -68,6 +98,8 @@ function RollType({value,label,update}:Props){
 /** Settings whose saved shape needs more than one plain field. */
 export const special:Record<string,(props:Props)=>React.ReactElement>={
  roll_command:RollType, reactive_kakera_delay_range:Range, inactive_hours:Hours, kakera_power_thresholds:Powers, claim_rounds_thresholds:Rounds,
+ kakera_emojis:pick(kakera), chaos_emojis:pick(kakera), sphere_perk_emojis:pick(kakera), op5_kakera_emojis:pick(kakera), mk_kakera_emojis:pick(kakera),
+ kakera_priority_order:pick(kakera,true), sphere_click_targets:pick(spheres), oh_priority_order:pick(spheres,true), oc_reward_priority_order:pick(spheres,true),
  webhook_log_types:p=><Choices {...p} options={['ERROR','WARN','CLAIM','KAKERA','INFO','CHECK','RESET','DEBUG','ALL']}/>,
  debug_log_categories:p=><Choices {...p} options={['all','claim','kakera','roll','status','sphere','coordination','other']}/>,
 }

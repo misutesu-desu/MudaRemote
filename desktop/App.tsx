@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { categories, internal, listPages, needs, splitLabel, type Category } from './settings'
-import { special, wide } from './controls'
+import { Icons, special, wide } from './controls'
 function Service({panel,disabled,invoke}:{panel:Panel,disabled:boolean,invoke:(p:Values)=>Promise<boolean>}){
  const [form,set]=useState<Values>({})
  // The question box goes last, right above the buttons that send it.
@@ -91,7 +91,7 @@ type Values = Record<string, any>
 type Field = { label:string; section:string; description:string; type:string; default:any; choices?:Record<string,string> }
 type Profile = { name:string; running:boolean; values:Values; webhook:boolean; stats:{live:Values;today:Values;totals:Values} }
 type Panel = {actions?:Record<string,string>; inputs?:Record<string,string|string[]>; message?:string; notice:string; busy?:boolean; hint?:string; danger?:string[]; rows:{title:string;detail:string;tag:string;key?:string|number}[]}
-type Data = { updates:Values; profiles:Profile[]; history:{name:string;title:string;time:string}[]; views:string[]; fields:Record<string,Field>; private:string[]; optional:string[]; panels:Record<string,Panel> }
+type Data = { updates:Values; icons:Record<string,string>; profiles:Profile[]; history:{name:string;title:string;time:string}[]; views:string[]; fields:Record<string,Field>; private:string[]; optional:string[]; panels:Record<string,Panel> }
 declare global {interface Window { pywebview:{api:{request:(action:string,payload:Values)=>Promise<{data:Data,error?:string}>}} }}
 
 const paths:Record<string,string> = {
@@ -121,7 +121,7 @@ const strategies:Record<string,Values>={
 const quick=['roll_command','rolling','use_slash_rolls','min_kakera','reactive_snipe_on_own_rolls','snipe_mode','kakera_reaction_snipe_mode','key_mode']
 const menu:Category[]=[{title:'Basics',hint:'Pick a play style, then adjust the settings most people change.',groups:[{title:'Essentials',keys:quick}]},...categories]
 // Notes written for the old window's own controls are left out or reworded.
-const note=(f:Field)=>/^(This setting is also|Keep this secret)/.test(f.description||'')?'':(f.description||'').replace('Drag cards from highest to lowest priority.','Highest priority first. Use the arrow to move one up.')
+const note=(f:Field)=>/^(This setting is also|Keep this secret)/.test(f.description||'')?'':(f.description||'').replace('Drag cards from highest to lowest priority.','Highest priority first. Use the arrows to change the order.')
 const format=(v:any)=>typeof v==='boolean'?(v?'On':'Off'):String(v??'—')
 function App(){
  const [data,setData]=useState<Data>(),[page,setPage]=useState('Overview'),[selected,select]=useState('')
@@ -196,10 +196,11 @@ function App(){
  const pending=(c:Category)=>c.groups.flatMap(g=>g.keys).filter(k=>k in draft).length
  const openSection=(title:string)=>{filter(title);search('');preview('');document.querySelector('main')?.scrollTo(0,0)}
  function setting(key:string){
-  const f=fields[key], [label,extra]=splitLabel(f.label), text=[extra,note(f)].filter(Boolean).join('. ').replace(/([.!?])\. /g,'$1 ')
-  const list=listPages.includes(key), secret=data!.private.includes(key), override=data!.optional.includes(key)
-  const own=!override||values[key]!=null||invalidKeys.includes(key)
-  return <div className={'row field'+(needs[key]&&!query?' child':'')+(secret||wide.includes(key)||(override&&own)?' tall':'')} key={current!.name+':'+key}>
+  const override=data!.optional.includes(key), own=!override||values[key]!=null||invalidKeys.includes(key)
+  const f=fields[key], [label,extra]=splitLabel(f.label.replace(/unchecked (inherits|follows)/,'until you choose your own, it $1')), text=[extra,key==='kakera_emojis'&&!own?'Every color counts until you choose your own.':note(f)].filter(Boolean).join('. ').replace(/([.!?])\. /g,'$1 ')
+  const list=listPages.includes(key), secret=data!.private.includes(key)
+  const names=f.type==='json'&&Array.isArray(get(key))&&get(key).every((v:any)=>typeof v==='string')
+  return <div className={'row field'+(needs[key]&&!query?' child':'')+(secret||wide.includes(key)||names||(override&&own)?' tall':'')} key={current!.name+':'+key}>
    <div className="about"><b>{label}{key in draft&&<span className="changed"> · changed</span>}</b>{text&&<small>{text}</small>}
     {!!query&&!usable(key)&&<small>Works once {name(needs[key])} is on.</small>}</div>
    {list?<button onClick={()=>{pick(key);go('Wishlist')}}>{(get(key)?.length||0)+' names'} <Icon name="Arrow"/></button>:
@@ -216,7 +217,7 @@ function App(){
  const hero=page==='Overview'
  const title=page.startsWith('@')?page.slice(1):''
  const panel=data.panels[title]
- return <div className="shell">
+ return <Icons.Provider value={data.icons}><div className="shell">
  <aside>
   <div className="brand"><strong>Muda<i>Remote</i></strong>{views.length>0&&<small>PRO</small>}</div>
   <h4>Workspace</h4>
@@ -319,7 +320,7 @@ function App(){
    <button disabled={!current||busy||invalidKeys.length>0} className="primary" onClick={async()=>{
      if(await request('save',{name:selected,before:base,changes:draft})){edit({});preview('')}
    }}>Save changes</button></footer>}
- </main></div>
+ </main></div></Icons.Provider>
 }
 function Control({field:f,value,update,setting}:{setting:string,field:Field,value:any,update:(v:any)=>void}){
  const Special=special[setting]
