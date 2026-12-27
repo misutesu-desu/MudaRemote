@@ -124,5 +124,7 @@ def stop(bot):
     """End a bot process that ``running_bots`` just reported."""
     try:
         os.kill(bot.pid, signal.SIGTERM)
-    except ProcessLookupError:
-        pass
+    except OSError as error:
+        # Windows says "invalid parameter" (87) for a process that is already gone.
+        if not isinstance(error, ProcessLookupError) and getattr(error, "winerror", None) != 87:
+            raise

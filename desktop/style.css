@@ -82,3 +82,5 @@ h3{font-size:15px;font-weight:600}
 .mini small{margin:0 0 3px}.choices{display:flex;flex-wrap:wrap;gap:6px}.choices button{padding:7px 11px}
 @media(max-width:980px){.settings{grid-template-columns:150px minmax(0,1fr);gap:18px}.child{padding-left:26px}}
 @media(max-width:760px){.settings{grid-template-columns:minmax(0,1fr)}.categories{position:static;display:flex;flex-wrap:wrap}.categories button{padding:7px 10px}}
+input[type=checkbox]{width:17px;height:17px;padding:0;flex:none;accent-color:#8252ed;cursor:pointer}
+.pick{display:flex;align-items:center;gap:12px;min-width:112px;margin-left:21px;font-size:13px;color:var(--faint);cursor:pointer}.picked{background:#221d38}.picked:first-child{border-radius:14px 14px 0 0}.picked:last-child{border-radius:0 0 14px 14px}.picked:only-child{border-radius:14px}

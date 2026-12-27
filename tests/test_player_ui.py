@@ -94,6 +94,74 @@ class PlayerDashboardTests(unittest.TestCase):
         self.dashboard.request("delete", dict(name="Copy"))
         self.assertEqual(set(self.editor.presets), {"Main", "Second"})
 
+    def select(self, command, *names):
+        return self.dashboard.request("selected", dict(command=command, names=list(names)))
+
+    def three(self):
+        for name in ("Alt", "Night/Shift"):
+            self.editor.presets[name] = dict(self.original, wishlist=[name])
+
+    def test_selected_presets_are_duplicated_in_list_order(self):
+        self.three()
+        self.editor.secret_store.get_tokens.return_value = ["primary"]
+        self.select("duplicate", "Night/Shift", "Main")
+        self.assertEqual(list(self.editor.presets), ["Main", "Alt", "Night/Shift", "Main copy", "Night-Shift copy"])
+        self.assertEqual(self.editor.presets["Night-Shift copy"]["wishlist"], ["Night/Shift"])
+        self.assertEqual(self.editor.presets["Main copy"]["token"], "")
+        self.editor.secret_store.set_tokens.assert_any_call("Main copy", ["primary"])
+        self.editor.save_presets.assert_called_once()
+        self.select("duplicate", "Main")
+        self.assertIn("Main copy 2", self.editor.presets)
+        self.editor.presets["x" * 80] = dict(self.original)
+        self.select("duplicate", "x" * 80)
+        self.assertIn("x" * 75 + " copy", self.editor.presets)
+
+    def test_a_failed_save_undoes_every_selected_change(self):
+        self.three()
+        before = dict(self.editor.presets)
+        self.editor.secret_store.get_tokens.return_value = ["primary"]
+        self.editor.save_presets.return_value = False
+        for command in ("duplicate", "delete"):
+            with self.assertRaisesRegex(ValueError, "Could not save"):
+                self.select(command, "Main", "Alt")
+            self.assertEqual(self.editor.presets, before)
+        self.assertEqual([call.args for call in self.editor.secret_store.delete_token.call_args_list],
+                         [("Main copy",), ("Alt copy",)])
+        self.editor._manage_autostart.assert_not_called()
+
+    def test_selected_presets_are_deleted_only_when_all_are_stopped(self):
+        self.three()
+        self.editor.is_running.side_effect = lambda name: name == "Alt"
+        with self.assertRaisesRegex(ValueError, "before deleting them: Alt"):
+            self.select("delete", "Main", "Alt")
+        self.assertEqual(len(self.editor.presets), 3)
+        state = self.select("delete", "Main", "Night/Shift")
+        self.assertEqual([p["name"] for p in state["profiles"]], ["Alt"])
+        self.assertEqual([call.args for call in self.editor.secret_store.delete_token.call_args_list],
+                         [("Main",), ("Night/Shift",)])
+        self.editor.select_preset.assert_called_with("Alt")
+
+    def test_stop_ignores_selected_presets_that_are_not_running(self):
+        self.three()
+        self.editor.is_running.side_effect = lambda name: name != "Main"
+        state = self.select("stop", "Main", "Alt", "Night/Shift")
+        self.editor._stop_processes.assert_called_once_with("Alt", "Night/Shift")
+        self.assertEqual([h["name"] for h in state["history"]], ["Alt", "Night/Shift"])
+
+    def test_start_names_the_ones_that_could_not_start(self):
+        self.three()
+        self.editor.start_presets.return_value = (["Main"], {"Alt": "Token is missing."})
+        with self.assertRaisesRegex(ValueError, "Not started:\nAlt: Token is missing."):
+            self.select("start", "Alt", "Main")
+        self.editor.start_presets.assert_called_once_with(["Main", "Alt"])
+        self.assertEqual([h["name"] for h in self.dashboard.request("state", {})["history"]], ["Main"])
+
+    def test_an_outdated_selection_changes_nothing(self):
+        for names in ((), ("Main", "Gone")):
+            with self.assertRaisesRegex(ValueError, "Select the presets again"):
+                self.select("delete", *names)
+        self.assertEqual(list(self.editor.presets), ["Main"])
+
     def test_bundle_covers_all_generated_settings_and_defaults(self):
         with tempfile.TemporaryDirectory() as directory:
             generate_schema(str(Path(__file__).resolve().parents[1]), directory)
