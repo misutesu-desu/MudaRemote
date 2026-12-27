@@ -16,6 +16,7 @@ BUNDLE = Path(__file__).with_name("player.json")
 PRIVATE = {"token", "tokens", "additional_tokens", "webhook_url"}
 OPTIONAL = {"claim_emojis", "kakera_emojis", "chaos_emojis", "sphere_perk_emojis",
             "mk_kakera_emojis", "op5_kakera_emojis"}
+UNSAFE_IN_NAME = '<>:"/\\|?*%&^\r\n'
 
 
 def crystal_icons(*folders):
@@ -65,6 +66,88 @@ class Dashboard:
         source = self.editor.presets[name]
         return self.editor.secret_store.get_tokens(name, source.get("tokens") or source.get("token", ""))
 
+    def _copy(self, name, target):
+        presets = self.editor.presets
+        tokens = self._tokens(name)
+        if tokens:
+            self.editor.secret_store.set_tokens(target, tokens)
+        presets[target] = copy.deepcopy(presets[name])
+        presets[target].pop("tokens", None)
+        presets[target].pop("additional_tokens", None)
+        presets[target]["token"] = ""
+
+    def _forget(self, name):
+        """Remove what a deleted preset leaves behind."""
+        self.editor._manage_autostart(name, False)
+        self.editor.secret_store.delete_token(name)
+        with self.db:
+            for table in ("events", "rolls", "pictures"):
+                self.db.execute("DELETE FROM " + table + " WHERE profile=?", (name,))
+
+    def _copy_name(self, name):
+        """A free name such as "Main copy" or "Main copy 2"."""
+        base = "".join("-" if c in UNSAFE_IN_NAME else c for c in name)
+        number, suffix = 1, " copy"
+        while base[:80 - len(suffix)] + suffix in self.editor.presets:
+            number += 1
+            suffix = " copy {}".format(number)
+        return base[:80 - len(suffix)] + suffix
+
+    def _selected(self, command, names):
+        """Run one command on every selected preset, in the order of the list."""
+        editor = self.editor
+        if not names or any(name not in editor.presets for name in names):
+            raise ValueError("The list changed. Select the presets again.")
+        names = [name for name in editor.presets if name in names]
+        if command == "export":
+            editor.share_presets(names)
+        elif command == "start":
+            started, problems = editor.start_presets(names)
+            self._log(started, "Started")
+            if problems:
+                raise ValueError("Not started:\n" + "\n".join("{}: {}".format(*item) for item in problems.items()))
+        elif command == "stop":
+            names = [name for name in names if editor.is_running(name)]
+            editor._stop_processes(*names)
+            self._log(names, "Stop requested")
+        elif command in ("duplicate", "delete"):
+            old, current, copies = dict(editor.presets), editor.current_preset, []
+            try:
+                if command == "duplicate":
+                    for name in names:
+                        copies.append(self._copy_name(name))
+                        self._copy(name, copies[-1])
+                else:
+                    running = [name for name in names if editor.is_running(name)]
+                    if running:
+                        raise ValueError("Stop these presets before deleting them: " + ", ".join(running))
+                    for name in names:
+                        del editor.presets[name]
+                if not editor.save_presets():
+                    raise ValueError("Could not save presets.")
+            except Exception:
+                editor.presets = old
+                for name in copies:
+                    editor.secret_store.delete_token(name)
+                raise
+            if command == "delete":
+                for name in names:
+                    self._forget(name)
+            editor.refresh_preset_list()
+            name = current if current in editor.presets else next(iter(editor.presets), None)
+            if name:
+                editor.select_preset(name)
+            else:
+                editor.current_preset = None
+            self._log(copies or names, "Duplicated" if copies else "Deleted")
+        else:
+            raise ValueError("Unknown action")
+        return self._state()
+
+    def _log(self, names, event):
+        now = datetime.now().strftime("%H:%M:%S")
+        self.history = ([dict(name=name, title=event, time=now) for name in names] + self.history)[:100]
+
     def _manage(self, action, name, payload):
         editor = self.editor
         presets = editor.presets
@@ -73,18 +156,12 @@ class Dashboard:
             target = payload.get("target", "").strip()
             if not target or target in presets or len(target) > 80:
                 raise ValueError("Use a unique preset name of 1–80 characters.")
-            if any(c in target for c in '<>:"/\\|?*%&^\r\n'):
+            if any(c in target for c in UNSAFE_IN_NAME):
                 raise ValueError("Use a preset name without file or command separators.")
             if action == "create":
                 presets[target] = editor.new_profile()
             else:
-                tokens = self._tokens(name)
-                if tokens:
-                    editor.secret_store.set_tokens(target, tokens)
-                presets[target] = copy.deepcopy(presets[name])
-                presets[target].pop("tokens", None)
-                presets[target].pop("additional_tokens", None)
-                presets[target]["token"] = ""
+                self._copy(name, target)
             name = target
         elif action == "delete":
             if editor.is_running(name):
@@ -109,11 +186,7 @@ class Dashboard:
                 editor.secret_store.delete_token(name)
             raise ValueError("Could not save presets.")
         if action == "delete":
-            editor._manage_autostart(name, False)
-            editor.secret_store.delete_token(name)
-            with self.db:
-                for table in ("events", "rolls", "pictures"):
-                    self.db.execute("DELETE FROM " + table + " WHERE profile=?", (name,))
+            self._forget(name)
             name = next(iter(presets), None)
         elif action == "applyAll" and payload.get("includeIdentity"):
             for key, preset in presets.items():
@@ -178,6 +251,8 @@ class Dashboard:
             raise ValueError("Another operation is still in progress.")
         if action == "create":
             return self._manage(action, name, payload)
+        if action == "selected":
+            return self._selected(payload.get("command"), payload.get("names"))
         if name not in editor.presets:
             raise ValueError("Select a saved preset.")
         if action in ("duplicate", "delete", "applyAll"):
@@ -292,7 +367,7 @@ class Dashboard:
                 event = "Stop requested"
         else:
             raise ValueError("Unknown action")
-        self.history = [dict(name=name, title=event, time=datetime.now().strftime("%H:%M:%S"))] + self.history[:99]
+        self._log([name], event)
         return self._state()
 
 

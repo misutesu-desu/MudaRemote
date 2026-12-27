@@ -130,6 +130,7 @@ function App(){
  const [entry,type]=useState(''),[error,warn]=useState(''),[busy,lock]=useState(false)
  const [strategy,preview]=useState(''),[shownNames,showNames]=useState(120)
  const [creating,mode]=useState(''),[target,rename]=useState(''),[revision,bump]=useState(0)
+ const [picked,pickAccounts]=useState<string[]>([]),[anchor,setAnchor]=useState('')
  const dirty=Object.keys(draft).length>0
  const invalidKeys=Object.keys(draft).filter(k=>draft[k]===undefined)
  async function request(action:string,payload:Values={},silent=false){
@@ -183,6 +184,25 @@ function App(){
    document.querySelector('main')?.scrollTo(0,0)
  }
  const running=profiles.filter(p=>p.running).length
+ const chosen=profiles.filter(p=>picked.includes(p.name)), names=(list:Profile[])=>list.map(p=>p.name)
+ // Ctrl adds or removes one account; Shift takes everything between the last one and this one.
+ function choose(name:string,range:boolean){
+   const shown=names(profiles.filter(p=>match(p.name))), from=shown.indexOf(anchor), to=shown.indexOf(name)
+   if(range&&from>=0)pickAccounts(Array.from(new Set([...picked,...shown.slice(Math.min(from,to),Math.max(from,to)+1)])))
+   else{pickAccounts(picked.includes(name)?picked.filter(n=>n!==name):[...picked,name]);setAnchor(name)}
+ }
+ async function onChosen(command:string,list=chosen){
+   if(await request('selected',{command,names:names(list)})&&command==='duplicate')pickAccounts([])
+ }
+ function stopChosen(){
+   const list=chosen.filter(p=>p.running), others=Array.from(new Set(list.flatMap(p=>p.together))).filter(n=>!picked.includes(n))
+   if(!others.length||confirm('These run in the same process and will stop too: '+others.join(', ')+'. Continue?'))onChosen('stop',list)
+ }
+ function deleteChosen(){
+   const list=chosen.filter(p=>!p.running), kept=chosen.filter(p=>p.running)
+   if(confirm('Delete '+list.length+(list.length===1?' preset':' presets')+' including history and pictures? This cannot be undone.\n\n'+names(list).join('\n')+
+     (kept.length?'\n\nStill running, so not deleted: '+names(kept).join(', '):'')))onChosen('delete',list)
+ }
  const navigation=['Overview','Accounts','Wishlist','Settings','Activity']
  const match=(s:string)=>s.toLowerCase().includes(query.trim().toLowerCase())
  const items:string[]=Array.isArray(get(list))?get(list):[]
@@ -265,8 +285,18 @@ function App(){
     </div></section>}
   {(hero||page==='Accounts')&&<>
     <div className="heading"><h2>Your accounts</h2>{hero?<button className="link" onClick={()=>go('Accounts')}>View all <Icon name="Arrow"/></button>:<input placeholder="Find a preset" value={query} onChange={e=>search(e.target.value)}/>}</div>
+    {!hero&&<div className="flex flex-wrap gap-2 mb-4 items-center">
+     <label className="pick"><input type="checkbox" checked={!!chosen.length&&chosen.length===profiles.length} onChange={e=>pickAccounts(e.target.checked?names(profiles):[])}/>{chosen.length?chosen.length+' selected':'Select all'}</label>
+     <button disabled={busy||dirty||!chosen.length} onClick={()=>onChosen('export')}>Copy without secrets</button>
+     <button disabled={busy||dirty||!chosen.length} onClick={()=>onChosen('duplicate')}>Duplicate</button>
+     <button disabled={busy||dirty||!chosen.some(p=>!p.running)} onClick={()=>onChosen('start',chosen.filter(p=>!p.running))}>Start</button>
+     <button disabled={busy||dirty||!chosen.some(p=>p.running)} onClick={stopChosen}>Stop</button>
+     <button className="danger" disabled={busy||dirty||!chosen.some(p=>!p.running)} onClick={deleteChosen}>Delete</button>
+    </div>}
     <section>{profiles.filter(p=>match(p.name)).slice(0,hero?4:undefined).map((p,i)=>
-     <div className="row" key={p.name}><button className="identity" onClick={()=>go('Settings',p.name)}><span className={'avatar tone'+i%4}>{p.name.slice(0,2).toUpperCase()}</span>
+     <div className={'row'+(!hero&&picked.includes(p.name)?' picked':'')} key={p.name}>
+     {!hero&&<input type="checkbox" aria-label={'Select '+p.name} checked={picked.includes(p.name)} onChange={()=>{}} onClick={e=>choose(p.name,e.shiftKey)}/>}
+     <button className="identity" title={hero?undefined:'Ctrl+click or Shift+click to select'} onClick={e=>!hero&&(e.ctrlKey||e.metaKey||e.shiftKey)?choose(p.name,e.shiftKey):go('Settings',p.name)}><span className={'avatar tone'+i%4}>{p.name.slice(0,2).toUpperCase()}</span>
      <span className="truncate">{p.name}<small>{p.values.roll_command||'—'} · {p.values.wishlist?.length||0} wishes</small></span></button>
      <span className={'status '+(p.running?'live':'')}>● {p.running?'Running':'Stopped'}</span>
      <button onClick={()=>go('Wishlist',p.name)} title="Wishlist"><Icon name="Wishlist"/></button>

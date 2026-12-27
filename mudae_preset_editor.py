@@ -4575,19 +4575,24 @@ class PresetEditor:
         preset_data = self.presets.get(self.current_preset)
         if not preset_data:
             return
+        self._copy_shared(self._without_secrets(preset_data), "Preset copied to clipboard without token!")
 
-        import copy
-        clean_data = copy.deepcopy(preset_data)
+    def share_presets(self, preset_names):
+        """Export several presets at once, by name as in presets.json, without their secrets."""
+        self._copy_shared({name: self._without_secrets(self.presets[name]) for name in preset_names},
+                          f"{len(preset_names)} presets copied to clipboard without tokens!")
+
+    @staticmethod
+    def _without_secrets(preset_data):
+        clean_data = {key: value for key, value in preset_data.items()
+                      if key not in ("tokens", "additional_tokens", "webhook_url")}
         clean_data["token"] = ""
-        clean_data.pop("tokens", None)
-        clean_data.pop("additional_tokens", None)
-        clean_data.pop("webhook_url", None)
+        return clean_data
 
-        json_str = json.dumps(clean_data, indent=4, ensure_ascii=False)
-
+    def _copy_shared(self, data, message):
         try:
-            copy_to_clipboard(self.root, json_str)
-            messagebox.showinfo("Success", "Preset copied to clipboard without token!")
+            copy_to_clipboard(self.root, json.dumps(data, indent=4, ensure_ascii=False))
+            messagebox.showinfo("Success", message)
         except Exception as e:
             messagebox.showerror("Error", f"Failed to copy preset to clipboard:\n{e}")
 
@@ -4631,11 +4636,7 @@ class PresetEditor:
             return
 
         if saved:
-            data = self.presets[self.current_preset]
-            tokens = self.secret_store.get_tokens(self.current_preset, data.get("tokens") or data.get("token", ""))
-            errors = validate_preset(data, resolved_token=tokens, require_runtime=True)
-            if errors:
-                raise ValueError("\n".join(errors))
+            self._check_can_run(self.current_preset)
         elif not self.save_active_preset(show_success=False, require_runtime=True):
             return
 
@@ -4643,6 +4644,40 @@ class PresetEditor:
             messagebox.showinfo("Already Running", f"'{self.current_preset}' is already running.\nSaved changes will be applied automatically where supported; check the bot log.")
             return
 
+        self._launch_bot(self.current_preset)
+
+    def _check_can_run(self, preset_name):
+        data = self.presets[preset_name]
+        tokens = self.secret_store.get_tokens(preset_name, data.get("tokens") or data.get("token", ""))
+        errors = validate_preset(data, resolved_token=tokens, require_runtime=True)
+        if errors:
+            raise ValueError("\n".join(errors))
+
+    def start_presets(self, preset_names):
+        """Start the stopped ones, each account waiting for its turn.
+
+        Returns the started names and what keeps the others from starting."""
+        ready, problems = [], {}
+        for name in preset_names:
+            if self.is_running(name):
+                continue
+            try:
+                self._check_can_run(name)
+                ready.append(name)
+            except ValueError as error:
+                problems[name] = str(error)
+        started = []
+        for name in ready:
+            self._launch_bot(name)
+            process = self.bot_processes.get(name)
+            if process is None or process.poll() is not None:
+                problems[name] = "Start failed. Check your connection settings."
+            else:
+                started.append(name)
+        return started, problems
+
+    def _launch_bot(self, preset_name):
+        """Open the bot process. It waits behind the launches whose turn is not over yet."""
         is_frozen = getattr(sys, 'frozen', False)
 
         if not is_frozen:
@@ -4658,36 +4693,37 @@ class PresetEditor:
                 if process and process.poll() is None
             ])
             accounts = max(1, len(self.secret_store.get_tokens(
-                self.current_preset, self.presets.get(self.current_preset, {}).get("token", ""))))
+                preset_name, self.presets.get(preset_name, {}).get("token", ""))))
             player_env = dict(os.environ, MUDAREMOTE_PLAYER_DB=os.path.join(get_base_path(), "player.sqlite3"))
             if is_frozen:
                 # In frozen (.exe) mode, sys.executable IS the .exe itself.
                 # We relaunch the same .exe with --preset to run in headless bot mode.
                 if sys.platform == "win32":
                     process = subprocess.Popen(
-                        [sys.executable, "--preset", self.current_preset, "--stagger-index", str(stagger_index)],
+                        [sys.executable, "--preset", preset_name, "--stagger-index", str(stagger_index)],
                         creationflags=subprocess.CREATE_NEW_CONSOLE, env=player_env
                     )
                 else:
                     process = subprocess.Popen(
-                        [sys.executable, "--preset", self.current_preset, "--stagger-index", str(stagger_index)], env=player_env
+                        [sys.executable, "--preset", preset_name, "--stagger-index", str(stagger_index)], env=player_env
                     )
             else:
                 # In script (.py) mode, launch python with the bot script
                 if sys.platform == "win32":
                     process = subprocess.Popen(
-                        [sys.executable, BOT_SCRIPT, "--preset", self.current_preset, "--stagger-index", str(stagger_index)],
+                        [sys.executable, BOT_SCRIPT, "--preset", preset_name, "--stagger-index", str(stagger_index)],
                         creationflags=subprocess.CREATE_NEW_CONSOLE, env=player_env
                     )
                 else:
                     process = subprocess.Popen(
-                        [sys.executable, BOT_SCRIPT, "--preset", self.current_preset, "--stagger-index", str(stagger_index)], env=player_env
+                        [sys.executable, BOT_SCRIPT, "--preset", preset_name, "--stagger-index", str(stagger_index)], env=player_env
                     )
 
-            self.bot_processes[self.current_preset] = process
-            self.start_turns[self.current_preset] = now + active_stagger_seconds(stagger_index + accounts)
-            self.run_status_label.configure(text=f"Running: {self.current_preset}", fg=COLOR_SUCCESS)
-            self.root.after(1500, lambda name=self.current_preset: self._poll_bot_process(name))
+            self.bot_processes[preset_name] = process
+            self.start_turns[preset_name] = now + active_stagger_seconds(stagger_index + accounts)
+            if preset_name == self.current_preset:
+                self.run_status_label.configure(text=f"Running: {preset_name}", fg=COLOR_SUCCESS)
+            self.root.after(1500, lambda name=preset_name: self._poll_bot_process(name))
         except Exception as e:
             messagebox.showerror("Error", f"Failed to start bot:\n{e}")
 
@@ -4721,14 +4757,18 @@ class PresetEditor:
         process = self.bot_processes.get(preset_name)
         return bool(process and process.poll() is None) or preset_name in self.running_bots()
 
-    def _stop_processes(self, preset_name):
-        process = self.bot_processes.get(preset_name)
-        if process:
+    def _stop_processes(self, *preset_names):
+        found = self.running_bots()
+        # Presets that share a process are stopped once.
+        bots = {bot.pid: bot for name in preset_names for bot in found.get(name, ())}
+        started_here = [self.bot_processes[name] for name in preset_names if self.bot_processes.get(name)]
+        for process in started_here:
             process.stop_requested = True
-        for bot in self.running_bots().get(preset_name, ()):
+        for bot in bots.values():
             stop_running_bot(bot)
-        if process and process.poll() is None:
-            process.terminate()
+        for process in started_here:
+            if process.pid not in bots and process.poll() is None:
+                process.terminate()
 
     def stop_bot(self):
         if not self.current_preset:

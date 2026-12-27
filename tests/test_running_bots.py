@@ -106,5 +106,38 @@ class StopFromTheAppTests(unittest.TestCase):
         self.assertEqual(self.finished(), 1)
 
 
+class StartSeveralTests(unittest.TestCase):
+    def setUp(self):
+        self.editor = editor_module.PresetEditor.__new__(editor_module.PresetEditor)
+        self.editor.root, self.editor.run_status_label = mock.Mock(), mock.Mock()
+        self.editor.secret_store = mock.Mock()
+        self.editor.secret_store.get_tokens.side_effect = lambda name, old: [] if name == "No token" else [name]
+        preset = dict(editor_module.build_recommended_preset(), channel_id="123456789012345678")
+        self.editor.presets = {name: dict(preset) for name in ("Open", "No token", "A", "B")}
+        self.editor.current_preset, self.editor.bot_processes, self.editor.start_turns = "Open", {}, {}
+        self.editor.running_bots = lambda: {"Open": [mock.Mock(pid=1)]}
+
+    def turns(self, popen):
+        return {call.args[0][call.args[0].index("--preset") + 1]: call.args[0][-1] for call in popen.call_args_list}
+
+    def test_each_account_waits_for_its_turn(self):
+        with mock.patch.object(editor_module.subprocess, "Popen") as popen:
+            popen.return_value.poll.return_value = None
+            started, problems = self.editor.start_presets(["Open", "No token", "A", "B"])
+        self.assertEqual((started, list(problems)), (["A", "B"], ["No token"]))
+        self.assertEqual(self.turns(popen), {"A": "0", "B": "1"})
+
+    def test_a_single_start_waits_only_for_recent_launches(self):
+        self.editor.current_preset = "A"
+        self.editor.bot_processes["B"] = mock.Mock(**{"poll.return_value": None})
+        for ends_in, turn in ((-60, "0"), (15, "1")):
+            self.editor.bot_processes.pop("A", None)
+            self.editor.start_turns["B"] = editor_module.time.monotonic() + ends_in
+            with mock.patch.object(editor_module.subprocess, "Popen") as popen:
+                popen.return_value.poll.return_value = None
+                self.editor.run_bot(saved=True)
+            self.assertEqual(self.turns(popen), {"A": turn})
+
+
 if __name__ == "__main__":
     unittest.main()

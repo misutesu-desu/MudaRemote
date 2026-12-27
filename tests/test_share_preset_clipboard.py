@@ -36,6 +36,14 @@ class SharePresetClipboardTests(unittest.TestCase):
         self.messagebox.showinfo.assert_called_once()
         self.editor.root.clipboard_append.assert_not_called()
 
+    def test_several_presets_go_together_by_name_without_secrets(self):
+        self.editor.presets["Alt"] = {"token": "other", "webhook_url": "https://hook", "additional_tokens": ["x"]}
+        with mock.patch.object(editor_module, "copy_to_clipboard") as copy:
+            self.editor.share_presets(["Main", "Alt"])
+        self.assertEqual(json.loads(copy.call_args[0][1]),
+                         {"Main": {"token": "", "wishlist": ["Rem", "\u00c9milia"]}, "Alt": {"token": ""}})
+        self.assertEqual(self.editor.presets["Alt"]["token"], "other")
+
     def test_an_emptied_clipboard_is_an_error(self):
         self._share_on_windows(lambda text=None: None)
         self.messagebox.showinfo.assert_not_called()
