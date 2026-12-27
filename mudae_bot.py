@@ -709,7 +709,16 @@ REGEX_PATTERNS = {
     "P_COOLDOWN": r"(?:next \$p|próximo \$p|prochain \$p).*?\*{0,2}(\d+h)?\s*(\d+)\*{0,2}\s*min",
     "RT_RESET": r"(?:\$rt|recarga|enfriamiento|cool).*?(?:\:|in|em|en|dans|left|restante|restam|falta|tiempo|temps|tempo|restantes|restant)\s*:?\s*\*{0,2}(\d+h)?\s*(\d+)\*{0,2}\s*min",
     "CLAIM_READY": r"(?:(?:you\s+)?_{0,2}(?:can|pode|puedes|pouvez)_{0,2}\s+(?:claim|se casar|reclamar|vous (?:re)?marier)|(?:claim|marry|casamento|reclamo|mariage).*?(?:is\s+)?(?:ready|available|pronto|dispon[ií]vel|disponible|prêt))",
-    "CLAIM_RESET": r"(?:next claim|próximo|siguiente|prochain|tempo|temps|falta)\s+(?:reset|reclamo|tempo|temps|um tempo).*?(?:in|em|en|dans|left|restante|restant|falta|dentro de)\s*:?\s*\*{0,2}(\d+h)?\s*(\d+)\*{0,2}\s*min",
+    # In pt-BR the rolls reset uses the same wording. Require the ready
+    # phrase on this line, and skip unrelated timers even if $daily comes first.
+    "CLAIM_RESET": (
+        r"(?:\b_{0,2}pode_{0,2}[^\S\r\n]+se casar agora mesmo[!.]?[^\S\r\n]+"
+        r"a[^\S\r\n]+próxima[^\S\r\n]+reinicialização[^\S\r\n]+é[^\S\r\n]+em"
+        r"|(?:next claim|próximo|siguiente|prochain|tempo|temps|falta)\s+"
+        r"(?:reset|reclamo|tempo|temps|um tempo)(?:(?!\$(?:daily|dk|rt)).)*?"
+        r"(?:in|em|en|dans|left|restante|restant|falta|dentro de))"
+        r"[^\S\r\n]*:?[^\S\r\n]*\*{0,2}(\d+h)?[^\S\r\n]*(\d+)\*{0,2}[^\S\r\n]*min"
+    ),
     "CLAIM_COOLDOWN": r"(?:can't|não pode|no puedes|avant de|falta\s+um\s+tempo).*?(?:claim|casar|reclamar|remarier).*?\*{0,2}(\d+h)?\s*(\d+)\*{0,2}\s*min",
     "CLAIM_INTERVAL_COOLDOWN": r"(?:next interval begins in|intervalo comienza en|intervalo começa em|intervalle commence dans)\s*\*{0,2}(\d+h)?\s*(\d+)\*{0,2}\s*min",
     "GENERIC_COOLDOWN": r"\*{0,2}(\d+h)?\s*(\d+)\*{0,2}\s*min",
