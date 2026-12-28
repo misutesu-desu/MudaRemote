@@ -302,14 +302,15 @@ def parse_claim_denied_cooldown(content):
 
 
 _NO_SAVED_ROLLS_RE = re.compile(
-    r"\byou (?:don.?t|do not) have (?P<how>enough|any) (?:rolls stacked|stacked rolls)", re.IGNORECASE)
-_ROLLS_STACKED_RE = re.compile(r"rolls stacked:?\W*(?P<amount>\d[\d.,]*)", re.IGNORECASE)
+    r"\byou (?:don.?t|do not) have (?P<how>enough|any) (?:rolls stacked|stacked rolls)"
+    r"|\bvocê não tem stacks suficientes\b", re.IGNORECASE)
+_ROLLS_STACKED_RE = re.compile(r"(?:rolls stacked:?|stacks rolls:)\W*(?P<amount>\d[\d.,]*)", re.IGNORECASE)
 
 
 def saved_rolls_refusal(content):
     """``"enough"`` or ``"any"`` when Mudae says a ``$us`` asked for more than is stacked, else ``None``."""
     match = _NO_SAVED_ROLLS_RE.search(str(content or ""))
-    return match.group("how").lower() if match else None
+    return (match.group("how") or "enough").lower() if match else None
 
 
 def parse_saved_rolls_left(content):
