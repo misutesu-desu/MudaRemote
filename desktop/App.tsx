@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react'
+import React, { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { categories, internal, listPages, needs, splitLabel, type Category } from './settings'
 import { Icons, special, wide } from './controls'
@@ -179,6 +179,15 @@ function App(){
    window.addEventListener('beforeunload',guard)
    return ()=>window.removeEventListener('beforeunload',guard)
  },[dirty])
+ // Another preset on the same page stays at the same setting, also when it shows more or fewer of them.
+ const place=useRef<[string,number][]>([])
+ useLayoutEffect(()=>{
+   for(const [key,top] of place.current){
+     const row=document.querySelector('[data-key="'+key+'"]')
+     if(row){document.querySelector('main')!.scrollTop+=row.getBoundingClientRect().top-top;break}
+   }
+   place.current=[]
+ },[selected])
  if(!data)return <main>{error||'Opening your presets...'}</main>
  const {profiles,folders,fields,views,history}=data
  const {by,down}=readSort(data.sort,orders), shown=sorted(profiles,orders[by],down)
@@ -200,8 +209,10 @@ function App(){
      if(dirty&&!window.confirm('Discard your unsaved settings?'))return
      edit({});select(name)
    }
+   const main=document.querySelector('main')!
+   if(next!==page||!name||query)main.scrollTo(0,0)
+   else if(main.scrollTop)place.current=Array.from(main.querySelectorAll<HTMLElement>('[data-key]'),row=>[row.dataset.key!,row.getBoundingClientRect().top] as [string,number]).filter(([,top])=>top>66)
    setPage(next);showNames(120);mode('');search('');type('');warn('');preview('')
-   document.querySelector('main')?.scrollTo(0,0)
  }
  const running=profiles.filter(p=>p.running).length
  const navigation=['Overview','Accounts','Wishlist','Settings','Activity']
@@ -255,7 +266,7 @@ function App(){
   const f=fields[key], [label,extra]=splitLabel(f.label.replace(/unchecked (inherits|follows)/,'until you choose your own, it $1')), text=[extra,key==='kakera_emojis'&&!own?'Every color counts until you choose your own.':note(f)].filter(Boolean).join('. ').replace(/([.!?])\. /g,'$1 ')
   const list=listPages.includes(key), secret=data!.private.includes(key)
   const names=f.type==='json'&&Array.isArray(get(key))&&get(key).every((v:any)=>typeof v==='string')
-  return <div className={'row field'+(needs[key]&&!query?' child':'')+(secret||wide.includes(key)||names||(override&&own)?' tall':'')} key={current!.name+':'+key}>
+  return <div className={'row field'+(needs[key]&&!query?' child':'')+(secret||wide.includes(key)||names||(override&&own)?' tall':'')} key={current!.name+':'+key} data-key={key}>
    <div className="about"><b>{label}{key in draft&&<span className="changed"> · changed</span>}</b>{text&&<small>{text}</small>}
     {!!query&&!usable(key)&&<small>Works once {name(needs[key])} is on.</small>}</div>
    {list?<button onClick={()=>{pick(key);go('Wishlist')}}>{(get(key)?.length||0)+' names'} <Icon name="Arrow"/></button>:
@@ -298,10 +309,11 @@ function App(){
   <div className="mt-auto pt-6">{!views.length&&<button className="nav" onClick={()=>go('Versions')}><Icon name="More"/>Versions</button>}</div>
  </aside>
  <main>
-  <header><div><div className="eyebrow">{panel?'Connected services':'Local workspace'}</div><h1>{title==='Activity'?'Cloud activity':title||page}</h1></div>
+  <div className="topbar">
   {panel?<button onClick={()=>request('refresh',{title})}>Refresh</button>:
-  <div className="flex gap-3 items-center">{current&&<select aria-label="Active preset" value={current.name} onChange={e=>go(page,e.target.value)}>{profiles.filter(p=>!p.archived).map(p=><option key={p.name}>{p.name}</option>)}{!!archived.length&&<optgroup label="Archived">{archived.map(p=><option key={p.name}>{p.name}</option>)}</optgroup>}</select>}
-  <button className="primary" disabled={busy||dirty} onClick={()=>startCreate('create')}>＋ New preset</button></div>}</header>
+  <>{current&&<select aria-label="Active preset" value={current.name} onChange={e=>go(page,e.target.value)}>{profiles.filter(p=>!p.archived).map(p=><option key={p.name}>{p.name}</option>)}{!!archived.length&&<optgroup label="Archived">{archived.map(p=><option key={p.name}>{p.name}</option>)}</optgroup>}</select>}
+  <button className="primary" disabled={busy||dirty} onClick={()=>startCreate('create')}>＋ New preset</button></>}</div>
+  <header><div><div className="eyebrow">{panel?'Connected services':'Local workspace'}</div><h1>{title==='Activity'?'Cloud activity':title||page}</h1></div></header>
   {creating&&<form className="row mb-4" onSubmit={async e=>{
     e.preventDefault()
     if(await run(creating,{target})){if(creating==='create')showShelf(false);mode('');go('Accounts',target.trim())}
