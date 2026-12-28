@@ -92,7 +92,7 @@ type Values = Record<string, any>
 type Field = { label:string; section:string; description:string; type:string; default:any; choices?:Record<string,string> }
 type Profile = { name:string; running:boolean; folder:string; archived:boolean; together:string[]; used:number|null; edited:number|null; values:Values; webhook:boolean; stats:{live:Values;today:Values;totals:Values} }
 type Panel = {actions?:Record<string,string>; inputs?:Record<string,string|string[]>; message?:string; notice:string; busy?:boolean; hint?:string; danger?:string[]; rows:{title:string;detail:string;tag:string;key?:string|number}[]}
-type Data = { updates:Values; icons:Record<string,string>; profiles:Profile[]; folders:{name:string;closed:boolean}[]; sort:string; history:{name:string;title:string;time:string}[]; views:string[]; fields:Record<string,Field>; private:string[]; optional:string[]; panels:Record<string,Panel> }
+type Data = { updates:Values; icons:Record<string,string>; profiles:Profile[]; folders:{name:string;closed:boolean}[]; sort:string; keep_search:boolean; history:{name:string;title:string;time:string}[]; views:string[]; fields:Record<string,Field>; private:string[]; optional:string[]; panels:Record<string,Panel> }
 declare global {interface Window { pywebview:{api:{request:(action:string,payload:Values)=>Promise<{data:Data,error?:string}>}} }}
 
 const paths:Record<string,string> = {
@@ -200,7 +200,8 @@ function App(){
      if(dirty&&!window.confirm('Discard your unsaved settings?'))return
      edit({});select(name)
    }
-   setPage(next);showNames(120);mode('');search('');type('');warn('');preview('')
+   setPage(next);showNames(120);mode('');type('');warn('');preview('')
+   if(!(data?.keep_search&&name&&page==='Settings'&&next===page))search('')
    document.querySelector('main')?.scrollTo(0,0)
  }
  const running=profiles.filter(p=>p.running).length
@@ -384,7 +385,8 @@ function App(){
   </>}
   {page==='Settings'&&<div className="settings">
    <nav className="categories" aria-label="Setting categories">
-    <input type="search" aria-label="Search all settings" placeholder="Search settings" value={query} onChange={e=>search(e.target.value)}/>
+    <div className="search"><label className="keep" title="Keep this search when you change preset"><input type="checkbox" aria-label="Keep this search when you change preset" checked={data.keep_search} onChange={e=>request('keepSearch',{on:e.target.checked},true)}/></label>
+     <input type="search" aria-label="Search all settings" placeholder="Search settings" value={query} onChange={e=>search(e.target.value)}/></div>
     {menu.map(c=><button key={c.title} aria-current={!query&&c===open?'page':undefined} className={!query&&c===open?'active':''} onClick={()=>openSection(c.title)}>
      {c.title}{c!==menu[0]&&pending(c)>0&&<span className="count" aria-label={pending(c)+' unsaved'}>{pending(c)}</span>}</button>)}
    </nav>
