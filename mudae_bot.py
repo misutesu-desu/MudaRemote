@@ -6246,7 +6246,7 @@ def run_bot(preset_name, preset_data, log_function=print_log):
         reference_id = getattr(getattr(message, "reference", None), "message_id", None)
         # The text may come with neither a reply reference nor a name.
         if reference_id == message_id or (reference_id is None and (
-                message_addresses_self(message) or re.match(r"\W*you\b", bot_message_text(message), re.IGNORECASE))):
+                message_addresses_self(message) or re.match(r"\W*(?:you|você)\b", bot_message_text(message), re.IGNORECASE))):
             waiter.set_result(refusal)
 
     def observe_saved_rolls_card(message):

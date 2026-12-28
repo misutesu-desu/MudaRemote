@@ -35,6 +35,11 @@ def _send_auto_us(bot, acks):
     return cells, sent
 
 
+PORTUGUESE_CARD = ('<:rollstack:633217516461883404> Stacks rolls: **9** ($us)\n'
+                   '<:mudapin:633217444365729792> Mudapins: **2** ($mp)\n'
+                   '<:rtcd:633217436992143361> $rt: **-1h** recarga')
+
+
 class UsLocalConfirmationTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         self.bot, self.channel = _create_test_client()
@@ -147,8 +152,9 @@ class UsLocalConfirmationTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.bot.rolls_left, 20)
         self.assertFalse(self.bot.us_failed_this_cycle)  # more may be stacked
 
-    async def _say(self, number, content='', title=None, author=mudae_bot.TARGET_BOT_ID, reply_to=None):
-        embeds = [SimpleNamespace(title=title, description='Rolls stacked: **1,661.7** ($us)', fields=[], author=None,
+    async def _say(self, number, content='', title=None, author=mudae_bot.TARGET_BOT_ID, reply_to=None,
+                   card='Rolls stacked: **1,661.7** ($us)'):
+        embeds = [SimpleNamespace(title=title, description=card, fields=[], author=None,
                                   footer=None, image=None, thumbnail=None, color=None, url=None)] if title else []
         reference = SimpleNamespace(message_id=reply_to) if reply_to else None
         await self.bot.events['on_message'](SimpleNamespace(
@@ -176,6 +182,31 @@ class UsLocalConfirmationTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(await asyncio.wait_for(asking, 2), (False, 'enough'))
         self.assertIsNone(self.bot._us_refusal_waiter)
 
+    async def test_portuguese_refusal_without_a_reply_or_a_name(self):
+        answer = _closure(_send_auto_us(self.bot, [])[0])['saved_rolls_answer'].cell_contents
+
+        async def no_tick(*_args):
+            await asyncio.sleep(30)
+
+        _closure(answer)['await_mudae_command_ack'].cell_contents = no_tick
+        self.bot.process_commands = mock.AsyncMock()
+        asking = asyncio.ensure_future(answer(1001, '$us 10', self.channel.id))
+        await asyncio.sleep(0)
+        text = 'Você não tem stacks suficientes!'
+        await self._say(1, text, reply_to=5)     # to somebody else's command
+        await self._say(2, '**somebody**, ' + text.lower())
+        self.assertFalse(asking.done())
+        await self._say(3, text)
+        self.assertEqual(await asyncio.wait_for(asking, 2), (False, 'enough'))
+
+    async def test_portuguese_lk_card_is_read(self):
+        ask = _closure(_send_auto_us(self.bot, [])[0])['ask_saved_rolls_left'].cell_contents
+        asking = asyncio.ensure_future(ask(self.channel))
+        await asyncio.sleep(0)
+        await asyncio.sleep(0)
+        await self._say(9202, title=f'{self.bot.user.name} - Kakeraloots', card=PORTUGUESE_CARD)
+        self.assertEqual(await asyncio.wait_for(asking, 2), 9)
+
     async def test_only_this_accounts_lk_card_is_read(self):
         ask = _closure(_send_auto_us(self.bot, [])[0])['ask_saved_rolls_left'].cell_contents
         asking = asyncio.ensure_future(ask(self.channel))
@@ -193,10 +224,13 @@ class SavedRollsTextTests(unittest.TestCase):
         self.assertEqual(saved_rolls_refusal("You don't have enough rolls stacked!"), "enough")
         self.assertEqual(saved_rolls_refusal("**me**, you don\u2019t have any rolls stacked!"), "any")
         self.assertIsNone(saved_rolls_refusal("+10,169.4 rolls stacked"))
+        self.assertEqual(saved_rolls_refusal("Você não tem stacks suficientes!"), "enough")
+        self.assertIsNone(saved_rolls_refusal("Você não tem kakera suficiente!"))
 
     def test_card_numbers(self):
         for text, whole in (("Rolls stacked: **1,661.7** ($us)", 1661), ("Rolls stacked: **40**", 40), ("Rolls stacked: 0.7", 0),
-                            ("Rolls stacked: **1,661** ($us)", 1661), ("Rolls stacked: 12,345.25", 12345), ("nothing", None)):
+                            ("Rolls stacked: **1,661** ($us)", 1661), ("Rolls stacked: 12,345.25", 12345), ("nothing", None),
+                            (PORTUGUESE_CARD, 9), ("+10 stacks rolls\n+349 kakera", None)):
             self.assertEqual(parse_saved_rolls_left(text), whole, text)
 
     def test_the_batch_size_is_checked(self):
