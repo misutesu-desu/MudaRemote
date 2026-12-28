@@ -292,9 +292,9 @@ class Dashboard:
                                  edited=edited.get(name), stats=stats, values=self._values(name),
                                  webhook=bool(editor.presets[name].get("webhook_url"))))
         panels = {x.title: x.dashboard_panel() for x in editor.extensions if hasattr(x, "dashboard_panel")}
-        chosen = self.db.execute("SELECT value FROM view WHERE name='sort'").fetchone()
-        return dict(profiles=profiles, folders=self._folders(), sort=chosen[0] if chosen else "",
-                    history=self.history, views=[x.title for x in editor.extensions],
+        view = dict(self.db.execute("SELECT name,value FROM view"))
+        return dict(profiles=profiles, folders=self._folders(), sort=view.get("sort", ""),
+                    keep_search=bool(view.get("keep_search")), history=self.history, views=[x.title for x in editor.extensions],
                     panels=panels, updates={} if editor.extensions else {
                         key: bool(getattr(editor, attr).get()) for key, attr in
                         (("startup", "startup_update_check_var"), ("beta", "beta_channel_var"))
@@ -326,6 +326,10 @@ class Dashboard:
             # Only how the list is shown; presets keep their own order and start in it.
             with self.db:
                 self.db.execute("INSERT OR REPLACE INTO view VALUES('sort',?)", (str(payload.get("by") or ""),))
+            return self._state()
+        if action == "keepSearch":
+            with self.db:
+                self.db.execute("INSERT OR REPLACE INTO view VALUES('keep_search',?)", ("1" if payload.get("on") else "",))
             return self._state()
         name = payload.get("name")
         if action == "extension":

@@ -266,6 +266,16 @@ class PlayerDashboardTests(unittest.TestCase):
         self.editor.save_presets.assert_not_called()
         self.editor._manage_autostart.assert_not_called()
 
+    def test_keeping_the_search_is_remembered(self):
+        kept = lambda: self.dashboard.request("state", {})["keep_search"]
+        self.assertIs(kept(), False)
+        self.assertIs(self.dashboard.request("keepSearch", dict(on=True))["keep_search"], True)
+        self.dashboard.request("sort", dict(by="name"))
+        self.assertIs(kept(), True)
+        self.dashboard.request("keepSearch", dict(on=False))
+        self.assertIs(kept(), False)
+        self.editor.save_presets.assert_not_called()
+
     def test_last_used_comes_from_the_logs(self):
         with tempfile.TemporaryDirectory() as base:
             logs = Path(base, "logs")
