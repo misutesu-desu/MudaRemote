@@ -207,7 +207,7 @@ function App(){
  const navigation=['Overview','Accounts','Wishlist','Settings','Activity']
  const match=(s:string)=>s.toLowerCase().includes(query.trim().toLowerCase())
  // Archived accounts keep working; they are only left out of the main list.
- const archived=profiles.filter(p=>p.archived), listed=shown.filter(p=>p.archived===(shelf&&page==='Accounts'))
+ const archived=shown.filter(p=>p.archived), listed=shown.filter(p=>p.archived===(shelf&&page==='Accounts'))
  const archive=(p:Profile)=>(p.archived||!p.values.autostart||confirm('Archiving only hides '+p.name+'. It will still start with Windows. Archive anyway?'))&&request('archive',{name:p.name,archived:!p.archived})
  // Searching looks inside closed folders too; empty folders are left out of the results.
  const groups=[...folders,{name:'',closed:false}].map(f=>({...f,closed:f.closed&&!query.trim(),list:listed.filter(p=>p.folder===f.name&&match(p.name))}))
@@ -300,7 +300,7 @@ function App(){
  <main>
   <header><div><div className="eyebrow">{panel?'Connected services':'Local workspace'}</div><h1>{title==='Activity'?'Cloud activity':title||page}</h1></div>
   {panel?<button onClick={()=>request('refresh',{title})}>Refresh</button>:
-  <div className="flex gap-3 items-center">{current&&<select aria-label="Active preset" value={current.name} onChange={e=>go(page,e.target.value)}>{profiles.filter(p=>!p.archived).map(p=><option key={p.name}>{p.name}</option>)}{!!archived.length&&<optgroup label="Archived">{archived.map(p=><option key={p.name}>{p.name}</option>)}</optgroup>}</select>}
+  <div className="flex gap-3 items-center">{current&&<select aria-label="Active preset" value={current.name} onChange={e=>go(page,e.target.value)}>{shown.filter(p=>!p.archived).map(p=><option key={p.name}>{p.name}</option>)}{!!archived.length&&<optgroup label="Archived">{archived.map(p=><option key={p.name}>{p.name}</option>)}</optgroup>}</select>}
   <button className="primary" disabled={busy||dirty} onClick={()=>startCreate('create')}>＋ New preset</button></div>}</header>
   {creating&&<form className="row mb-4" onSubmit={async e=>{
     e.preventDefault()
