@@ -4,10 +4,10 @@ import time
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 from android.generate_schema import main as generate_schema
-from mudae_core.player_ui import BUNDLE, Dashboard, PRIVATE, crystal_icons
+from mudae_core.player_ui import BUNDLE, PRO_PAGE, Dashboard, PRIVATE, crystal_icons
 from mudae_core import player_stats
 from mudae_core.running_bots import RunningBot
 from mudae_preset_editor import build_recommended_preset
@@ -265,6 +265,33 @@ class PlayerDashboardTests(unittest.TestCase):
         self.assertEqual((state["sort"], [p["name"] for p in state["profiles"]]), ("used", ["Main", "Alt"]))
         self.editor.save_presets.assert_not_called()
         self.editor._manage_autostart.assert_not_called()
+
+    def test_the_pro_line_stays_hidden_once_it_is_closed(self):
+        with tempfile.TemporaryDirectory() as folder, patch("mudae_core.player_ui.sys", Mock(platform="win32")):
+            first = Dashboard(self.editor, folder)
+            try:
+                self.assertTrue(first.request("init", {})["pro"])
+                with patch("mudae_core.player_ui.webbrowser.open") as opened:
+                    self.assertTrue(first.request("pro", {"command": "open"})["pro"])
+                opened.assert_called_once_with(PRO_PAGE)
+                self.assertFalse(first.request("pro", {"command": "hide"})["pro"])
+                with self.assertRaisesRegex(ValueError, "Unknown action"):
+                    first.request("pro", {"command": "other"})
+            finally:
+                first.db.close()
+            again = Dashboard(self.editor, folder)
+            try:
+                self.assertFalse(again.request("state", {})["pro"])
+            finally:
+                again.db.close()
+
+    def test_the_pro_line_is_only_for_the_free_app_on_windows(self):
+        with patch("mudae_core.player_ui.sys", Mock(platform="linux")):
+            self.assertFalse(self.dashboard.request("state", {})["pro"])
+        with patch("mudae_core.player_ui.sys", Mock(platform="win32")):
+            self.assertTrue(self.dashboard.request("state", {})["pro"])
+            self.editor.extensions = [Mock(title="Cloud", spec=["title"])]
+            self.assertFalse(self.dashboard.request("state", {})["pro"])
 
     def test_last_used_comes_from_the_logs(self):
         with tempfile.TemporaryDirectory() as base:

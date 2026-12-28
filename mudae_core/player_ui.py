@@ -4,8 +4,10 @@ import base64
 import json
 import copy
 import multiprocessing
+import sys
 import threading
 import time
+import webbrowser
 from datetime import datetime
 from pathlib import Path
 
@@ -17,6 +19,7 @@ BUNDLE = Path(__file__).with_name("player.json")
 PRIVATE = {"token", "tokens", "additional_tokens", "webhook_url"}
 OPTIONAL = {"claim_emojis", "kakera_emojis", "chaos_emojis", "sphere_perk_emojis",
             "mk_kakera_emojis", "op5_kakera_emojis"}
+PRO_PAGE = "https://mudaremote.misutesu.com/pro.html"
 UNSAFE_IN_NAME = '<>:"/\\|?*%&^\r\n'
 
 
@@ -272,6 +275,11 @@ class Dashboard:
         return {key: value for key, value in self.editor.presets[name].items()
                 if key in self.fields and key not in PRIVATE}
 
+    def _offers_pro(self):
+        """The Overview mentions Pro until the user hides it. Pro is only made for Windows."""
+        return (sys.platform == "win32" and not self.editor.extensions and
+                not self.db.execute("SELECT 1 FROM view WHERE name='pro_hidden'").fetchone())
+
     def _state(self):
         editor = self.editor
         profiles = []
@@ -295,7 +303,7 @@ class Dashboard:
         chosen = self.db.execute("SELECT value FROM view WHERE name='sort'").fetchone()
         return dict(profiles=profiles, folders=self._folders(), sort=chosen[0] if chosen else "",
                     history=self.history, views=[x.title for x in editor.extensions],
-                    panels=panels, updates={} if editor.extensions else {
+                    panels=panels, pro=self._offers_pro(), updates={} if editor.extensions else {
                         key: bool(getattr(editor, attr).get()) for key, attr in
                         (("startup", "startup_update_check_var"), ("beta", "beta_channel_var"))
                         if hasattr(editor, attr)})
@@ -326,6 +334,15 @@ class Dashboard:
             # Only how the list is shown; presets keep their own order and start in it.
             with self.db:
                 self.db.execute("INSERT OR REPLACE INTO view VALUES('sort',?)", (str(payload.get("by") or ""),))
+            return self._state()
+        if action == "pro":
+            if payload.get("command") == "open":
+                webbrowser.open(PRO_PAGE)
+            elif payload.get("command") == "hide":
+                with self.db:
+                    self.db.execute("INSERT OR REPLACE INTO view VALUES('pro_hidden','1')")
+            else:
+                raise ValueError("Unknown action")
             return self._state()
         name = payload.get("name")
         if action == "extension":

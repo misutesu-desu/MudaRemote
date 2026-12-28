@@ -92,7 +92,7 @@ type Values = Record<string, any>
 type Field = { label:string; section:string; description:string; type:string; default:any; choices?:Record<string,string> }
 type Profile = { name:string; running:boolean; folder:string; archived:boolean; together:string[]; used:number|null; edited:number|null; values:Values; webhook:boolean; stats:{live:Values;today:Values;totals:Values} }
 type Panel = {actions?:Record<string,string>; inputs?:Record<string,string|string[]>; message?:string; notice:string; busy?:boolean; hint?:string; danger?:string[]; rows:{title:string;detail:string;tag:string;key?:string|number}[]}
-type Data = { updates:Values; icons:Record<string,string>; profiles:Profile[]; folders:{name:string;closed:boolean}[]; sort:string; history:{name:string;title:string;time:string}[]; views:string[]; fields:Record<string,Field>; private:string[]; optional:string[]; panels:Record<string,Panel> }
+type Data = { updates:Values; icons:Record<string,string>; profiles:Profile[]; folders:{name:string;closed:boolean}[]; sort:string; history:{name:string;title:string;time:string}[]; views:string[]; fields:Record<string,Field>; private:string[]; optional:string[]; panels:Record<string,Panel>; pro?:boolean }
 declare global {interface Window { pywebview:{api:{request:(action:string,payload:Values)=>Promise<{data:Data,error?:string}>}} }}
 
 const paths:Record<string,string> = {
@@ -323,6 +323,10 @@ function App(){
     ['Settings',get('min_kakera'),'Min. Kakera','Settings'],['Wishlist',get('wishlist')?.length??0,'Wishes','Wishlist']
   ].map(([icon,count,label,target])=><button key={label} onClick={()=>go(target)}><span><Icon name={icon}/>{label}</span><b>{count}</b></button>)}</div>}
   {(hero||page==='Activity')&&<Earnings profile={current}/>}
+  {hero&&data.pro&&<section className="row mt-4"><Icon name="Cloud"/>
+   <p className="flex-1">Keep your bot running while your PC is off. MudaRemote Pro runs it in the cloud, free for 14 days.</p>
+   <button disabled={busy} onClick={()=>request('pro',{command:'open'})}>See Pro</button>
+   <button className="link" disabled={busy} onClick={()=>request('pro',{command:'hide'})}>Hide</button></section>}
   {page==='Accounts'&&<section className="p-5">
     <h2>{current.name}</h2>
     {['token','tokens','webhook_url'].map(k=><Secret key={current.name+k} field={k} run={run} disabled={busy||dirty} webhook={current.webhook}/>)}
