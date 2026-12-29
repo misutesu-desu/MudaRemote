@@ -27,6 +27,8 @@ def connect(path):
         CREATE TABLE IF NOT EXISTS archived(profile TEXT PRIMARY KEY);
         CREATE TABLE IF NOT EXISTS edited(profile TEXT PRIMARY KEY, seen REAL);
         CREATE TABLE IF NOT EXISTS view(name TEXT PRIMARY KEY, value TEXT);
+        CREATE TABLE IF NOT EXISTS added(profile TEXT, list TEXT, item TEXT, seen REAL,
+            PRIMARY KEY(profile,list,item));
         CREATE INDEX IF NOT EXISTS timeline ON events(profile,seen);
     """)
     return db

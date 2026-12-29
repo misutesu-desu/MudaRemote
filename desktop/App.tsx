@@ -90,9 +90,9 @@ function Portrait({character,save}:{character:string;save:(src:string)=>Promise<
 }
 type Values = Record<string, any>
 type Field = { label:string; section:string; description:string; type:string; default:any; choices?:Record<string,string> }
-type Profile = { name:string; running:boolean; folder:string; archived:boolean; together:string[]; used:number|null; edited:number|null; values:Values; webhook:boolean; stats:{live:Values;today:Values;totals:Values} }
+type Profile = { name:string; running:boolean; folder:string; archived:boolean; together:string[]; used:number|null; edited:number|null; added:Record<string,Record<string,number>>; values:Values; webhook:boolean; stats:{live:Values;today:Values;totals:Values} }
 type Panel = {actions?:Record<string,string>; inputs?:Record<string,string|string[]>; message?:string; notice:string; busy?:boolean; hint?:string; danger?:string[]; rows:{title:string;detail:string;tag:string;key?:string|number}[]}
-type Data = { updates:Values; icons:Record<string,string>; profiles:Profile[]; folders:{name:string;closed:boolean}[]; sort:string; history:{name:string;title:string;time:string}[]; views:string[]; fields:Record<string,Field>; private:string[]; optional:string[]; panels:Record<string,Panel> }
+type Data = { updates:Values; icons:Record<string,string>; profiles:Profile[]; folders:{name:string;closed:boolean}[]; sort:string; wishSort:string; history:{name:string;title:string;time:string}[]; views:string[]; fields:Record<string,Field>; private:string[]; optional:string[]; panels:Record<string,Panel> }
 declare global {interface Window { pywebview:{api:{request:(action:string,payload:Values)=>Promise<{data:Data,error?:string}>}} }}
 
 const paths:Record<string,string> = {
@@ -111,7 +111,8 @@ const paths:Record<string,string> = {
 function Icon({name}:{name:string}) {
  return <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinejoin="round" strokeLinecap="round" aria-hidden><path d={paths[name] || paths.More}/></svg>
 }
-const byName=(a:Profile,b:Profile)=>a.name.localeCompare(b.name,undefined,{numeric:true,sensitivity:'base'})
+const alphabet=(a:string,b:string)=>a.localeCompare(b,undefined,{numeric:true,sensitivity:'base'})
+const byName=(a:Profile,b:Profile)=>alphabet(a.name,b.name)
 const wishes=(p:Profile)=>p.values.wishlist?.length||0, pool=(p:Profile)=>String(p.values.roll_command||'')
 // A preset without a date counts as the oldest; equal ones follow the alphabet.
 const byDate=(key:'used'|'edited')=>(a:Profile,b:Profile)=>(a[key]||0)-(b[key]||0)||byName(a,b)
@@ -126,6 +127,13 @@ const day=(seconds:number)=>{
  const d=new Date(seconds*1000), days=Math.round((new Date().setHours(0,0,0,0)-new Date(d).setHours(0,0,0,0))/864e5)
  const time=d.toLocaleTimeString(undefined,{hour:'2-digit',minute:'2-digit'})
  return days===0?'today '+time:days===1?'yesterday '+time:d.toLocaleDateString(undefined,{day:'numeric',month:'short',year:'numeric'})
+}
+// `index` is the place in the saved list, which no order changes. `amount` counts the presets with this name.
+type Wish={item:string;index:number;amount:number;added:number}
+const wishOrders:Record<string,Order<Wish>>={
+ '':{label:'My order'}, name:{label:'ABC',compare:(a,b)=>alphabet(a.item,b.item)},
+ wishlist:{label:'Wishlist amount',down:true,compare:(a,b)=>a.amount-b.amount||alphabet(b.item,a.item)},
+ added:{label:'Date added',down:true,compare:(a,b)=>(a.added===b.added?0:a.added-b.added)||a.index-b.index}
 }
 const lists:Record<string,string>={wishlist:'Characters',series_wishlist:'Series',avoid_list:'Never claim'}
 const strategies:Record<string,Values>={
@@ -281,7 +289,17 @@ function App(){
      <button className={p.running?'danger':'play'} disabled={busy||dirty} onClick={()=>(!p.running||!p.together.length||confirm(p.name+' runs in one process with '+p.together.join(', ')+'. Stop all of them?'))&&request(p.running?'stop':'start',{name:p.name})}><Icon name={p.running?'Stop':'Play'}/>{p.running?'Stop':'Start'}</button>
      </div>
  const activity=history.filter(h=>match(h.name+' '+h.title))
- const found=items.map((item,index)=>({item,index})).filter(x=>match(String(x.item)))
+ const wish=readSort(data.wishSort||'',wishOrders), amounts=new Map<string,number>(), plain=(s:any)=>String(s).trim().toLowerCase()
+ if(wish.by==='wishlist')for(const p of profiles){
+  const own=p.name===current?.name?items:p.values[list]
+  if(Array.isArray(own))new Set(own.map(plain)).forEach(n=>amounts.set(n,(amounts.get(n)||0)+1))
+ }
+ // A name without a date counts as the oldest, and one that is not saved yet as the newest.
+ const saved=new Set<any>((dirty?base:current?.values)?.[list]||[])
+ const found=sorted(items.map((item,index):Wish=>({item,index,amount:amounts.get(plain(item))||0,
+   added:saved.has(item)?current?.added[list]?.[item]||0:Infinity})),wishOrders[wish.by],wish.down).filter(x=>match(String(x.item)))
+ const about=(w:Wish)=>wish.by==='wishlist'?'in '+w.amount+(w.amount===1?' preset':' presets'):
+  wish.by==='added'?(w.added===Infinity?'not saved yet':w.added?'added '+day(w.added):'no date'):''
  const add=()=>{const names=entry.split(/[,\n$]/).map(s=>s.trim()).filter(Boolean)
    if(names.length){change({[list]:Array.from(new Set([...items,...names]))});type('')}}
  const hero=page==='Overview'
@@ -370,15 +388,18 @@ function App(){
     <div className="tabs">{Object.entries(lists).map(([key,name])=><button key={key} className={list===key?'active':''} onClick={()=>{pick(key);showNames(120);search('');type('')}}>{name} · {get(key)?.length||0}</button>)}</div>
     <section className="p-5"><h2>Add to {lists[list]}</h2><p className="mt-1">Paste multiple names separated by commas, $ or line breaks.</p>
     <div className="flex gap-3 mt-4"><textarea className="flex-1" rows={2} value={entry} placeholder="Enter names" onChange={e=>type(e.target.value)}/><button className="primary" onClick={add}>＋ Add</button></div></section>
-    <div className="heading"><h2>{lists[list]}</h2>{list!=='series_wishlist'&&<button onClick={()=>bump(v=>v+1)}>Refresh pictures</button>}<input placeholder="Find a name" value={query} onChange={e=>search(e.target.value)}/></div>
-    <Portraits name={current.name} keys={list==="series_wishlist"?[]:found.slice(0,shownNames).map(x=>String(x.item))} revision={revision}><div className="targets">{found.slice(0,shownNames).map(({item,index})=><section key={index} className="p-4"><div className="flex items-center gap-3">{list!=='series_wishlist'&&<Portrait character={String(item)} save={async src=>{if(await run('picture',{character:item,src}))bump(v=>v+1)}}/>}<b>{String(item)}</b></div>
+    <div className="heading"><h2>{lists[list]}</h2><div className="flex gap-3 items-center">
+     {list!=='series_wishlist'&&<button onClick={()=>bump(v=>v+1)}>Refresh pictures</button>}
+     <SortMenu orders={wishOrders} by={wish.by} down={wish.down} choose={by=>request('sort',{list:'wishes',by})}/>
+     <input placeholder="Find a name" value={query} onChange={e=>search(e.target.value)}/></div></div>
+    <Portraits name={current.name} keys={list==="series_wishlist"?[]:found.slice(0,shownNames).map(x=>String(x.item))} revision={revision}><div className="targets">{found.slice(0,shownNames).map(w=>({...w,note:about(w)})).map(({item,index,note})=><section key={index} className="p-4"><div className="flex items-center gap-3">{list!=='series_wishlist'&&<Portrait character={String(item)} save={async src=>{if(await run('picture',{character:item,src}))bump(v=>v+1)}}/>}<b>{String(item)}{note&&<small>{note}</small>}</b></div>
     <div className="flex justify-between mt-4">
     {list!=='series_wishlist'&&<button className="link" onClick={()=>{
       const dest=list==='wishlist'?'avoid_list':'wishlist'
       change({[list]:items.filter((_,i)=>i!==index),[dest]:Array.from(new Set([...(get(dest)||[]),item]))})
     }}>{list==='wishlist'?'Move to never claim':'Move to wishlist'}</button>}
     <button className="danger" onClick={()=>change({[list]:items.filter((_,i)=>i!==index)})}>Remove</button></div>
-    {index>0&&<button className="link" onClick={()=>change({[list]:[item,...items.filter((_,i)=>i!==index)]})}>↑ Move to top</button>}</section>)}</div></Portraits>
+    {index>0&&!wish.by&&!wish.down&&<button className="link" onClick={()=>change({[list]:[item,...items.filter((_,i)=>i!==index)]})}>↑ Move to top</button>}</section>)}</div></Portraits>
     {found.length>shownNames&&<button className="mt-4 w-full" onClick={()=>showNames(n=>n+240)}>Show more · {found.length-shownNames} left</button>}
     {!found.length&&<p>{query?'No matches.':'No names in this list yet.'}</p>}
   </>}

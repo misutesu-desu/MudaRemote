@@ -266,6 +266,62 @@ class PlayerDashboardTests(unittest.TestCase):
         self.editor.save_presets.assert_not_called()
         self.editor._manage_autostart.assert_not_called()
 
+    def test_the_order_of_wishes_is_kept_apart_and_only_changes_the_view(self):
+        self.editor.presets["Main"]["wishlist"] = ["C", "A", "B"]
+        self.dashboard.request("sort", dict(by="used"))
+        state = self.dashboard.request("sort", dict(list="wishes", by="name desc"))
+        self.assertEqual((state["sort"], state["wishSort"]), ("used", "name desc"))
+        self.assertEqual(state["profiles"][0]["values"]["wishlist"], ["C", "A", "B"])
+        self.editor.save_presets.assert_not_called()
+
+    def _dates(self, name="Main"):
+        return next(p for p in self.dashboard.request("state", {})["profiles"] if p["name"] == name)["added"]
+
+    def _save(self, **changes):
+        before = {k: self.editor.presets["Main"].get(k) for k in changes}
+        self.dashboard.request("save", dict(name="Main", before=before, changes=changes))
+
+    def test_names_get_a_date_when_they_are_added(self):
+        self.assertEqual(self._dates(), {})
+        start = time.time()
+        self._save(wishlist=["B", "A"], series_wishlist=["S"], avoid_list=["N"])
+        dates = self._dates()
+        self.assertEqual({key: list(items) for key, items in dates.items()},
+                         {"wishlist": ["B"], "series_wishlist": ["S"], "avoid_list": ["N"]})
+        self.assertGreaterEqual(dates["wishlist"]["B"], start)
+        self._save(wishlist=["A", "B"])
+        self.assertEqual(self._dates(), dates)
+        self._save(wishlist=["A"], avoid_list=["N", "B"])
+        self.assertNotIn("wishlist", self._dates())
+        self.assertEqual(set(self._dates()["avoid_list"]), {"N", "B"})
+
+    def test_names_saved_together_share_their_date(self):
+        self._save(wishlist=["A"] + [str(number) for number in range(50)])
+        self.assertEqual(len(set(self._dates()["wishlist"].values())), 1)
+
+    def test_a_failed_save_adds_no_date(self):
+        self.editor.save_presets.return_value = False
+        with self.assertRaises(ValueError):
+            self._save(wishlist=["A", "B"])
+        self.assertEqual(self._dates(), {})
+
+    def test_dates_follow_copies_and_leave_with_the_preset(self):
+        self.editor.secret_store.get_tokens.return_value = []
+        self.editor.new_profile.side_effect = build_recommended_preset
+        self._save(wishlist=["A", "B"])
+        dates = self._dates()
+        self.dashboard.request("duplicate", dict(name="Main", target="Copy"))
+        self.dashboard.request("create", dict(target="New"))
+        self.assertEqual((self._dates("Copy"), self._dates("New")), (dates, {}))
+        self.dashboard.request("delete", dict(name="Copy"))
+        self.assertFalse(self.dashboard.db.execute("SELECT 1 FROM added WHERE profile='Copy'").fetchall())
+
+    def test_applying_to_all_dates_only_the_new_names(self):
+        self.editor.presets["Alt"] = dict(self.original, wishlist=["A", "Z"])
+        self._save(wishlist=["A", "B"])
+        self.dashboard.request("applyAll", dict(name="Main"))
+        self.assertEqual(list(self._dates("Alt")["wishlist"]), ["B"])
+
     def test_last_used_comes_from_the_logs(self):
         with tempfile.TemporaryDirectory() as base:
             logs = Path(base, "logs")
