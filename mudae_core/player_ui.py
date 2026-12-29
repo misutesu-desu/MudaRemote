@@ -54,6 +54,9 @@ def _window(pipe):
     webview.start()
 
 
+WISH_LISTS = ("wishlist", "series_wishlist", "avoid_list")
+
+
 class Dashboard:
     def __init__(self, editor, directory=None):
         self.editor = editor
@@ -73,6 +76,17 @@ class Dashboard:
         with self.db:
             self.db.executemany("INSERT OR REPLACE INTO edited VALUES(?,?)", [(name, time.time()) for name in names])
 
+    def _added(self, name, before, after):
+        """Remember when each name joined a list. Names from before this was kept have no date."""
+        now = time.time()  # Names saved together share it and stay in the order they were written.
+        with self.db:
+            for key in WISH_LISTS:
+                old, new = (set(map(str, source.get(key) or ())) for source in (before, after))
+                self.db.executemany("DELETE FROM added WHERE profile=? AND list=? AND item=?",
+                                    [(name, key, item) for item in old - new])
+                self.db.executemany("INSERT OR REPLACE INTO added VALUES(?,?,?,?)",
+                                    [(name, key, item, now) for item in new - old])
+
     def _copy(self, name, target):
         presets = self.editor.presets
         tokens = self._tokens(name)
@@ -88,7 +102,7 @@ class Dashboard:
         self.editor._manage_autostart(name, False)
         self.editor.secret_store.delete_token(name)
         with self.db:
-            for table in ("events", "rolls", "pictures", "placed", "archived", "edited"):
+            for table in ("events", "rolls", "pictures", "placed", "archived", "edited", "added"):
                 self.db.execute("DELETE FROM " + table + " WHERE profile=?", (name,))
 
     def _copy_name(self, name):
@@ -204,12 +218,16 @@ class Dashboard:
         return self._state()
 
     def _place_beside(self, source, name):
-        """Show a copy in the folder and list of its original; a new preset starts on the main list."""
+        """Show a copy in the folder and list of its original; a new preset starts on the main list.
+
+        The names in its lists keep their dates too.
+        """
         with self.db:
-            for table in ("placed", "archived"):
+            for table in ("placed", "archived", "added"):
                 self.db.execute("DELETE FROM " + table + " WHERE profile=?", (name,))
             self.db.execute("INSERT INTO archived SELECT ? FROM archived WHERE profile=?", (name, source))
             self.db.execute("INSERT INTO placed SELECT ?,folder FROM placed WHERE profile=?", (name, source))
+            self.db.execute("INSERT INTO added SELECT ?,list,item,seen FROM added WHERE profile=?", (name, source))
 
     def _manage(self, action, name, payload):
         editor = self.editor
@@ -254,6 +272,8 @@ class Dashboard:
             self._edited(name)
         elif action == "applyAll":
             self._edited(*(key for key in presets if key != name))
+            for key in presets:
+                self._added(key, old[key], presets[key])
         if action == "delete":
             self._forget(name)
             name = next(iter(presets), None)
@@ -280,6 +300,9 @@ class Dashboard:
         archived = {row[0] for row in self.db.execute("SELECT profile FROM archived")}
         used = player_stats.last_used(self.directory) if self.directory else {}
         edited = dict(self.db.execute("SELECT profile,seen FROM edited"))
+        added = {}
+        for name, key, item, seen in self.db.execute("SELECT profile,list,item,seen FROM added"):
+            added.setdefault(name, {}).setdefault(key, {})[item] = seen
         for name in editor.presets:
             process = editor.bot_processes.get(name)
             bots = found.get(name, [])
@@ -289,11 +312,13 @@ class Dashboard:
             together = sorted({other for bot in bots for other in bot.presets} - {name})
             profiles.append(dict(name=name, running=running, together=together, folder=placed.get(name, ""),
                                  archived=name in archived, used=used.get(player_stats.log_stem(name)),
-                                 edited=edited.get(name), stats=stats, values=self._values(name),
+                                 edited=edited.get(name), added=added.get(name, {}),
+                                 stats=stats, values=self._values(name),
                                  webhook=bool(editor.presets[name].get("webhook_url"))))
         panels = {x.title: x.dashboard_panel() for x in editor.extensions if hasattr(x, "dashboard_panel")}
-        chosen = self.db.execute("SELECT value FROM view WHERE name='sort'").fetchone()
-        return dict(profiles=profiles, folders=self._folders(), sort=chosen[0] if chosen else "",
+        chosen = dict(self.db.execute("SELECT name,value FROM view"))
+        return dict(profiles=profiles, folders=self._folders(), sort=chosen.get("sort", ""),
+                    wishSort=chosen.get("wishes", ""),
                     history=self.history, views=[x.title for x in editor.extensions],
                     panels=panels, updates={} if editor.extensions else {
                         key: bool(getattr(editor, attr).get()) for key, attr in
@@ -323,9 +348,10 @@ class Dashboard:
                     extension.refresh()
             return self._state()
         if action == "sort":
-            # Only how the list is shown; presets keep their own order and start in it.
+            # Only how the list is shown; presets and wishes keep their own order.
+            view = "wishes" if payload.get("list") == "wishes" else "sort"
             with self.db:
-                self.db.execute("INSERT OR REPLACE INTO view VALUES('sort',?)", (str(payload.get("by") or ""),))
+                self.db.execute("INSERT OR REPLACE INTO view VALUES(?,?)", (view, str(payload.get("by") or "")))
             return self._state()
         name = payload.get("name")
         if action == "extension":
@@ -449,6 +475,7 @@ class Dashboard:
                 editor.presets[name] = original
                 raise ValueError("Saving failed.")
             self._edited(name)
+            self._added(name, original, updated)
             if "autostart" in patch:
                 editor._manage_autostart(name, updated["autostart"])
             if editor.current_preset == name:
