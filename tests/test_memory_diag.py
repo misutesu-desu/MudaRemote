@@ -135,13 +135,15 @@ class MemberCacheTests(unittest.TestCase):
 
 class MemoryReportTests(unittest.TestCase):
     def test_report_lists_caches_and_types(self):
-        guild = SimpleNamespace(_members={1: 1, 2: 2}, _presences={}, _channels={3: 3})
-        state = SimpleNamespace(_guilds={9: guild}, _messages=[1, 2, 3], _interactions={})
+        guild = SimpleNamespace(_members={1: 1, 2: 2}, _channels={3: 3})
+        state = SimpleNamespace(_guilds={9: guild}, _messages=[1, 2, 3], _interactions={},
+                                _guild_presences={9: {1: 1, 2: 2, 3: 3, 4: 4}})
         client = SimpleNamespace(_connection=state, sniped_messages={5}, collected_rolls=[])
         line = memory_diag.memory_report(client)
         self.assertTrue(line.startswith("Memory: rss="))
         self.assertIn("guilds=1", line)
         self.assertIn("members=2", line)
+        self.assertIn("guild_presences=4", line)
         self.assertIn("messages=3", line)
         self.assertIn("sniped_messages=1", line)
         self.assertNotIn("collected_rolls", line)

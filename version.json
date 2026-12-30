@@ -148,7 +148,7 @@
     {
       "path": "mudae_core/memory_diag.py",
       "url": "https://raw.githubusercontent.com/misutesu-desu/MudaRemote/v5.3.22/mudae_core/memory_diag.py",
-      "sha256": "71b202805d6e6546801ff3d69768e75a2c0a3860f92bf9c76c92c394136594b2"
+      "sha256": "a66b5b881f603d2f78182a8ac403e2e306f6e1178b759b112345a79352539e58"
     },
     {
       "path": "mudae_core/key_limit.py",

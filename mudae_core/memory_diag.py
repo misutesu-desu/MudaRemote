@@ -79,7 +79,7 @@ def cache_sizes(client):
     sizes = {
         "guilds": len(guilds),
         "members": sum(_size(getattr(g, "_members", ())) for g in guilds),
-        "guild_presences": sum(_size(getattr(g, "_presences", ())) for g in guilds),
+        "guild_presences": sum(_size(p) for p in getattr(state, "_guild_presences", {}).values()),
         "channels": sum(_size(getattr(g, "_channels", ())) for g in guilds),
     }
     if state is not None:
