@@ -403,7 +403,7 @@ from mudae_core.perk_upgrade import Perk10Settings, PerkUpgrader, sphere_games_p
 from mudae_core import manual_commands as _manual
 from mudae_core import loop_watchdog as _loop_watchdog
 from mudae_core.claiming import CLAIM_WINDOW_SECONDS, hybrid_defers_roll, roll_age_seconds, window_closed_line
-from mudae_core.memory_diag import install_interaction_limit, memory_report, release_free_memory
+from mudae_core.memory_diag import install_interaction_limit, memory_report, release_free_memory, small_member_cache
 from mudae_core.key_limit import AREA_OTHER, end_key_limit_pause, key_limit_blocks, start_key_limit_pause
 from mudae_core.totals import KAKERA as TOTAL_KAKERA, SPHERES as TOTAL_SPHERES, SOURCE_MANUAL
 
@@ -1370,7 +1370,10 @@ def run_bot(preset_name, preset_data, log_function=print_log):
     delay_seconds = preset_data.get("delay_seconds", 0)
     start_delay = preset_data.get("start_delay", 0)
 
-    client = commands.Bot(command_prefix=prefix, chunk_guilds_at_startup=False, self_bot=True)
+    client = commands.Bot(
+        command_prefix=prefix, chunk_guilds_at_startup=False, self_bot=True,
+        member_cache_flags=small_member_cache(discord.MemberCacheFlags),
+    )
     client.is_paused = _global_paused
     client.hourly_tu_refresh = bool(preset_data.get("hourly_tu_refresh", False))
     client._pause_generation = 1 if _global_paused else 0

@@ -8,7 +8,7 @@
     {
       "path": "mudae_bot.py",
       "url": "https://raw.githubusercontent.com/misutesu-desu/MudaRemote/v5.3.22/mudae_bot.py",
-      "sha256": "d23240d6c11f772ff1ea9ced21e18a819bf4162da3e7a66f7a2e54ce84f506ff"
+      "sha256": "f120436a6d31810502299322ec40f64028337d981d8de05b1a1a89475dd1093a"
     },
     {
       "path": "mudae_preset_editor.py",
@@ -148,7 +148,7 @@
     {
       "path": "mudae_core/memory_diag.py",
       "url": "https://raw.githubusercontent.com/misutesu-desu/MudaRemote/v5.3.22/mudae_core/memory_diag.py",
-      "sha256": "5451f3525ec7159e29c4d53d78c2b958716abee69e977a5f780788b31c5b8ea9"
+      "sha256": "71b202805d6e6546801ff3d69768e75a2c0a3860f92bf9c76c92c394136594b2"
     },
     {
       "path": "mudae_core/key_limit.py",

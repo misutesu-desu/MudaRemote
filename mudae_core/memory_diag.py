@@ -6,6 +6,9 @@ slash commands or clicks buttons keeps one object per action for as long as
 the process lives. ``install_interaction_limit`` routes those stores through
 the bounded helper.
 
+By default it also keeps every member it hears about in every server until
+that member leaves the server. ``small_member_cache`` turns that off.
+
 ``memory_report`` builds a one-line summary of the process size and the
 largest caches so a growing cloud process can be explained from its log.
 """
@@ -37,6 +40,17 @@ def install_interaction_limit(state_cls):
     parse_interaction_create._mudaremote_bounded = True
     state_cls.parse_interaction_create = parse_interaction_create
     return True
+
+
+def small_member_cache(flags_cls):
+    """Cache flags that keep our own member and people who are in voice now.
+
+    The library always keeps our own member. Voice stays on because with no
+    flag at all it also stops sharing user objects between messages.
+    """
+    flags = flags_cls.all()
+    flags.other = False
+    return flags
 
 
 def process_rss_mb():
