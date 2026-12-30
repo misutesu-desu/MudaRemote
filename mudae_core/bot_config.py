@@ -11,7 +11,9 @@ from datetime import timezone
 from types import SimpleNamespace
 
 from mudae_core.config import US_BATCH_MAX, dk_schedule_utc_offset, parse_inactive_hours
-from mudae_core.claiming import expand_claim_emojis, valuable_rt_settings
+from mudae_core.claiming import (
+    CLAIM_PRIORITY_WAIT_DEFAULT, CLAIM_PRIORITY_WAIT_MAX, expand_claim_emojis, valuable_rt_settings,
+)
 from mudae_core.fast_setup import setup_round
 from mudae_core.perk_upgrade import Perk10Settings
 from mudae_core.filters import CharacterNameSet, split_dollar_names
@@ -164,6 +166,9 @@ def configure_client(
         "reactive_snipe_on_own_rolls", True
     )
     client.reactive_snipe_delay = preset_data.get("reactive_snipe_delay", 0)
+    client.claim_priority_wait = _bounded_int(
+        preset_data.get("claim_priority_wait"), CLAIM_PRIORITY_WAIT_DEFAULT, 1, CLAIM_PRIORITY_WAIT_MAX
+    )
     client.kakera_reaction_snipe_mode_active = preset_data.get(
         "kakera_reaction_snipe_mode", False
     )
@@ -611,6 +616,7 @@ def configure_client(
     client.rt_available = False
     client.rt_available_at_utc = None
     client.processed_claim_messages = set()
+    client._claim_priority = None
     client._rt_failed_message_ids = set()
     client.claim_retry_counts = {}
     client._has_initialized = False
@@ -721,7 +727,7 @@ LIVE_CONFIG_ATTRIBUTES = frozenset({
     "snipe_channels", "kakera_snipe_channels", "main_account_id",
     "avoid_list", "base_max_claim_rank", "base_max_like_rank",
     "kakera_snipe_mode_active", "kakera_snipe_threshold",
-    "enable_reactive_self_snipe", "reactive_snipe_delay",
+    "enable_reactive_self_snipe", "reactive_snipe_delay", "claim_priority_wait",
     "kakera_reaction_snipe_mode_active", "kakera_reaction_snipe_delay_value",
     "kakera_reaction_snipe_targets", "character_snipe_targets",
     "snipe_ignore_users",

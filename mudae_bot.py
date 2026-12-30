@@ -403,6 +403,7 @@ from mudae_core.perk_upgrade import Perk10Settings, PerkUpgrader, sphere_games_p
 from mudae_core import manual_commands as _manual
 from mudae_core import loop_watchdog as _loop_watchdog
 from mudae_core.claiming import CLAIM_WINDOW_SECONDS, hybrid_defers_roll, roll_age_seconds, window_closed_line
+from mudae_core.claiming import ClaimCandidate, claim_priority_delay, claim_priority_line, order_claim_candidates
 from mudae_core.memory_diag import install_interaction_limit, memory_report, release_free_memory, small_member_cache
 from mudae_core.key_limit import AREA_OTHER, end_key_limit_pause, key_limit_blocks, start_key_limit_pause
 from mudae_core.totals import KAKERA as TOTAL_KAKERA, SPHERES as TOTAL_SPHERES, SOURCE_MANUAL
@@ -7385,6 +7386,11 @@ def run_bot(preset_name, preset_data, log_function=print_log):
                     client,
                 )
 
+            if should_process_collected and client.enable_reactive_self_snipe:
+                # What is left of a hybrid batch is below the minimum; it must
+                # not take the claim from a better roll that is still waiting.
+                await finish_claim_priority()
+
             if should_process_collected and client.collected_rolls:
                 BotLogger.log(f"Processing {len(client.collected_rolls)} collected rolls immediately.", preset_name, "INFO")
                 try:
@@ -7899,7 +7905,7 @@ def run_bot(preset_name, preset_data, log_function=print_log):
         else:
             clear_pending_claim(pending)
         return ClaimOutcome.INCONCLUSIVE
-    async def claim_refreshed_candidate(channel, message, value):
+    async def claim_refreshed_candidate(channel, message, value, is_snipe=False, pause_rolls=False):
         # A combined normal/$rolls batch can outlive its first buttons.
         # Refresh only candidates we are about to claim, not every roll.
         try:
@@ -7912,15 +7918,115 @@ def run_bot(preset_name, preset_data, log_function=print_log):
         current_embed = current.embeds[0]
         if get_character_owner(current_embed) or not has_claim_option(current, current_embed, client.claim_emojis):
             return False
-        return await claim_character(client, channel, current, kakera_value=value)
+        if pause_rolls and client.is_actively_rolling:
+            client.interrupt_rolling = True
+            client._roll_interrupt_reason = "claim-attempt"
+        return await claim_character(client, channel, current, is_snipe=is_snipe, kakera_value=value)
 
-    def remember_claim_fallbacks(message_id, channel, candidates):
+    def restore_may_take(item):
+        """Whether $rt may be spent on this candidate once the claim is used."""
+        return (
+            bot_may_use_rt()
+            and not (item.is_snipe and client.rt_only_self_rolls)
+            and can_spend_restore_on_character(
+                item.value, restore_min_kakera(), item.is_series, client.rt_ignore_min_kakera_for_wishlist)
+        )
+
+    async def claim_by_priority(message, name, value, *, is_series, is_snipe, delay):
+        """Keep a series or value match until the best roll of the wait is known.
+
+        Returns True once the roll is taken care of, now or at the end of the wait.
+        """
+        item = ClaimCandidate(message, name, value, is_series, is_snipe)
+        if not client.claim_right_available and not restore_may_take(item):
+            # Nothing to choose with; claim_character logs why or follows a manual $rt.
+            if not await snipe_delay_wait(delay):
+                return False
+            return await claim_character(client, message.channel, message, is_snipe=is_snipe, kakera_value=value)
+        waiting = client._claim_priority
+        if waiting is not None:
+            if all(message.id != other.message.id for other in waiting["items"]):
+                waiting["items"].append(item)
+                BotLogger.log(f"Claim priority: {name} ({value} ka) is a candidate too.", preset_name, "DEBUG", client)
+            return True
+        reset_at = client.next_claim_reset_at_utc if client.claim_right_available else None
+        wait = claim_priority_delay(
+            client.claim_priority_wait, delay,
+            (reset_at - datetime.datetime.now(timezone.utc)).total_seconds() if reset_at else None,
+        )
+        waiting = client._claim_priority = {"items": [item]}
+        BotLogger.log(f"Claim priority: {name} ({value} ka) is a candidate, choosing the best in {wait:.0f}s.", preset_name, "CLAIM")
+        waiting["task"] = client.loop.create_task(wait_for_claim_priority(waiting, wait))
+        return True
+
+    async def wait_for_claim_priority(waiting, seconds):
+        try:
+            if await snipe_delay_wait(seconds):
+                await choose_claim_priority(waiting)
+        except Exception as exc:
+            BotLogger.log(f"Claim priority failed: {exc}", preset_name, "ERROR")
+        finally:
+            if client._claim_priority is waiting:
+                client._claim_priority = None
+
+    async def finish_claim_priority():
+        """Choose now instead of at the end of the wait."""
+        waiting = client._claim_priority
+        if waiting is not None:
+            waiting["task"].cancel()
+            await choose_claim_priority(waiting)
+
+    async def choose_claim_priority(waiting):
+        # Rolls from here on start a wait of their own.
+        client._claim_priority = None
+        # A wished character may be on its way; its result decides what is left to spend.
+        for _ in range(100):
+            if not client.is_claiming:
+                break
+            if not await active_delay(0.1):
+                return
+        ordered = order_claim_candidates(waiting["items"])
+        announced = False
+        for index, item in enumerate(ordered):
+            if is_key_mode_kakera_only():
+                return
+            message = item.message
+            if (not client.claim_right_available and not restore_may_take(item)
+                    and not rt_command_in_flight('manual')):
+                continue
+            if message.id in client.processed_claim_messages or _claim_coordinator.is_reserved(message.id):
+                continue
+            age = roll_age_seconds(getattr(message, "created_at", None))
+            if age is not None and age > CLAIM_WINDOW_SECONDS:
+                BotLogger.log(window_closed_line(item.name, age), preset_name, "CLAIM", client)
+                continue
+            rest = ordered[index + 1:]
+            if not announced:
+                announced = True
+                BotLogger.log(claim_priority_line(ordered[index:]), preset_name, "CLAIM")
+            # Set first: a claim that fails is reported before it returns.
+            remember_claim_fallbacks(
+                message.id, message.channel,
+                [(other.message, other.name, other.value, "") for other in rest],
+                snipes={other.message.id for other in rest if other.is_snipe},
+            )
+            if await claim_refreshed_candidate(
+                    message.channel, message, item.value, is_snipe=item.is_snipe, pause_rolls=not item.is_snipe):
+                return
+            BotLogger.log(f"Claim priority: {item.name} could not be claimed.", preset_name, "CLAIM")
+        client._claim_fallback = None
+        if not announced:
+            why = "none of them is free any more" if client.claim_right_available else "the claim is already used"
+            BotLogger.log(f"Claim priority: {len(ordered)} candidate(s) left alone, {why}.", preset_name, "CLAIM")
+
+    def remember_claim_fallbacks(message_id, channel, candidates, snipes=()):
         """Keep the next best rolls of a batch in case this claim does not land."""
         candidates = list(candidates)[:CLAIM_FALLBACK_MAX_CANDIDATES]
         client._claim_fallback = {
             "after": message_id,
             "channel": channel,
             "candidates": candidates,
+            "snipes": snipes,
             "expires_monotonic": time.monotonic() + CLAIM_FALLBACK_WINDOW_SECONDS,
         } if candidates else None
 
@@ -7951,8 +8057,9 @@ def run_bot(preset_name, preset_data, log_function=print_log):
                 if message.id in client.processed_claim_messages or _claim_coordinator.is_reserved(message.id):
                     continue
                 BotLogger.log(f"Claim fallback: {failed_name} did not land, trying the next best roll {name} ({value} ka).", preset_name, "CLAIM")
-                if await claim_refreshed_candidate(channel, message, value):
-                    remember_claim_fallbacks(message.id, channel, candidates[index + 1:])
+                snipes = fallback.get("snipes", ())
+                if await claim_refreshed_candidate(channel, message, value, is_snipe=message.id in snipes):
+                    remember_claim_fallbacks(message.id, channel, candidates[index + 1:], snipes)
                     return
         except Exception as exc:
             BotLogger.log(f"Claim fallback check failed: {exc}", preset_name, "WARN")
@@ -9713,7 +9820,8 @@ def run_bot(preset_name, preset_data, log_function=print_log):
             claims_r, likes_r = parse_mudae_ranks(desc)
             is_ranked = (client.max_claim_rank > 0 and 0 < claims_r <= client.max_claim_rank) or (client.max_like_rank > 0 and 0 < likes_r <= client.max_like_rank)
             is_series_wl = await series_wishlist_matches(message, series)
-            is_wl = c_name in client.wishlist or is_series_wl or is_wished_by_self(message, client.user.id) or is_ranked
+            is_wished = c_name in client.wishlist or is_wished_by_self(message, client.user.id) or is_ranked
+            is_wl = is_wished or is_series_wl
             is_avoided = c_name in client.avoid_list
 
             in_panic_hour = False
@@ -9834,6 +9942,10 @@ def run_bot(preset_name, preset_data, log_function=print_log):
                                     is_wishlist_target=is_wl,
                                     restore_for_wishlist=client.rt_ignore_min_kakera_for_wishlist,
                                     valuable_rt=getattr(client, "rt_valuable_roll_enabled", False)))
+                        elif not is_wished:
+                            await claim_by_priority(
+                                message, embed.author.name.strip(), k_val, is_series=is_series_wl,
+                                is_snipe=False, delay=client.reactive_snipe_delay)
                         else:
                             client.interrupt_rolling = True
                             client._roll_interrupt_reason = "claim-attempt"
@@ -9884,11 +9996,12 @@ def run_bot(preset_name, preset_data, log_function=print_log):
                 claims_r, likes_r = parse_mudae_ranks(desc)
                 is_ranked = (client.max_claim_rank > 0 and 0 < claims_r <= client.max_claim_rank) or (client.max_like_rank > 0 and 0 < likes_r <= client.max_like_rank)
                 is_series_wl = await series_wishlist_matches(message, series, known_self_roll=True)
-                is_wanted = c_name in client.wishlist or is_series_wl or is_wished_by_self(message, client.user.id) or is_ranked or k_val >= client.current_min_kakera_for_roll_claim or valuable_rt_wants(k_val)
+                is_wished = c_name in client.wishlist or is_wished_by_self(message, client.user.id) or is_ranked
+                is_wanted = is_wished or is_series_wl or k_val >= client.current_min_kakera_for_roll_claim or valuable_rt_wants(k_val)
                 is_avoided = c_name in client.avoid_list
                 already_in_progress = _claim_coordinator.is_reserved(message.id)
                 if is_wanted and not is_avoided and has_claim_option(message, embed, client.claim_emojis) and not already_in_progress:
-                    is_wl_self = c_name in client.wishlist or is_series_wl or is_wished_by_self(message, client.user.id) or is_ranked
+                    is_wl_self = is_wished or is_series_wl
                     can_spend_rt = restore_rule_now()[0] and can_spend_restore_on_character(
                         k_val,
                         restore_min_kakera(),
@@ -9908,10 +10021,16 @@ def run_bot(preset_name, preset_data, log_function=print_log):
                         and (client.claim_right_available or can_spend_rt)
                     ):
                         BotLogger.log(f"Manual Self-Roll Claim: {c_name} ({k_val} ka)", preset_name, "CLAIM")
-                        if client.reactive_snipe_delay > 0:
-                            if not await active_delay(client.reactive_snipe_delay + random.uniform(0.05, 0.25)): return
-                        if await claim_character(client, message.channel, message, kakera_value=k_val):
-                            process = False
+                        if not is_wished:
+                            if await claim_by_priority(
+                                    message, embed.author.name.strip(), k_val, is_series=is_series_wl,
+                                    is_snipe=False, delay=client.reactive_snipe_delay):
+                                process = False
+                        else:
+                            if client.reactive_snipe_delay > 0:
+                                if not await active_delay(client.reactive_snipe_delay + random.uniform(0.05, 0.25)): return
+                            if await claim_character(client, message.channel, message, kakera_value=k_val):
+                                process = False
 
             # Own rolls collect Kakera independently of other-user snipe toggle.
             kakera_task = None
@@ -9950,6 +10069,12 @@ def run_bot(preset_name, preset_data, log_function=print_log):
                     owner_id, owner_name, client.character_snipe_targets, client.snipe_ignore_users)
 
                 if is_snipe_target_ok:
+                    claims_r, likes_r = parse_mudae_ranks(embed.description or "")
+                    is_ranked = (client.max_claim_rank > 0 and 0 < claims_r <= client.max_claim_rank) or (client.max_like_rank > 0 and 0 < likes_r <= client.max_like_rank)
+                    is_on_wishlist = c_name in client.wishlist or is_wished_by_self(message, client.user.id) or is_ranked
+                    m_k = re.search(REGEX_PATTERNS["KAKERA_VALUE"], embed.description or "")
+                    k_val = int(re.sub(r"[^\d]", "", m_k.group(1))) if m_k else 0
+
                     if process and client.series_snipe_mode and client.series_wishlist:
                         desc = embed.description or ""
                         series = desc.splitlines()[0].lower() if desc else ""
@@ -9963,14 +10088,16 @@ def run_bot(preset_name, preset_data, log_function=print_log):
                         if is_series_wl and not is_avoided and has_claim_option(message, embed, client.claim_emojis) and not already_in_progress:
                             is_external_series_roll = not is_manual_self_roll
                             if is_key_mode_kakera_only() or not is_character_snipe_allowed(is_external_snipe=is_external_series_roll): pass
+                            elif not is_on_wishlist:
+                                if await claim_by_priority(
+                                        message, embed.author.name.strip(), k_val, is_series=True,
+                                        is_snipe=is_external_series_roll, delay=client.series_snipe_delay):
+                                    process = False
                             else:
                                 if not await snipe_delay_wait(client.series_snipe_delay): return
                                 if await claim_character(client, message.channel, message, is_snipe=is_external_series_roll):
                                      client.series_snipe_happened = True; process = False
 
-                    claims_r, likes_r = parse_mudae_ranks(embed.description or "")
-                    is_ranked = (client.max_claim_rank > 0 and 0 < claims_r <= client.max_claim_rank) or (client.max_like_rank > 0 and 0 < likes_r <= client.max_like_rank)
-                    is_on_wishlist = c_name in client.wishlist or is_wished_by_self(message, client.user.id) or is_ranked
                     is_avoided = c_name in client.avoid_list
                     already_in_progress = _claim_coordinator.is_reserved(message.id)
                     if process and client.snipe_mode and is_on_wishlist and not is_avoided and has_claim_option(message, embed, client.claim_emojis) and not already_in_progress:
@@ -9981,14 +10108,15 @@ def run_bot(preset_name, preset_data, log_function=print_log):
                                 client.snipe_happened = True; process = False
 
                     if process and client.kakera_snipe_mode_active:
-                        desc = embed.description or ""
-                        k_val = 0
-                        m_k = re.search(REGEX_PATTERNS["KAKERA_VALUE"], desc)
-                        if m_k: k_val = int(re.sub(r"[^\d]", "", m_k.group(1)))
                         is_avoided = c_name in client.avoid_list
                         already_in_progress = _claim_coordinator.is_reserved(message.id)
                         if k_val >= client.kakera_snipe_threshold and not is_avoided and has_claim_option(message, embed, client.claim_emojis) and not already_in_progress:
                             if is_key_mode_kakera_only() or not is_character_snipe_allowed(is_external_snipe=True): pass
+                            elif not is_on_wishlist:
+                                if await claim_by_priority(
+                                        message, embed.author.name.strip(), k_val, is_series=False,
+                                        is_snipe=True, delay=client.snipe_delay):
+                                    process = False
                             else:
                                 if not await snipe_delay_wait(client.snipe_delay): return
                                 if await claim_character(client, message.channel, message, is_snipe=True, kakera_value=k_val):

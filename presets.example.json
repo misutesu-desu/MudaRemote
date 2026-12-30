@@ -50,6 +50,7 @@
     "avoid_list": [],
     "reactive_snipe_on_own_rolls": true,
     "reactive_snipe_delay": 0,
+    "claim_priority_wait": 30,
     "auto_free_claim": true,
     "claim_emojis": ["💖", "💗", "💘", "❤️", "💓", "💕", "♥️"],
     "randomized_claim_reactions": ["💖", "💗", "💘", "❤️", "👍", "🔥"],

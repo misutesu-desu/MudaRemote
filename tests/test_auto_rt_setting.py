@@ -49,7 +49,11 @@ class AutoRtSettingTests(unittest.IsolatedAsyncioTestCase):
         own_roll.components = self.message.components
         self.channel.fetch_message = mock.AsyncMock(return_value=own_roll)
         try:
+            self.bot.loop = asyncio.get_running_loop()
+            self.bot.claim_priority_wait = 0  # Only the Self-Claim Delay is left to wait.
             await asyncio.wait_for(self.bot.events["on_message"](own_roll), 1)
+            if self.bot._claim_priority:
+                await asyncio.wait_for(self.bot._claim_priority["task"], 2)
         except asyncio.TimeoutError:
             pass  # A sent $rt waits for Mudae's acknowledgement.
 

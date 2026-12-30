@@ -701,6 +701,7 @@ DEFAULTS = {
     "humanization_window_minutes": 40,
     "humanization_inactivity_seconds": 5,
     "reactive_snipe_delay": 0,
+    "claim_priority_wait": 30,
     "reactive_kakera_delay_range": [0.3, 1.0],
     "claim_interval": 180,
     "roll_interval": 60,
@@ -876,6 +877,7 @@ NUMERIC_SETTINGS = [
     ("humanization_window_minutes", "Random wait before $tu (minutes)", 40, int),
     ("humanization_inactivity_seconds", "Patience (Wait for X seconds of no chat before rolling)", 5, int),
     ("reactive_snipe_delay", "Self-Claim Delay (Seconds to wait before claiming your own rolls)", 0, float),
+    ("claim_priority_wait", "Claim Priority Wait (Seconds to wait for a better character before claiming, 1-45. Your wished characters are claimed at once)", 30, int),
     ("claim_interval", "Claim Timer (Minutes until you get a new claim right)", 180, int),
     ("roll_interval", "Roll Timer (Minutes until your rolls refresh)", 60, int),
     ("auto_us_limit", "Maximum Saved Rolls to Use per Hour", 0, int),
@@ -2943,6 +2945,7 @@ class PresetEditor:
         claim_frame.pack(fill=tk.X, pady=(0, 15))
 
         self.add_number_field(claim_frame.content, "min_kakera", "Minimum Value to Claim (Claim if character is worth this much)", 100)
+        self.add_number_field(claim_frame.content, "claim_priority_wait", "Claim Priority Wait (Seconds to wait for a better character before claiming, 1-45. Your wished characters are claimed at once)", 30)
         claim_interval_entry = self.add_number_field(claim_frame.content, "claim_interval", "Claim Timer (Minutes until you get a new claim right)", 180)
         self.add_checkbox(claim_frame.content, "auto_free_claim", "Auto-Claim Free Claims and Event Cards (Turn off to stop this account clicking Perk 6 claims and free event cards like the Halloween candy)")
         self.add_number_field(claim_frame.content, "max_claim_rank", "Maximum Claims Rank Limit (e.g. 500 to claim any character ranked #1-#500. 0 = disabled)", 0,
@@ -3912,7 +3915,7 @@ class PresetEditor:
                     "min_kakera", "delay_seconds", "start_delay", "roll_speed",
                     "snipe_delay", "series_snipe_delay", "kakera_snipe_threshold",
                     "kakera_reaction_snipe_delay", "humanization_window_minutes",
-                    "humanization_inactivity_seconds", "reactive_snipe_delay",
+                    "humanization_inactivity_seconds", "reactive_snipe_delay", "claim_priority_wait",
                     "claim_interval", "roll_interval", "server_reset_minute", "auto_us_limit", "us_batch_size", "oh_wait_count", "oc_wait_count", "oq_wait_count", "ot_wait_count",
                     "auto_rolls_limit", "panic_roll_minutes", "max_dk_power", "auto_dk_min_power",
                     "main_account_id", "webhook_url", "dk_schedule_time", "auto_divorce_max_kakera", "rt_min_kakera", "rt_valuable_roll_min_kakera", "snipe_chat_delay_min", "snipe_chat_delay_max",
@@ -4207,7 +4210,7 @@ class PresetEditor:
         numeric_keys = ["min_kakera", "delay_seconds", "start_delay", "roll_speed",
                     "snipe_delay", "series_snipe_delay", "kakera_snipe_threshold",
                     "kakera_reaction_snipe_delay", "humanization_window_minutes",
-                    "humanization_inactivity_seconds", "reactive_snipe_delay",
+                    "humanization_inactivity_seconds", "reactive_snipe_delay", "claim_priority_wait",
                     "claim_interval", "roll_interval", "auto_us_limit", "us_batch_size", "oh_wait_count", "oc_wait_count", "oq_wait_count", "ot_wait_count",
                     "auto_rolls_limit", "panic_roll_minutes", "max_dk_power", "auto_dk_min_power",
                     "auto_divorce_max_kakera", "rt_min_kakera", "rt_valuable_roll_min_kakera", "snipe_chat_delay_min", "snipe_chat_delay_max", "max_claim_rank", "max_like_rank",
@@ -4227,7 +4230,7 @@ class PresetEditor:
                             data[key] = int(value) if re.fullmatch(r"[0-9]+", value) else value
                             continue
                         # Determine type
-                        if key in ["min_kakera", "start_delay", "kakera_snipe_threshold",
+                        if key in ["min_kakera", "start_delay", "kakera_snipe_threshold", "claim_priority_wait",
                                    "humanization_window_minutes", "humanization_inactivity_seconds",
                                    "claim_interval", "roll_interval", "auto_us_limit", "us_batch_size", "oh_wait_count", "oc_wait_count", "oq_wait_count", "ot_wait_count",
                                    "auto_rolls_limit", "panic_roll_minutes", "max_dk_power", "auto_dk_min_power",

@@ -8,12 +8,12 @@
     {
       "path": "mudae_bot.py",
       "url": "https://raw.githubusercontent.com/misutesu-desu/MudaRemote/v5.3.23/mudae_bot.py",
-      "sha256": "f120436a6d31810502299322ec40f64028337d981d8de05b1a1a89475dd1093a"
+      "sha256": "a2dbbf6af4b779e0c053cee18d76a00c03d84c0ece8187e53e1b7dc3775ae43f"
     },
     {
       "path": "mudae_preset_editor.py",
       "url": "https://raw.githubusercontent.com/misutesu-desu/MudaRemote/v5.3.23/mudae_preset_editor.py",
-      "sha256": "94ef90bd15a4b3a9ef155bdc55e8a96e5e69c3867184dfa9f94f6a97437f9a83"
+      "sha256": "fe7258f4109223fd92c3050b16b15635b531c7efdf37562c8dab922cba956de6"
     },
     {
       "path": "mudae_core/__init__.py",
@@ -23,12 +23,12 @@
     {
       "path": "mudae_core/claiming.py",
       "url": "https://raw.githubusercontent.com/misutesu-desu/MudaRemote/v5.3.23/mudae_core/claiming.py",
-      "sha256": "01758f7f7c49bd4187761a66964bffa9878e55b29084b5a943fd5c6ff4fa6f6f"
+      "sha256": "bb2f211384a3b38c9d9f56a4edd248859f12b920bb9ed0df885cf4cc09aa94f1"
     },
     {
       "path": "mudae_core/config.py",
       "url": "https://raw.githubusercontent.com/misutesu-desu/MudaRemote/v5.3.23/mudae_core/config.py",
-      "sha256": "1dc976cb13d479a8489e8629855ab64a71b1f759aa773a9eba95fc30c0580fe6"
+      "sha256": "7312caeb8336caf82b39612d72a0a710c4b97033e76f95efd523f3309bc19c26"
     },
     {
       "path": "mudae_core/kakera.py",
@@ -83,7 +83,7 @@
     {
       "path": "mudae_core/bot_config.py",
       "url": "https://raw.githubusercontent.com/misutesu-desu/MudaRemote/v5.3.23/mudae_core/bot_config.py",
-      "sha256": "e2f5a58c21143e9d02608862af903c8f695f5ef3e30c5e5a647524ee11ac989b"
+      "sha256": "82f16462cf531a76e58a2c633cd2d8711a6b8521048c088b83997e5f0e60a716"
     },
     {
       "path": "mudae_core/activity_events.py",
@@ -198,7 +198,7 @@
     {
       "path": "mudae_core/player.json",
       "url": "https://raw.githubusercontent.com/misutesu-desu/MudaRemote/v5.3.23/mudae_core/player.json",
-      "sha256": "c9bb44b1a01ed12692918b401dc2ee14de50fdab72c0a4d4a56551719f77046c"
+      "sha256": "d5272166e702ab423f2a95e897314a92819130dad3cf15659303b1b0e8ebbcdf"
     },
     {
       "path": "mudae_core/player_stats.py",
