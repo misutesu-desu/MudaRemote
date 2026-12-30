@@ -15,7 +15,7 @@ from mudae_core.claiming import expand_claim_emojis, valuable_rt_settings
 from mudae_core.fast_setup import setup_round
 from mudae_core.perk_upgrade import Perk10Settings
 from mudae_core.filters import CharacterNameSet, split_dollar_names
-from mudae_core.key_limit import normalize_scope
+from mudae_core.key_limit import ChaosKeyMemory, normalize_scope
 from mudae_core.kakera import (
     KakeraInteractionLedger,
     KakeraPowerLedger,
@@ -664,6 +664,7 @@ def configure_client(
     client.key_limit_hit = False
     client.key_limit_resume_at = None
     client.key_limit_generation = 0
+    client.chaos_key_memory = ChaosKeyMemory()
     client.is_timing_mode_active = False
     client.kakera_power_thresholds = preset_data.get("kakera_power_thresholds") or {}
     client.debug_mode = preset_data.get("debug_mode", False)

@@ -7229,7 +7229,7 @@ def run_bot(preset_name, preset_data, log_function=print_log):
                             name_clean = name.rstrip('2')
 
                             if kakera_button_is_eligible(btn, (*KAKERA_EMOJIS, "kakeraG", "kakeraT"), None):
-                                chaos_count = count_chaos_keys(embed)
+                                chaos_count = roll_chaos_keys(embed)
                                 has_sp_perk = has_perk_eight_discount(kakera_embed_text(embed))
                                 is_sphere = is_character_sphere_emoji(name)
                                 is_free = is_sphere or name_clean == 'kakeraP' or is_green_kakera(btn)
@@ -8116,9 +8116,22 @@ def run_bot(preset_name, preset_data, log_function=print_log):
                     _claim_coordinator.release_all(msg_rt.id)
         return bool(msg_claimed_id != -1)
 
+    def key_count_is_hidden(embed):
+        """Whether the key limit line stands where the card normally shows the keys."""
+        description = getattr(embed, "description", None) or ""
+        return (not re.search(REGEX_PATTERNS["KEYS"], description, re.IGNORECASE)
+                and re.search(REGEX_PATTERNS["KEY_LIMIT"], description, re.IGNORECASE) is not None)
+
+    def roll_chaos_keys(embed, *, is_external_roll=False):
+        """Count 10+ key lines; past the key limit, trust what this character last showed."""
+        count = count_chaos_keys(embed)
+        if count or is_external_roll or not key_count_is_hidden(embed):
+            return count
+        return int(client.chaos_key_memory.knows(getattr(embed.author, "name", None)))
+
     def regular_kakera_filter_reason(client, msg, embed, *, button=None, is_mk_roll=False, is_external_roll=False):
         """Explain why ordinary Kakera is blocked without blocking spheres or purple."""
-        chaos_count = count_chaos_keys(embed)
+        chaos_count = roll_chaos_keys(embed, is_external_roll=is_external_roll)
         marker_text = kakera_embed_text(embed)
         return get_regular_kakera_filter_reason(
             match_mode=client.kakera_filter_match_mode,
@@ -8242,19 +8255,24 @@ def run_bot(preset_name, preset_data, log_function=print_log):
 
     def kakera_click_details(msg, button, *, is_mk_roll=False, is_snipe=False, allow_special_purple=False):
         embed = msg.embeds[0] if getattr(msg, "embeds", None) else None
-        chaos_count = count_chaos_keys(embed)
+        chaos_count = roll_chaos_keys(embed, is_external_roll=is_snipe)
         marker_text = kakera_embed_text(embed)
         has_sp_perk = has_perk_eight_discount(marker_text)
         filter_reason = regular_kakera_filter_reason(
             client, msg, embed, button=button,
             is_mk_roll=is_mk_roll, is_external_roll=is_snipe,
         )
-        target_list = get_active_kakera_emojis(
+        context = dict(
             is_mk_roll=is_mk_roll, is_external_roll=is_snipe,
-            has_chaos_discount=chaos_count > 0,
             has_perk_eight_discount=has_sp_perk,
             has_op5=has_op_perk_five_marker(marker_text),
         )
+        target_list = get_active_kakera_emojis(has_chaos_discount=chaos_count > 0, **context)
+        if not chaos_count and not is_snipe and key_count_is_hidden(embed):
+            # Purple is free, so an unknown key count must not cost the user one
+            # that the 10+ key colours would have taken.
+            if list_includes_purple(get_active_kakera_emojis(has_chaos_discount=True, **context)):
+                target_list = (*target_list, "kakeraP")
         if not kakera_button_is_eligible(button, target_list, filter_reason, allow_special_purple):
             return None
         name = str(getattr(getattr(button, "emoji", None), "name", "") or "")
@@ -9582,6 +9600,8 @@ def run_bot(preset_name, preset_data, log_function=print_log):
             str(getattr(client.user, "display_name", "") or "").casefold(),
         }
         is_self_roll = owner_id == client.user.id or bool(owner_name and owner_name in self_names)
+        if is_self_roll and re.search(REGEX_PATTERNS["KEYS"], embed.description or "", re.IGNORECASE):
+            client.chaos_key_memory.observe(embed.author.name, count_chaos_keys(embed) > 0)
         roll_context = "normal-self" if is_self_roll else "external"
         BotLogger.log(
             f"Roll context: {roll_context} (command={origin_command or 'unknown'}, message={message.id}).",
