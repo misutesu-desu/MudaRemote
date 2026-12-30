@@ -4997,7 +4997,9 @@ def run_bot(preset_name, preset_data, log_function=print_log):
                 client.next_claim_reset_at_utc = claim_anchor.next_boundary_at_utc
                 client.claim_right_available = True
                 client.claim_cooldown_until_utc = None
-                # A panic-window bypass belonged to the cycle that just ended.
+                # The new claim follows its own first round, and a panic-window
+                # bypass belonged to the cycle that just ended.
+                update_dynamic_thresholds()
                 client.current_min_kakera_for_roll_claim = client.min_kakera
                 clear_status_dirty(client, {"claim"})
                 BotLogger.log("Reset prediction: claim cycle advanced locally.", preset_name, "DEBUG", client)
@@ -7342,7 +7344,9 @@ def run_bot(preset_name, preset_data, log_function=print_log):
                         client,
                         channel,
                         client.collected_rolls,
-                        ignore_limit_for_post_roll or client.current_min_kakera_for_roll_claim == 0,
+                        # The batch flag was set before the reset; it must not
+                        # relax the minimum for the claim that just came back.
+                        client.current_min_kakera_for_roll_claim == 0,
                         False,
                     )
                 except Exception as e:
@@ -10052,6 +10056,7 @@ def run_bot(preset_name, preset_data, log_function=print_log):
     client._runtime_defer_owned_normal_roll_window = defer_owned_normal_roll_window
     client._runtime_schedule_owned_normal_roll_action = schedule_owned_normal_roll_action
     client._runtime_advance_predicted_reset_cycles = advance_predicted_reset_cycles
+    client._runtime_refresh_claim_thresholds = update_dynamic_thresholds
     client._runtime_complete_owned_normal_roll_transaction = complete_owned_normal_roll_transaction
     client._runtime_request_private_roll_count_sync_now = request_private_roll_count_sync_now
     client._runtime_start_roll_commands = start_roll_commands
