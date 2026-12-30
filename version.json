@@ -3,7 +3,7 @@
   "changelog": "**🆕 MudaRemote v5.3.23**\n\n### 🐛 Bug Fixes\n- **Lower Memory Use:** On accounts in big or busy servers, the bot kept info about other members it never needed, so its memory use kept growing. It no longer keeps that info.\n- **Changing A Channel ID:** Changing the channel ID of an older or copied account no longer fails to save.\n\n### ⚡ Improvements\n- **Clearer `$dk` Settings:** Auto `$dk` and Smart Power Refill now say what each one does.\n\nRestart the bot after updating.",
   "download_url": "https://raw.githubusercontent.com/misutesu-desu/MudaRemote/v5.3.23/mudae_bot.py",
   "exe_download_url": "https://github.com/misutesu-desu/MudaRemote/releases/download/v5.3.23/MudaRemote.exe",
-  "exe_sha256": "pending-github-actions",
+  "exe_sha256": "443703c3f9d30b5dde1d8e3fc3e3c447d369504831966b62cc1826fe848c53d5",
   "source_files": [
     {
       "path": "mudae_bot.py",
