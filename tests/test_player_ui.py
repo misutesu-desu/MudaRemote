@@ -8,7 +8,7 @@ from unittest.mock import Mock, patch
 
 from android.generate_schema import main as generate_schema
 from mudae_core.player_ui import BUNDLE, PRO_PAGE, Dashboard, PRIVATE, crystal_icons
-from mudae_core import player_stats
+from mudae_core import player_stats, player_ui
 from mudae_core.running_bots import RunningBot
 from mudae_preset_editor import build_recommended_preset
 
@@ -267,11 +267,11 @@ class PlayerDashboardTests(unittest.TestCase):
         self.editor._manage_autostart.assert_not_called()
 
     def test_the_pro_line_stays_hidden_once_it_is_closed(self):
-        with tempfile.TemporaryDirectory() as folder, patch("mudae_core.player_ui.sys", Mock(platform="win32")):
+        with tempfile.TemporaryDirectory() as folder, patch.object(player_ui, "sys", Mock(platform="win32")):
             first = Dashboard(self.editor, folder)
             try:
                 self.assertTrue(first.request("init", {})["pro"])
-                with patch("mudae_core.player_ui.webbrowser.open") as opened:
+                with patch.object(player_ui.webbrowser, "open") as opened:
                     self.assertTrue(first.request("pro", {"command": "open"})["pro"])
                 opened.assert_called_once_with(PRO_PAGE)
                 self.assertFalse(first.request("pro", {"command": "hide"})["pro"])
@@ -286,9 +286,9 @@ class PlayerDashboardTests(unittest.TestCase):
                 again.db.close()
 
     def test_the_pro_line_is_only_for_the_free_app_on_windows(self):
-        with patch("mudae_core.player_ui.sys", Mock(platform="linux")):
+        with patch.object(player_ui, "sys", Mock(platform="linux")):
             self.assertFalse(self.dashboard.request("state", {})["pro"])
-        with patch("mudae_core.player_ui.sys", Mock(platform="win32")):
+        with patch.object(player_ui, "sys", Mock(platform="win32")):
             self.assertTrue(self.dashboard.request("state", {})["pro"])
             self.editor.extensions = [Mock(title="Cloud", spec=["title"])]
             self.assertFalse(self.dashboard.request("state", {})["pro"])
