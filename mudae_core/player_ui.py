@@ -272,7 +272,9 @@ class Dashboard:
         return self._state()
 
     def _values(self, name):
-        return {key: value for key, value in self.editor.presets[name].items()
+        """The settings the page may show. IDs go as text: JavaScript rounds numbers that long."""
+        return {key: str(value) if type(value) is int and isinstance(self.fields[key]["default"], str) else value
+                for key, value in self.editor.presets[name].items()
                 if key in self.fields and key not in PRIVATE}
 
     def _offers_pro(self):

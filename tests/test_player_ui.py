@@ -358,6 +358,18 @@ class PlayerDashboardTests(unittest.TestCase):
         self.editor.secret_store.set_tokens.assert_not_called()
         self.assertRaises(ValueError, self.save, {"wishlist": ["C"]})
 
+    def test_a_channel_id_saved_as_a_number_can_be_changed_on_a_copy(self):
+        """The classic editor stores numbers, and the page rounds numbers this long."""
+        self.editor.presets["Main"] = dict(self.original, channel_id=1234567890123456789)
+        self.editor.secret_store.get_tokens.return_value = []
+        state = self.dashboard.request("duplicate", dict(name="Main", target="Copy"))
+        page = json.loads(json.dumps(state), parse_int=lambda digits: int(float(digits)))
+        shown = next(p for p in page["profiles"] if p["name"] == "Copy")["values"]
+        self.assertEqual(shown["channel_id"], "1234567890123456789")
+        self.dashboard.request("save", dict(name="Copy", before=shown, changes=dict(channel_id="1234567890123456700")))
+        self.assertEqual(self.editor.presets["Copy"]["channel_id"], "1234567890123456700")
+        self.assertEqual(self.editor.presets["Main"]["channel_id"], 1234567890123456789)
+
     def test_invalid_or_protected_values_do_not_write(self):
         for changes in ({"rolling": "false"}, {"token": "x"}, {"new_field": 1},
                         {"min_kakera": -1}, {"kakera_filter_match_mode": "none"}):
