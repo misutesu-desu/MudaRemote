@@ -98,7 +98,7 @@
     {
       "path": "mudae_core/worker.py",
       "url": "https://raw.githubusercontent.com/misutesu-desu/MudaRemote/v5.3.22/mudae_core/worker.py",
-      "sha256": "6aa03693cef703d6d448051498ea3b3ea116eea95f0f0f97076c571fd7486a3d"
+      "sha256": "bee4120fd19e52e5c93fe4ab284a93d74ffae9aa052954375e629dd50eb116e2"
     },
     {
       "path": "mudae_core/watchdog.py",
