@@ -813,8 +813,8 @@ BOOL_SETTINGS = [
     ("shop_perk_7_only", "Shop 7 Double Rewards Only (Blue Chaos Kakera buttons)", False),
     ("mk_only", "MK Only (Your $mk rolls)", False),
     ("humanization_enabled", "Timing Variation (Randomizes timing; does not prevent detection or bans)", False),
-    ("auto_dk_enabled", "Auto $dk (Use $dk when power runs low)", True),
-    ("dk_power_management", "Smart Power Refill (Auto-use $dk when low on energy)", False),
+    ("auto_dk_enabled", "Auto $dk (Lets the bot use $dk. On its own it only looks at your power after a $tu)", True),
+    ("dk_power_management", "Smart Power Refill (Uses $dk right when a kakera needs more power than you have. Needs Auto $dk)", False),
     ("skip_initial_commands", "Fast Start (Skip initial setup commands on startup)", False),
     ("time_rolls_to_claim_reset", "Smart Timing (Finish rolling exactly when your claim resets)", False),
     ("rt_ignore_min_kakera_for_wishlist", "Restore for Wishlist (Use $rt for wishlisted characters regardless of value)", False),
@@ -3278,7 +3278,7 @@ class PresetEditor:
         power_frame = CollapsibleLabelFrame(frame, text="Power & Expert Settings", start_open=False)
         power_frame.pack(fill=tk.X, pady=(0, 15))
 
-        self.add_checkbox(power_frame.content, "auto_dk_enabled", "Auto $dk (Use $dk when power runs low)")
+        self.add_checkbox(power_frame.content, "auto_dk_enabled", "Auto $dk (Lets the bot use $dk. On its own it only looks at your power after a $tu)")
         self.add_checkbox(power_frame.content, "auto_p_enabled", "Auto $p (Automatically claim pokemon when available)")
         oh_box = tk.Frame(power_frame.content, bg=self._get_parent_bg(power_frame.content))
         oh_box.pack(fill=tk.X)
@@ -3340,7 +3340,7 @@ class PresetEditor:
             bg_color=BG_PANEL, fg_color=TEXT_MAIN, hover_bg=BG_INPUT,
         ).pack(anchor=tk.W)
         self._register_settings_widget(perk10_frame.content, perk10_button_row, "Upgrade perk 10 now", "perk10_now_round")
-        self.add_checkbox(power_frame.content, "dk_power_management", "Smart Power Refill (Auto-use $dk when low on energy)")
+        self.add_checkbox(power_frame.content, "dk_power_management", "Smart Power Refill (Uses $dk right when a kakera needs more power than you have. Needs Auto $dk)")
         self.add_text_field(
             power_frame.content, "dk_schedule_time",
             "Auto $dk Daily Schedule (HH:MM local time; empty = immediate)",
