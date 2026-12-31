@@ -18,7 +18,7 @@ export const categories:Category[] = [
   {title:'Switch from slash to text',keys:['slash_claim_limit','slash_claim_target','slash_claim_window_minutes']},
  ]},
  {title:'Claiming',hint:'Which characters are worth your claim.',groups:[
-  {title:'What to claim',keys:['min_kakera','max_claim_rank','max_like_rank','claim_rounds_thresholds','auto_free_claim','reactive_snipe_on_own_rolls','reactive_snipe_delay']},
+  {title:'What to claim',keys:['min_kakera','claim_priority_wait','max_claim_rank','max_like_rank','claim_rounds_thresholds','auto_free_claim','reactive_snipe_on_own_rolls','reactive_snipe_delay']},
   {title:'Lists',keys:['wishlist','series_wishlist','avoid_list']},
   {title:'Before the claim reset',keys:['snipe_ignore_min_kakera_reset','enable_hybrid_panic_claim','hybrid_panic_instant_claim_min_kakera','hybrid_panic_instant_claim_max_rank','panic_roll_minutes','lurker_mode','lurker_final_round_only']},
   {title:'Claim restore ($rt)',keys:['auto_rt_enabled','rt_min_kakera','rt_ignore_min_kakera_for_wishlist','rt_only_self_rolls','rt_valuable_roll_enabled','rt_valuable_roll_min_kakera','auto_rt_after_claim','rt_in_command_channel']},

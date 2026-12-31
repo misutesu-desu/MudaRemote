@@ -8,7 +8,7 @@ import time
 import datetime
 import uuid
 
-from .claiming import validate_valuable_rt_settings
+from .claiming import CLAIM_PRIORITY_WAIT_DEFAULT, CLAIM_PRIORITY_WAIT_MAX, validate_valuable_rt_settings
 from .fast_setup import validate_fast_setup_settings
 from .key_limit import validate_key_limit_settings
 from .perk_upgrade import validate_perk10_settings
@@ -283,6 +283,10 @@ def validate_preset(data, resolved_token=None, require_runtime=True):
     us_batch = setting_int("us_batch_size", US_BATCH_MAX, 1)
     if us_batch is not None and us_batch > US_BATCH_MAX:
         errors.append("us_batch_size cannot be more than {} (Mudae's limit for one $us).".format(US_BATCH_MAX))
+    claim_wait = data.get("claim_priority_wait", CLAIM_PRIORITY_WAIT_DEFAULT)
+    if (isinstance(claim_wait, bool) or not re.fullmatch(r"[0-9]{1,3}", str(claim_wait).strip())
+            or not 1 <= int(claim_wait) <= CLAIM_PRIORITY_WAIT_MAX):
+        errors.append("Claim Priority Wait must be a whole number from 1 to {} seconds.".format(CLAIM_PRIORITY_WAIT_MAX))
     for kind in SPHERE_GAME_KINDS:
         wait_key = "{}_wait_count".format(kind)
         wait_count = setting_int(wait_key, SPHERE_GAME_MAX_USES, 1)

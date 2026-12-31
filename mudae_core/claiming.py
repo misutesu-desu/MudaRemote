@@ -388,6 +388,51 @@ def roll_age_seconds(created_at: object, now: Optional[datetime.datetime] = None
     return max(0.0, (now - created_at).total_seconds())
 
 
+# How long a claim waits for a better character before it is spent.
+CLAIM_PRIORITY_WAIT_DEFAULT = 30
+CLAIM_PRIORITY_WAIT_MAX = CLAIM_WINDOW_SECONDS
+# Time left for the click itself before the button or the claim round runs out.
+CLAIM_PRIORITY_MARGIN_SECONDS = 2.0
+
+
+@dataclass(frozen=True)
+class ClaimCandidate:
+    """A roll the claim rules want, kept until the best one can be chosen."""
+    message: object
+    name: str
+    value: int
+    is_series: bool = False
+    is_snipe: bool = False
+
+
+def claim_priority_delay(wait: float, account_delay: float = 0.0, seconds_to_reset: Optional[float] = None) -> float:
+    """Seconds between the first candidate and the choice.
+
+    The account's own snipe delay is added, so accounts that share a channel
+    keep taking turns. The first candidate must still have its button, and a
+    claim that is ready must not be carried past its reset.
+    """
+    delay = min(wait + max(0.0, account_delay), CLAIM_WINDOW_SECONDS - CLAIM_PRIORITY_MARGIN_SECONDS)
+    if seconds_to_reset is not None:
+        delay = min(delay, seconds_to_reset - CLAIM_PRIORITY_MARGIN_SECONDS)
+    return max(0.0, delay)
+
+
+def order_claim_candidates(candidates: Iterable[ClaimCandidate]) -> list:
+    """Series first, then the highest value; the newest roll wins a tie."""
+    return sorted(candidates, key=lambda item: (item.is_series, item.value, item.message.id), reverse=True)
+
+
+def claim_priority_line(ordered: list) -> str:
+    best = ordered[0]
+    line = f"Claim priority: chose {best.name} ({best.value} ka{', series' if best.is_series else ''})"
+    if len(ordered) == 1:
+        return line + ", the only candidate."
+    shown = ", ".join(f"{item.name} ({item.value} ka)" for item in ordered[1:6])
+    more = f" and {len(ordered) - 6} more" if len(ordered) > 6 else ""
+    return f"{line} over {shown}{more}."
+
+
 def hybrid_defers_roll(hybrid_window: bool, meets_own_minimum: bool) -> bool:
     """Whether Hybrid Smart Panic Claim may hold a roll until the batch ends.
 
