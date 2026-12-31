@@ -132,7 +132,7 @@ def build(onefile=False, console=False, update_manifest=False):
                 json.dump(manifest, handle, indent=2, ensure_ascii=False)
                 handle.write("\n")
             print("[BUILD] Updated version.json checksums for this exact release set.")
-    print("[BUILD] Make sure presets.json is in the same directory as the .exe when running.")
+    print("[BUILD] Keep the presets folder in the same directory as the .exe when running.")
 
 
 if __name__ == "__main__":

@@ -23,8 +23,6 @@ REPO_URL = "https://github.com/misutesu-desu/MudaRemote"
 try:
     from mudae_core import SecretStore, active_stagger_seconds, next_stagger_index, prepare_active_presets
     from mudae_core.config import (
-        atomic_write_json,
-        load_json,
         parse_inactive_hours,
         parse_scheduled_times,
         validate_preset,
@@ -32,6 +30,7 @@ try:
     from mudae_core.fast_setup import rearm, setup_round
     from mudae_core.filters import split_dollar_names
     from mudae_core.key_limit import normalize_scope
+    from mudae_core.preset_files import PresetFiles
     from mudae_core.running_bots import end_process_tree, running_bots, stop as stop_running_bot
     from mudae_core.secrets import SecretStoreError
     from mudae_core.versioning import (
@@ -50,10 +49,11 @@ except (ModuleNotFoundError, ImportError) as core_error:
         raise
     import mudae_bot  # noqa: F401
     from mudae_core import SecretStore, active_stagger_seconds, next_stagger_index, prepare_active_presets
-    from mudae_core.config import atomic_write_json, load_json, parse_inactive_hours, parse_scheduled_times, validate_preset
+    from mudae_core.config import parse_inactive_hours, parse_scheduled_times, validate_preset
     from mudae_core.fast_setup import rearm, setup_round
     from mudae_core.filters import split_dollar_names
     from mudae_core.key_limit import normalize_scope
+    from mudae_core.preset_files import PresetFiles
     from mudae_core.running_bots import end_process_tree, running_bots, stop as stop_running_bot
     from mudae_core.secrets import SecretStoreError
     from mudae_core.versioning import (
@@ -69,7 +69,7 @@ except (ModuleNotFoundError, ImportError) as core_error:
 def get_base_path():
     """Get the base path for file operations.
     When running as a PyInstaller --onefile .exe, sys._MEIPASS is the temp folder,
-    but we want the directory where the actual .exe is located to read/write presets.json.
+    but we want the directory where the actual .exe is located to read/write the presets.
     """
     if getattr(sys, 'frozen', False):
         return os.path.dirname(sys.executable)
@@ -653,7 +653,6 @@ class EmojiOptionPicker(tk.Frame):
                 check.place_forget()
 
 # --- Constants ---
-PRESETS_FILE = os.path.join(get_base_path(), "presets.json")
 BOT_SCRIPT = os.path.join(get_base_path(), "mudae_bot.py")
 RESTART_WAIT_SECONDS = 15  # for a bot to close before it is opened again
 
@@ -1339,6 +1338,7 @@ class PresetEditor:
         self.settings_fields = []  # References for real-time search/filter
         self.subframe_controls = {}  # Map of subframe -> control_key
         self.secret_store = SecretStore(get_base_path())
+        self.preset_files = PresetFiles(get_base_path())
         self.bot_processes = {}
         self.restarting = {}  # preset name -> how long to wait for its old process to end
         self.start_turns = {}  # preset name -> when the accounts it started have had their turn
@@ -1785,49 +1785,53 @@ class PresetEditor:
         self._replace_preset_list(visible_names)
 
     def load_presets(self):
-        """Load presets from JSON file."""
-        if os.path.exists(PRESETS_FILE):
-            try:
-                self.presets = load_json(PRESETS_FILE, {})
-                migrated = False
-                for preset_name, data in self.presets.items():
-                    if not data.get("farm_characters") and data.get("farm_character"):
-                        data["farm_characters"] = [data["farm_character"]]
-                        migrated = True
-                    if "farm_forcedivorce_before_roll" not in data:
-                        data["farm_forcedivorce_before_roll"] = (
-                            bool(data.get("farm_character_enabled", False))
-                            and not bool(data.get("farm_forcedivorce_after_claim", False))
-                            and not bool(data.get("farm_forcedivorce_after_other_claim", False))
-                        )
-                        migrated = True
-                    legacy_token = str(data.get("token", "") or "")
-                    if legacy_token:
-                        try:
-                            self.secret_store.set_token(preset_name, legacy_token)
-                            data["token"] = ""
-                            migrated = True
-                        except SecretStoreError:
-                            # Keep the legacy value until secure storage is available.
-                            pass
-                if migrated:
-                    try:
-                        atomic_write_json(PRESETS_FILE, self.presets)
-                    except Exception as exc:
-                        messagebox.showwarning("Token Migration", f"Tokens were secured, but presets.json could not be cleaned:\n{exc}")
-            except json.JSONDecodeError as e:
-                messagebox.showerror("Loading Error", f"Oops! I couldn't read your configurations:\n{e}")
-                self.presets = {}
-            except Exception as e:
-                messagebox.showerror("Loading Error", f"I had trouble loading your saved data:\n{e}")
-                self.presets = {}
-        else:
+        """Load every preset from its own file."""
+        try:
+            self.presets = self.preset_files.load()
+        except Exception as e:
+            messagebox.showerror("Loading Error", f"I had trouble loading your saved data:\n{e}")
             self.presets = {}
+            return
+        if self.preset_files.problems:
+            messagebox.showwarning(
+                "Loading Error",
+                "These presets could not be read and were left as they are:\n\n" + "\n".join(self.preset_files.problems),
+            )
+        try:
+            self.secret_store.split_old_file()
+        except SecretStoreError:
+            pass  # the old file still answers until its tokens can be split
+        migrated = False
+        for preset_name, data in self.presets.items():
+            if not data.get("farm_characters") and data.get("farm_character"):
+                data["farm_characters"] = [data["farm_character"]]
+                migrated = True
+            if "farm_forcedivorce_before_roll" not in data:
+                data["farm_forcedivorce_before_roll"] = (
+                    bool(data.get("farm_character_enabled", False))
+                    and not bool(data.get("farm_forcedivorce_after_claim", False))
+                    and not bool(data.get("farm_forcedivorce_after_other_claim", False))
+                )
+                migrated = True
+            legacy_token = str(data.get("token", "") or "")
+            if legacy_token:
+                try:
+                    self.secret_store.set_token(preset_name, legacy_token)
+                    data["token"] = ""
+                    migrated = True
+                except SecretStoreError:
+                    # Keep the legacy value until secure storage is available.
+                    pass
+        if migrated:
+            try:
+                self.preset_files.save(self.presets)
+            except Exception as exc:
+                messagebox.showwarning("Token Migration", f"Tokens were secured, but the preset files could not be cleaned:\n{exc}")
 
     def save_presets(self):
-        """Save presets to JSON file."""
+        """Save the presets that changed, each in its own file."""
         try:
-            atomic_write_json(PRESETS_FILE, self.presets)
+            self.preset_files.save(self.presets)
             return True
         except Exception as e:
             messagebox.showerror("Save Error", f"Could not save your changes:\n{e}")
@@ -3540,7 +3544,7 @@ class PresetEditor:
         self._bind_focus_highlight(entry)
 
         if key in {"token", "additional_tokens"}:
-            tooltip_msg = "Safety: Your token is kept outside presets.json using Windows DPAPI, the system keyring, or Termux private app storage. Never share it with anyone."
+            tooltip_msg = "Safety: Your token is kept outside the preset file using Windows DPAPI, the system keyring, or Termux private app storage. Never share it with anyone."
             Tooltip(lbl, tooltip_msg)
             Tooltip(entry, tooltip_msg)
 
@@ -5146,10 +5150,13 @@ def run_headless(preset_names, start_index=0):
 
     # Load presets from disk (mudae_bot already ensures it exists on import)
     try:
-        all_presets = load_json(PRESETS_FILE, {})
-    except (json.JSONDecodeError, Exception) as e:
-        print(f"[MudaRemote] Failed to load {PRESETS_FILE}: {e}")
+        preset_files = PresetFiles(get_base_path())
+        all_presets = preset_files.load()
+    except Exception as e:
+        print(f"[MudaRemote] Failed to load the presets: {e}")
         sys.exit(1)
+    for problem in preset_files.problems:
+        print(f"[MudaRemote] Preset skipped, it could not be read: {problem}")
 
     requested_names = []
     resolved_presets = {}
@@ -5208,7 +5215,7 @@ def main():
     parser.add_argument(
         "--all",
         action="store_true",
-        help="Run ALL presets from presets.json in headless mode"
+        help="Run ALL saved presets in headless mode"
     )
     parser.add_argument(
         "--stagger-index",
@@ -5222,15 +5229,13 @@ def main():
     if args.all:
         # Load all preset names and run them all
         try:
-            with open(PRESETS_FILE, "r", encoding="utf-8") as f:
-                all_presets = json.load(f)
-            preset_names = list(all_presets.keys())
+            preset_names = list(PresetFiles(get_base_path()).load())
         except Exception as e:
             print(f"[MudaRemote] Failed to load presets: {e}")
             sys.exit(1)
 
         if not preset_names:
-            print("[MudaRemote] No presets found in presets.json.")
+            print("[MudaRemote] No presets found.")
             sys.exit(1)
 
         print(f"[MudaRemote] Running ALL {len(preset_names)} preset(s): {', '.join(preset_names)}")

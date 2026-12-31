@@ -8,6 +8,7 @@ import re
 from ctypes import wintypes
 
 from .config import atomic_write_json, load_json
+from .preset_files import secret_files
 
 
 class SecretStoreError(RuntimeError):
@@ -19,7 +20,7 @@ class SecretStore:
     TERMUX_STORE_PARTS = (".local", "share", "mudaremote", "secrets.json")
 
     def __init__(self, base_path):
-        self.path = os.path.join(base_path, ".mudae-secrets.json")
+        self.files = secret_files(base_path)  # Windows: one encrypted file per preset
         termux_home = os.environ.get("HOME") or os.path.expanduser("~")
         self.termux_path = os.path.join(termux_home, *self.TERMUX_STORE_PARTS)
 
@@ -107,8 +108,7 @@ class SecretStore:
             values = self._load_termux_values()
             return str(values.get(preset_name, "") or "")
         if os.name == "nt":
-            values = self._load_dpapi_values()
-            encoded = values.get(preset_name)
+            encoded = self._read_dpapi_value(preset_name)
             return self._dpapi_unprotect(encoded) if encoded else ""
         try:
             import keyring
@@ -154,26 +154,39 @@ class SecretStore:
             ) from exc
 
     def _set_dpapi_secret(self, preset_name, token):
-        values = self._load_dpapi_values()
-        if token:
-            values[preset_name] = self._dpapi_protect(token)
-        else:
-            values.pop(preset_name, None)
+        self.split_old_file()
         try:
-            atomic_write_json(self.path, values)
+            if token:
+                self.files.write(preset_name, {"token": self._dpapi_protect(token)})
+            else:
+                self.files.remove(preset_name)
         except OSError as exc:
-            raise SecretStoreError(
-                "The token store could not be written to {}. MudaRemote needs a folder you can write to.".format(self.path)
-            ) from exc
+            raise self._not_writable() from exc
 
-    def _load_dpapi_values(self):
+    def split_old_file(self):
+        """Give every preset of an older .mudae-secrets.json its own file. Only Windows has that file."""
+        if os.name != "nt" or self._is_termux():
+            return
         try:
-            values = load_json(self.path, {})
-            if not isinstance(values, dict):
-                raise ValueError("secret store root is not an object")
-            return values
+            self.files.import_legacy()
+        except OSError as exc:
+            raise self._not_writable() from exc
         except Exception as exc:
-            raise SecretStoreError("The encrypted token store is unreadable; restore or remove {}.".format(self.path)) from exc
+            raise self._not_readable() from exc
+
+    def _read_dpapi_value(self, preset_name):
+        try:
+            return (self.files.read(preset_name) or {}).get("token") or ""
+        except Exception as exc:
+            raise self._not_readable() from exc
+
+    def _not_writable(self):
+        return SecretStoreError(
+            "The token could not be written to {}. MudaRemote needs a folder you can write to.".format(self.files.folder)
+        )
+
+    def _not_readable(self):
+        return SecretStoreError("The saved token is unreadable; check {}.".format(self.files.folder))
 
     @staticmethod
     def _blob(data):

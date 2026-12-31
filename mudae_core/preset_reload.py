@@ -4,7 +4,7 @@ import asyncio
 import copy
 import math
 
-from .config import read_json_file, validate_preset
+from .config import validate_preset
 
 
 # These settings establish account, channel, scheduler or loot lifecycles.
@@ -80,7 +80,7 @@ def validate_live_preset(data):
 class LivePresetReload:
     """Owned by one client event loop; invalid saves never replace live state."""
 
-    def __init__(self, client, initial, apply, log, *, path=None, name=None, observer=None):
+    def __init__(self, client, initial, apply, log, *, read=None, name=None, observer=None):
         self.client = client
         self.initial = normalize_preset(initial)
         self.seen = self.initial
@@ -88,7 +88,7 @@ class LivePresetReload:
         self.pending_request_id = None  # Track request ID for pending preset
         self.apply = apply
         self.log = log
-        self.path = path
+        self.read = read  # returns the saved preset, or None when there is none
         self.name = name
         self.read_failed = False
         self.observer = observer  # Optional callback for outcome reporting
@@ -121,12 +121,6 @@ class LivePresetReload:
             self.desired_preset = candidate
             self._deferred_reported = False
 
-    def _read(self):
-        presets = read_json_file(self.path)
-        if not isinstance(presets, dict):
-            raise ValueError("Preset file must contain an object.")
-        return presets.get(self.name)
-
     def busy(self):
         # Let current transactions complete with the settings they started with.
         if not getattr(self.client, "_live_preset_ready", False):
@@ -146,9 +140,9 @@ class LivePresetReload:
         return False
 
     async def poll_once(self):
-        if self.path:
+        if self.read:
             try:
-                data = await asyncio.get_running_loop().run_in_executor(None, self._read)
+                data = await asyncio.get_running_loop().run_in_executor(None, self.read)
                 if data is not None:
                     self.offer(data)  # File-based updates have no request_id
                 self.read_failed = False

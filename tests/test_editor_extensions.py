@@ -38,7 +38,6 @@ class EditorExtensionTests(unittest.TestCase):
         self.directory = tempfile.TemporaryDirectory()
         self.addCleanup(self.directory.cleanup)
         patches = [
-            mock.patch.object(mudae_preset_editor, "PRESETS_FILE", os.path.join(self.directory.name, "presets.json")),
             mock.patch.object(mudae_preset_editor, "get_base_path", return_value=self.directory.name),
         ]
         for patch in patches:
