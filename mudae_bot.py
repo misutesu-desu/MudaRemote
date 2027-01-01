@@ -282,7 +282,7 @@ try:
         is_newer_version, looks_like_tu_status_snapshot,
         mark_status_dirty, pause_interruptible_sleep, prepare_active_presets, record_tu_failure,
         record_tu_success, reconcile_private_claim_deadline, reconcile_roll_reset_deadline, roll_reset_wait_minutes, rolls_usage_is_active, set_client_paused, status_dirty_fields, parse_claim_denied_cooldown, parse_saved_rolls_left, saved_rolls_refusal,
-        status_message_addresses_identity, status_refresh_reasons, tu_cache_seconds_remaining, tu_retry_wait, has_perk_eight_discount,
+        status_message_addresses_identity, status_refresh_reasons, tu_retry_wait, has_perk_eight_discount,
         find_refreshed_component_button, get_kakera_emoji_targets, get_regular_kakera_filter_reason, has_op_perk_five_marker,
         has_purple_kakera_button, is_character_sphere_emoji, kakera_embed_text, kakera_interaction_key, list_includes_purple,
         KakeraInteractionLedger, KakeraPowerLedger, NormalRollActionOwner, NormalRollCycleState, get_normal_roll_cycle_state, reconcile_authoritative_current_roll_count as reconcile_authoritative_roll_count_state_only, add_roll_cycle_uncertainty, add_provisional_roll_cycle_uncertainty, remove_roll_cycle_uncertainty, mark_roll_cycle_count_uncertain, roll_cycle_needs_authoritative_reconcile, roll_cycle_uncertainty_requires_status, normal_roll_schedule_count, can_clear_roll_status_after_exact_batch, claim_roll_count_reconciliation, release_roll_count_reconciliation, record_definite_normal_roll_consumption, record_ambiguous_normal_roll_consumption, rearm_existing_normal_roll_action, resolve_pending_boundary_roll_uncertainty, resolve_pending_boundary_roll_and_rearm, successor_roll_cycle_id, roll_cycle_matches_anchor_lineage, PendingMkRollOperation, RollActionTiming, RollCommandCorrelation, interaction_command_name, mudae_command_ack_matches, mudae_command_rejection_matches, next_daily_rolls_wake_deadline, normalized_mudae_command_matches, normalize_character_sphere_emoji, parse_kakera_result, queued_kakera_sort_key, roll_replenishment_cycle_key,
@@ -291,7 +291,7 @@ try:
         parse_sphere_game_status, SphereButtonBudget, SphereRuntime, WebhookDispatcher,
         SPHERE_GAME_KINDS, any_sphere_game_enabled, sphere_game_ready_uses,
         character_series_line, name_or_series_is_configured_wish, series_line_has_emoji,
-        PendingStatusRequest, coalesce_status_request, is_tu_still_required,
+        PendingStatusRequest, coalesce_status_request, is_tu_still_required, status_snapshot_seconds_remaining,
     )
     from mudae_core.bot_config import configure_client, apply_live_config
     from mudae_core.preset_reload import LivePresetReload, clean_preset, validate_live_preset
@@ -322,7 +322,7 @@ except (ModuleNotFoundError, ImportError) as core_error:
         is_newer_version, looks_like_tu_status_snapshot,
         mark_status_dirty, pause_interruptible_sleep, prepare_active_presets, record_tu_failure,
         record_tu_success, reconcile_private_claim_deadline, reconcile_roll_reset_deadline, roll_reset_wait_minutes, rolls_usage_is_active, set_client_paused, status_dirty_fields, parse_claim_denied_cooldown, parse_saved_rolls_left, saved_rolls_refusal,
-        status_message_addresses_identity, status_refresh_reasons, tu_cache_seconds_remaining, tu_retry_wait, has_perk_eight_discount,
+        status_message_addresses_identity, status_refresh_reasons, tu_retry_wait, has_perk_eight_discount,
         find_refreshed_component_button, get_kakera_emoji_targets, get_regular_kakera_filter_reason, has_op_perk_five_marker,
         has_purple_kakera_button, is_character_sphere_emoji, kakera_embed_text, kakera_interaction_key, list_includes_purple,
         KakeraInteractionLedger, KakeraPowerLedger, NormalRollActionOwner, NormalRollCycleState, get_normal_roll_cycle_state, reconcile_authoritative_current_roll_count as reconcile_authoritative_roll_count_state_only, add_roll_cycle_uncertainty, add_provisional_roll_cycle_uncertainty, remove_roll_cycle_uncertainty, mark_roll_cycle_count_uncertain, roll_cycle_needs_authoritative_reconcile, roll_cycle_uncertainty_requires_status, normal_roll_schedule_count, can_clear_roll_status_after_exact_batch, claim_roll_count_reconciliation, release_roll_count_reconciliation, record_definite_normal_roll_consumption, record_ambiguous_normal_roll_consumption, rearm_existing_normal_roll_action, resolve_pending_boundary_roll_uncertainty, resolve_pending_boundary_roll_and_rearm, successor_roll_cycle_id, roll_cycle_matches_anchor_lineage, PendingMkRollOperation, RollActionTiming, RollCommandCorrelation, interaction_command_name, mudae_command_ack_matches, mudae_command_rejection_matches, next_daily_rolls_wake_deadline, normalized_mudae_command_matches, normalize_character_sphere_emoji, parse_kakera_result, queued_kakera_sort_key, roll_replenishment_cycle_key,
@@ -331,7 +331,7 @@ except (ModuleNotFoundError, ImportError) as core_error:
         parse_sphere_game_status, SphereButtonBudget, SphereRuntime, WebhookDispatcher,
         SPHERE_GAME_KINDS, any_sphere_game_enabled, sphere_game_ready_uses,
         character_series_line, name_or_series_is_configured_wish, series_line_has_emoji,
-        PendingStatusRequest, coalesce_status_request, is_tu_still_required,
+        PendingStatusRequest, coalesce_status_request, is_tu_still_required, status_snapshot_seconds_remaining,
     )
     from mudae_core.bot_config import configure_client, apply_live_config
     from mudae_core.preset_reload import LivePresetReload, clean_preset, validate_live_preset
@@ -4472,6 +4472,8 @@ def run_bot(preset_name, preset_data, log_function=print_log):
             client.roll_speed, client.use_slash_rolls,
         )
 
+    client._panic_lead_minutes = panic_lead_minutes
+
     def lurker_panic_window_open(now_utc):
         """Whether a status check now belongs to the Lurker panic dump."""
         reset_at = getattr(client, "next_claim_reset_at_utc", None)
@@ -5377,10 +5379,7 @@ def run_bot(preset_name, preset_data, log_function=print_log):
             can_bypass = False
             cache_seconds_remaining = 0.0
             if client.last_tu_snapshot_complete and client.last_tu_query_utc is not None and not status_dirty_fields(client) and not client.scheduled_roll_due:
-                cache_seconds_remaining = tu_cache_seconds_remaining(
-                    client.last_tu_query_utc,
-                    now_utc,
-                )
+                cache_seconds_remaining = status_snapshot_seconds_remaining(client, now_utc)
                 is_before_claim = client.next_claim_reset_at_utc is None or now_utc < client.next_claim_reset_at_utc
                 is_before_roll = client.roll_reset_at_utc is None or now_utc < client.roll_reset_at_utc
                 # Predicted boundaries must not extend an exhausted snapshot forever.
@@ -5427,12 +5426,7 @@ def run_bot(preset_name, preset_data, log_function=print_log):
                 roll_reset_m = max(0.0, (client.roll_reset_at_utc - now_utc).total_seconds() / 60.0) if client.roll_reset_at_utc else 0.0
                 wait_time = claim_reset_m if not client.claim_right_available else 0
                 if client.rolling_enabled and proceed_to_rolls:
-                    choices = [(
-                        max(0.05, cache_seconds_remaining / 60.0),
-                        "cached status refresh",
-                        True,
-                        None,
-                    )]
+                    choices = []
                     is_timing_wait_bypass = bool(
                         client.time_rolls_to_claim_reset
                         and not client.claim_right_available
@@ -5443,6 +5437,10 @@ def run_bot(preset_name, preset_data, log_function=print_log):
                     else:
                         if wait_time > 0: choices.append((float(wait_time), "claim cooldown", True, {"claim"}))
                         if roll_reset_m > 0: choices.append((float(roll_reset_m), "rolls replenishment", True, {"rolls"}))
+                    # A snapshot that lasts until the roll reset needs no wake of its own.
+                    cache_m = max(0.05, cache_seconds_remaining / 60.0)
+                    if is_timing_wait_bypass or roll_reset_m <= 0 or cache_m < roll_reset_m - 0.01:
+                        choices.append((cache_m, "cached status refresh", True, None))
                     if choices:
                         choices.sort(key=lambda x: x[0])
                         selected_wait_minutes, selected_reason, hard_deadline, boundary_fields = choices[0]

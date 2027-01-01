@@ -507,7 +507,7 @@ class PrivateRollSyncDelayTests(unittest.IsolatedAsyncioTestCase):
             {"_pre_roll_status_required": True},
             {"last_tu_snapshot_complete": False},
             {"rolls_left": 1},
-            {"roll_reset_at_utc": now + datetime.timedelta(minutes=4)},
+            {"roll_reset_at_utc": now + datetime.timedelta(minutes=35)},
             {"auto_oh_enabled": True, "sphere_game_counts": {"oh": 1}},
             {"auto_oc_enabled": True, "sphere_game_refill_at_utc": now - datetime.timedelta(seconds=1)},
         ):
