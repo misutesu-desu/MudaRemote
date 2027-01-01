@@ -3703,6 +3703,7 @@ def run_bot(preset_name, preset_data, log_function=print_log):
 
         client._has_initialized = True
         if stats.path:
+            stats.send("name", client.user.id, str(client.user.name))
             client._player_monitor = asyncio.create_task(publish_remaining())
         client.is_processing_cycle = False
         client._immediate_check_event = asyncio.Event()

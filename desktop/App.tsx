@@ -24,9 +24,57 @@ function Service({panel,disabled,invoke}:{panel:Panel,disabled:boolean,invoke:(p
    <button type="button" key={command} className={panel.danger?.includes(command)?'danger':i?'':'primary'} disabled={disabled} onClick={()=>send(command)}>{label}</button>)}</div>
  </form>
 }
+type Saved={key:string;name:string}
+// The page only holds a saved token while its owner is looking at it.
+function Token({saved,first,title,run,ask,disabled}:{saved:Saved;first:boolean;title:string;run:(p:Values)=>Promise<boolean>;ask:(a:string,p:Values)=>Promise<any>;disabled:boolean}){
+ const [text,type]=useState<string>(),[shown,show]=useState(false),[token,keep]=useState('')
+ const value=text??(shown?token:''), changed=!!text?.trim()&&text.trim()!==token
+ async function toggle(){
+  if(shown){show(false);keep('');if(!changed)type(undefined);return}
+  if(!changed){const data=await ask('reveal',{key:saved.key});if(!data)return;keep(data.token);type(undefined)}
+  show(true)
+ }
+ return <li>
+  <span><b>{saved.name||title}</b><small>{first?'Main account':'Additional account'}{!saved.name&&' · name shows after its first start'}</small></span>
+  <input type={shown?'text':'password'} autoComplete="new-password" spellCheck={false} aria-label={'Token of '+(saved.name||title)} placeholder="••••••••••••••••••••••••" value={value} onChange={e=>type(e.target.value)}/>
+  {changed&&<button className="primary" disabled={disabled} onClick={()=>run({key:saved.key,value:text})}>Save</button>}
+  <button onClick={toggle} aria-label={(shown?'Hide':'Show')+' token of '+(saved.name||title)}>{shown?'Hide':'Show'}</button>
+  <button className="danger" disabled={disabled} aria-label={'Remove '+(saved.name||title)} onClick={()=>confirm('Remove '+(saved.name||title)+' from this preset? You need its token to add it again.')&&run({key:saved.key,value:''})}>Remove</button>
+ </li>
+}
+function Tokens({profile,run,disabled,warn}:{profile:Profile;run:(a:string,p:Values)=>Promise<boolean>;disabled:boolean;warn:(text:string)=>void}){
+ const [list,set]=useState<Saved[]>(),[text,type]=useState(''),[revision,bump]=useState(0)
+ async function ask(action:string,payload:Values={}){
+  try{
+   const {data,error}=await window.pywebview.api.request(action,{name:profile.name,...payload})
+   if(error)throw Error(error)
+   return data as any
+  }catch(e){warn(String(e))}
+ }
+ // A bot tells its account name once it is online, so look again when that changes.
+ const online=Object.keys(profile.stats.live).length
+ useEffect(()=>{
+  let gone=false
+  ask('accounts').then(data=>{if(data&&!gone)set(data.accounts)})
+  return ()=>{gone=true}
+ },[revision,online])
+ async function save(payload:Values){
+  const done=await run('credentials',{field:'token',...payload})
+  if(done)bump(n=>n+1)
+  return done
+ }
+ if(!list)return <p>Loading accounts…</p>
+ return <div className="tokens">
+  {!!list.length&&<ul>{list.map((saved,i)=><Token key={saved.key} saved={saved} first={!i} title={'Account '+(i+1)} run={save} ask={ask} disabled={disabled}/>)}</ul>}
+  <form onSubmit={async e=>{e.preventDefault();if(text.trim()&&await save({value:text}))type('')}}>
+   <input type="password" autoComplete="new-password" aria-label="New token" placeholder={list.length?'Token of another account':'Discord token'} value={text} onChange={e=>type(e.target.value)}/>
+   <button disabled={disabled||!text.trim()}>Add account</button>
+  </form>
+ </div>
+}
 function Secret({field,run,disabled,webhook}:{field:string;run:(a:string,p:Values)=>Promise<boolean>;disabled:boolean;webhook:boolean}){
  const [value,set]=useState('')
- const label=field==='token'?'Primary token':field==='webhook_url'?'Webhook'+(webhook?' · saved':''):'Additional tokens (comma separated)'
+ const label='Webhook'+(webhook?' · saved':'')
  async function save(next:string){
    if(await run('credentials',{field,value:next}))set('')
  }
@@ -241,17 +289,22 @@ function App(){
    edit({});preview('');return true
  }
  const items:string[]=Array.isArray(get(list))?get(list):[]
- const usable=(key:string)=>!needs[key]||!!get(needs[key])
+ // All tokens of a preset are edited in one place, under the first of their two settings.
+ const single=(key:string)=>key!=='tokens'
+ const usable=(key:string)=>single(key)&&(!needs[key]||!!get(needs[key]))
  const name=(key:string)=>splitLabel(fields[key].label)[0]
  const open=menu.find(c=>c.title===section)||menu[0]
  // While searching, every category is looked through and hidden settings show up too.
  const sections=query.trim()?categories.map(c=>({...c,groups:c.groups.map(g=>({...g,title:c.title+' · '+g.title,
-   keys:g.keys.filter(k=>match(k+' '+fields[k].label+' '+note(fields[k])+' '+c.title+' '+g.title))})).filter(g=>g.keys.length)})).flatMap(c=>c.groups)
+   keys:g.keys.filter(k=>single(k)&&match((k==='token'?'additional tokens accounts ':'')+k+' '+fields[k].label+' '+note(fields[k])+' '+c.title+' '+g.title))})).filter(g=>g.keys.length)})).flatMap(c=>c.groups)
   :open.groups.map(g=>({...g,keys:g.keys.filter(usable)}))
  const pending=(c:Category)=>c.groups.flatMap(g=>g.keys).filter(k=>k in draft).length
  const openSection=(title:string)=>{filter(title);search('');preview('');document.querySelector('main')?.scrollTo(0,0)}
  function setting(key:string){
   const override=data!.optional.includes(key), own=!override||values[key]!=null||invalidKeys.includes(key)
+  if(key==='token')return <div className="row field tall" key={current!.name+':'+key}>
+   <div className="about"><b>Discord accounts</b><small>Every account here runs with the settings of this preset.</small></div>
+   <Tokens profile={current!} disabled={busy||dirty} run={run} warn={warn}/></div>
   const f=fields[key], [label,extra]=splitLabel(f.label.replace(/unchecked (inherits|follows)/,'until you choose your own, it $1')), text=[extra,key==='kakera_emojis'&&!own?'Every color counts until you choose your own.':note(f)].filter(Boolean).join('. ').replace(/([.!?])\. /g,'$1 ')
   const list=listPages.includes(key), secret=data!.private.includes(key)
   const names=f.type==='json'&&Array.isArray(get(key))&&get(key).every((v:any)=>typeof v==='string')
@@ -329,7 +382,8 @@ function App(){
    <button className="link" disabled={busy} onClick={()=>request('pro',{command:'hide'})}>Hide</button></section>}
   {page==='Accounts'&&<section className="p-5">
     <h2>{current.name}</h2>
-    {['token','tokens','webhook_url'].map(k=><Secret key={current.name+k} field={k} run={run} disabled={busy||dirty} webhook={current.webhook}/>)}
+    <Tokens key={current.name} profile={current} run={run} disabled={busy||dirty} warn={warn}/>
+    <Secret key={current.name+'webhook'} field="webhook_url" run={run} disabled={busy||dirty} webhook={current.webhook}/>
     <div className="flex flex-wrap gap-2 mt-4">
     <button disabled={busy||dirty} onClick={()=>startCreate('duplicate')}>Duplicate</button>
     <button disabled={busy||dirty} onClick={()=>run('export')}>Copy without secrets</button>

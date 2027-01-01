@@ -1,3 +1,4 @@
+import base64
 import json
 import os
 import time
@@ -7,7 +8,7 @@ from pathlib import Path
 from unittest.mock import Mock, patch
 
 from android.generate_schema import main as generate_schema
-from mudae_core.player_ui import BUNDLE, PRO_PAGE, Dashboard, PRIVATE, crystal_icons
+from mudae_core.player_ui import BUNDLE, PRO_PAGE, Dashboard, PRIVATE, crystal_icons, token_key
 from mudae_core import player_stats, player_ui
 from mudae_core.running_bots import RunningBot
 from mudae_preset_editor import build_recommended_preset
@@ -26,14 +27,65 @@ class PlayerDashboardTests(unittest.TestCase):
         self.dashboard = Dashboard(self.editor)
         self.addCleanup(self.dashboard.db.close)
 
-    def test_private_replacements_never_return_saved_values(self):
-        self.editor.secret_store.get_tokens.return_value = ["old", "second"]
-        for field, value, expected in (("token", "replacement", ["replacement", "second"]),
-                                       ("tokens", "third,fourth", ["old", "third", "fourth"]),
-                                       ("tokens", "", ["old"])):
-            state = self.dashboard.request("credentials", dict(name="Main", field=field, value=value))
-            self.editor.secret_store.set_tokens.assert_called_with("Main", expected)
-            self.assertFalse(PRIVATE.intersection(state["profiles"][0]["values"]))
+    def set_token(self, value, key=None):
+        return self.dashboard.request("credentials", dict(name="Main", field="token", key=key, value=value))
+
+    def test_one_token_changes_without_touching_the_others(self):
+        self.editor.secret_store.get_tokens.return_value = ["first", "second", "third"]
+        for key, value, expected in ((token_key("second"), "new", ["first", "new", "third"]),
+                                     (token_key("second"), "", ["first", "third"]),
+                                     (token_key("first"), "new", ["new", "second", "third"]),
+                                     (token_key("third"), " third ", ["first", "second", "third"]),
+                                     (None, "fourth, fifth", ["first", "second", "third", "fourth", "fifth"])):
+            with self.subTest(key=key, value=value):
+                state = json.dumps(self.set_token(value, key))
+                self.editor.secret_store.set_tokens.assert_called_with("Main", expected)
+                for token in expected:
+                    self.assertNotIn(token, json.loads(state)["profiles"][0]["values"].values())
+
+    def test_a_token_edit_that_would_lose_an_account_is_refused(self):
+        self.editor.secret_store.get_tokens.return_value = ["first", "second"]
+        for key, value, message in ((token_key("gone"), "", "changed"), (token_key("first"), "", "additional"),
+                                    (token_key("first"), "second", "already"), (None, "first", "already"),
+                                    (None, "x,x", "already"), (None, " ", "Paste"),
+                                    (token_key("first"), "a,b", "one token")):
+            with self.subTest(key=key, value=value), self.assertRaisesRegex(ValueError, message):
+                self.set_token(value, key)
+        self.editor.secret_store.set_tokens.assert_not_called()
+
+    def test_the_last_token_can_be_removed(self):
+        self.editor.secret_store.get_tokens.return_value = ["only"]
+        self.set_token("", token_key("only"))
+        self.editor.secret_store.set_tokens.assert_called_once_with("Main", [])
+
+    def test_a_failed_save_puts_the_old_tokens_back(self):
+        self.editor.secret_store.get_tokens.return_value = ["first", "second"]
+        self.editor.save_presets.return_value = False
+        with self.assertRaises(ValueError):
+            self.set_token("", token_key("second"))
+        self.editor.secret_store.set_tokens.assert_called_with("Main", ["first", "second"])
+        self.assertIs(self.editor.presets["Main"], self.original)
+
+    def test_accounts_show_names_and_only_reveal_hands_out_a_token(self):
+        known = base64.b64encode(b"123456789012345678").decode().rstrip("=") + ".abc.def"
+        self.editor.secret_store.get_tokens.return_value = [known, "odd-token"]
+        player_stats.write(self.dashboard.db, "Main", "Main", "name", 123456789012345678, "hyni", time.time())
+        accounts = self.dashboard.request("accounts", {"name": "Main"})
+        self.assertEqual([a["name"] for a in accounts["accounts"]], ["hyni", ""])
+        for shown in (accounts, self.dashboard.request("state", {}), self.dashboard.request("init", {})):
+            self.assertNotIn(known, json.dumps(shown))
+            self.assertNotIn("odd-token", json.dumps(shown))
+        key = accounts["accounts"][1]["key"]
+        self.assertEqual(self.dashboard.request("reveal", {"name": "Main", "key": key}), {"token": "odd-token"})
+        with self.assertRaisesRegex(ValueError, "changed"):
+            self.dashboard.request("reveal", {"name": "Main", "key": "missing"})
+
+    def test_account_id_is_read_only_from_a_real_token_start(self):
+        self.assertEqual(player_stats.account_id("MTIzNDU2Nzg5MDEyMzQ1Njc4.x.y"), "123456789012345678")
+        for token in ("", None, "abc", "private-value", "bm90LWFuLWlk.x.y", "\u0131\u0131\u0131\u0131.x"):
+            self.assertEqual(player_stats.account_id(token), "")
+
+    def test_a_saved_webhook_is_never_returned(self):
         self.editor.presets["Main"]["webhook_url"] = "hidden-webhook"
         self.assertNotIn("hidden-webhook", json.dumps(self.dashboard.request("state", {})))
         self.dashboard.request("credentials", dict(name="Main", field="webhook_url", value=""))

@@ -26,6 +26,7 @@ def connect(path):
         CREATE TABLE IF NOT EXISTS placed(profile TEXT PRIMARY KEY, folder TEXT);
         CREATE TABLE IF NOT EXISTS archived(profile TEXT PRIMARY KEY);
         CREATE TABLE IF NOT EXISTS edited(profile TEXT PRIMARY KEY, seen REAL);
+        CREATE TABLE IF NOT EXISTS names(id TEXT PRIMARY KEY, name TEXT);
         CREATE TABLE IF NOT EXISTS view(name TEXT PRIMARY KEY, value TEXT);
         CREATE INDEX IF NOT EXISTS timeline ON events(profile,seen);
     """)
@@ -35,6 +36,16 @@ def connect(path):
 def log_stem(profile):
     """The start of a preset's log file names, as BotLogger in mudae_bot.py writes them."""
     return re.sub(r'[<>:"/\\|?*\x00-\x1f]', "_", str(profile or "")).strip().rstrip(". ")[:80]
+
+
+def account_id(token):
+    """The Discord user ID a token starts with, or "" when it does not start with one."""
+    part = str(token or "").split(".", 1)[0]
+    try:
+        text = base64.b64decode(part + "=" * (-len(part) % 4), validate=True).decode("ascii")
+    except ValueError:
+        return ""
+    return text if re.fullmatch(r"\d{15,20}", text, re.ASCII) else ""
 
 
 def last_used(directory):
@@ -84,6 +95,8 @@ def summary(db, profile, pid):
 def write(db, profile, account, kind, key, value, seen):
     if kind == "picture":
         picture(db, profile, key, value, False)
+    elif kind == "name":
+        db.execute("INSERT OR REPLACE INTO names VALUES(?,?)", (str(key), str(value)))
     elif kind == "remaining":
         db.execute("INSERT OR REPLACE INTO rolls VALUES(?,?,?,?,?)", (profile, account, os.getpid(), value, seen))
     else:

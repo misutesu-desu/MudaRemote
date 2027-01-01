@@ -97,3 +97,7 @@ footer button{white-space:nowrap}@media(max-width:980px){.restart svg{display:no
 .sort{position:relative;display:flex;align-items:center;gap:8px;font-size:13px;color:var(--faint)}.sort>button{color:#eff1fb}.sort>button span{color:var(--lilac)}
 .sort-menu{position:absolute;z-index:3;top:calc(100% + 6px);right:0;min-width:190px;padding:6px;background:#1b2030;border:1px solid #33394c;border-radius:12px;box-shadow:0 8px 28px #0008}.sort-menu hr{margin:6px 0;border:0;border-top:1px solid #33394c}
 .sort-menu button{width:100%;justify-content:flex-start;gap:12px;padding:8px 12px;font-weight:500;color:#eff1fb;background:transparent}.sort-menu button:hover{background:#30364b}.sort-menu button::before{content:'';width:6px;height:6px;border-radius:50%}.sort-menu [aria-checked=true]::before{background:var(--lilac)}
+.tokens{display:grid;gap:10px;margin:14px 0}.tokens ul{display:grid;gap:8px}
+.tokens li,.tokens form{display:flex;flex-wrap:wrap;align-items:center;gap:8px}.tokens li>span{width:190px;min-width:0;overflow-wrap:anywhere}
+.tokens input{flex:1;width:auto;min-width:200px;border-color:#6b7490}
+@media(max-width:980px){.tokens li>span{width:100%}.tokens li+li{margin-top:8px}}

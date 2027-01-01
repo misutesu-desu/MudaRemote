@@ -1,6 +1,7 @@
 """Local dashboard. Tk owns preset storage, processes, and native dialogs."""
 
 import base64
+import hashlib
 import json
 import copy
 import multiprocessing
@@ -21,6 +22,11 @@ OPTIONAL = {"claim_emojis", "kakera_emojis", "chaos_emojis", "sphere_perk_emojis
             "mk_kakera_emojis", "op5_kakera_emojis"}
 PRO_PAGE = "https://mudaremote.misutesu.com/pro.html"
 UNSAFE_IN_NAME = '<>:"/\\|?*%&^\r\n'
+
+
+def token_key(token):
+    """Names a saved token in requests, so the page can point at one without holding it."""
+    return hashlib.sha256(token.encode("utf-8")).hexdigest()[:16]
 
 
 def crystal_icons(*folders):
@@ -70,6 +76,45 @@ class Dashboard:
     def _tokens(self, name):
         source = self.editor.presets[name]
         return self.editor.secret_store.get_tokens(name, source.get("tokens") or source.get("token", ""))
+
+    def _accounts(self, name):
+        """The saved accounts in order, without their tokens."""
+        names = dict(self.db.execute("SELECT id,name FROM names"))
+        return [dict(key=token_key(token), name=names.get(player_stats.account_id(token), ""))
+                for token in self._tokens(name)]
+
+    def _set_token(self, name, key, value):
+        """Replace or remove the token ``key`` points at; without a key, add the given ones."""
+        tokens = self._tokens(name)
+        new = [part.strip() for part in value.replace(",", "\n").splitlines() if part.strip()]
+        if key:
+            index = next((i for i, token in enumerate(tokens) if token_key(token) == key), None)
+            if index is None:
+                raise ValueError("The saved tokens changed. Open the preset again.")
+            if len(new) > 1:
+                raise ValueError("Paste one token here. Add the others below.")
+            if not new and not index and len(tokens) > 1:
+                raise ValueError("Remove the additional accounts before the main one.")
+            others = tokens[:index] + tokens[index + 1:]
+            updated = tokens[:index] + new + tokens[index + 1:]
+        else:
+            if not new:
+                raise ValueError("Paste a token first.")
+            others, updated = tokens, tokens + new
+        if set(new) & set(others) or len(set(new)) < len(new):
+            raise ValueError("This preset already has that token.")
+        self._store_tokens(name, tokens, updated)
+
+    def _store_tokens(self, name, previous, tokens):
+        editor = self.editor
+        old = editor.presets[name]
+        editor.secret_store.set_tokens(name, tokens)
+        editor.presets[name] = {k: v for k, v in old.items() if k not in ("tokens", "additional_tokens")}
+        editor.presets[name]["token"] = ""
+        if not editor.save_presets():
+            editor.presets[name] = old
+            editor.secret_store.set_tokens(name, previous)
+            raise ValueError("Could not update account.")
 
     def _edited(self, *names):
         """Remember when settings were changed in this window."""
@@ -389,6 +434,13 @@ class Dashboard:
             with self.db:
                 player_stats.picture(self.db, name, payload["character"], payload["src"], True)
             return self._state()
+        if action == "accounts":
+            return {"accounts": self._accounts(name)}
+        if action == "reveal":
+            for token in self._tokens(name):
+                if token_key(token) == payload["key"]:
+                    return {"token": token}
+            raise ValueError("The saved tokens changed. Open the preset again.")
         if action == "credentials":
             old = editor.presets[name]
             field = payload["field"]
@@ -401,23 +453,8 @@ class Dashboard:
                 if not editor.save_presets():
                     editor.presets[name] = old
                     raise ValueError("Could not save the webhook.")
-            elif field in ("token", "tokens", "additional_tokens"):
-                previous = self._tokens(name)
-                if field == "token":
-                    if not value and len(previous) > 1:
-                        raise ValueError("Clear additional accounts before removing the primary account.")
-                    tokens = [value] + previous[1:] if value else []
-                else:
-                    if value and not previous:
-                        raise ValueError("Set the primary account first.")
-                    tokens = previous[:1] + [s.strip() for s in value.replace(",", "\n").splitlines() if s.strip()]
-                editor.secret_store.set_tokens(name, tokens)
-                editor.presets[name] = {k: v for k, v in old.items() if k not in ("tokens", "additional_tokens")}
-                editor.presets[name]["token"] = ""
-                if not editor.save_presets():
-                    editor.presets[name] = old
-                    editor.secret_store.set_tokens(name, previous)
-                    raise ValueError("Could not update account.")
+            elif field == "token":
+                self._set_token(name, payload.get("key"), value)
             else:
                 raise ValueError("Unknown field.")
             self._edited(name)
