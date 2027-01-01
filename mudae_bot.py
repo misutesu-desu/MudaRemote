@@ -282,7 +282,7 @@ try:
         is_newer_version, looks_like_tu_status_snapshot,
         mark_status_dirty, pause_interruptible_sleep, prepare_active_presets, record_tu_failure,
         record_tu_success, reconcile_private_claim_deadline, reconcile_roll_reset_deadline, roll_reset_wait_minutes, rolls_usage_is_active, set_client_paused, status_dirty_fields, parse_claim_denied_cooldown, parse_saved_rolls_left, saved_rolls_refusal,
-        status_message_addresses_identity, status_refresh_reasons, tu_retry_wait, has_perk_eight_discount,
+        status_message_addresses_identity, status_refresh_reasons, tu_retry_wait, has_perk_eight_discount, has_perk_eight_marker,
         find_refreshed_component_button, get_kakera_emoji_targets, get_regular_kakera_filter_reason, has_op_perk_five_marker,
         has_purple_kakera_button, is_character_sphere_emoji, kakera_embed_text, kakera_interaction_key, list_includes_purple,
         KakeraInteractionLedger, KakeraPowerLedger, NormalRollActionOwner, NormalRollCycleState, get_normal_roll_cycle_state, reconcile_authoritative_current_roll_count as reconcile_authoritative_roll_count_state_only, add_roll_cycle_uncertainty, add_provisional_roll_cycle_uncertainty, remove_roll_cycle_uncertainty, mark_roll_cycle_count_uncertain, roll_cycle_needs_authoritative_reconcile, roll_cycle_uncertainty_requires_status, normal_roll_schedule_count, can_clear_roll_status_after_exact_batch, claim_roll_count_reconciliation, release_roll_count_reconciliation, record_definite_normal_roll_consumption, record_ambiguous_normal_roll_consumption, rearm_existing_normal_roll_action, resolve_pending_boundary_roll_uncertainty, resolve_pending_boundary_roll_and_rearm, successor_roll_cycle_id, roll_cycle_matches_anchor_lineage, PendingMkRollOperation, RollActionTiming, RollCommandCorrelation, interaction_command_name, mudae_command_ack_matches, mudae_command_rejection_matches, next_daily_rolls_wake_deadline, normalized_mudae_command_matches, normalize_character_sphere_emoji, parse_kakera_result, queued_kakera_sort_key, roll_replenishment_cycle_key,
@@ -322,7 +322,7 @@ except (ModuleNotFoundError, ImportError) as core_error:
         is_newer_version, looks_like_tu_status_snapshot,
         mark_status_dirty, pause_interruptible_sleep, prepare_active_presets, record_tu_failure,
         record_tu_success, reconcile_private_claim_deadline, reconcile_roll_reset_deadline, roll_reset_wait_minutes, rolls_usage_is_active, set_client_paused, status_dirty_fields, parse_claim_denied_cooldown, parse_saved_rolls_left, saved_rolls_refusal,
-        status_message_addresses_identity, status_refresh_reasons, tu_retry_wait, has_perk_eight_discount,
+        status_message_addresses_identity, status_refresh_reasons, tu_retry_wait, has_perk_eight_discount, has_perk_eight_marker,
         find_refreshed_component_button, get_kakera_emoji_targets, get_regular_kakera_filter_reason, has_op_perk_five_marker,
         has_purple_kakera_button, is_character_sphere_emoji, kakera_embed_text, kakera_interaction_key, list_includes_purple,
         KakeraInteractionLedger, KakeraPowerLedger, NormalRollActionOwner, NormalRollCycleState, get_normal_roll_cycle_state, reconcile_authoritative_current_roll_count as reconcile_authoritative_roll_count_state_only, add_roll_cycle_uncertainty, add_provisional_roll_cycle_uncertainty, remove_roll_cycle_uncertainty, mark_roll_cycle_count_uncertain, roll_cycle_needs_authoritative_reconcile, roll_cycle_uncertainty_requires_status, normal_roll_schedule_count, can_clear_roll_status_after_exact_batch, claim_roll_count_reconciliation, release_roll_count_reconciliation, record_definite_normal_roll_consumption, record_ambiguous_normal_roll_consumption, rearm_existing_normal_roll_action, resolve_pending_boundary_roll_uncertainty, resolve_pending_boundary_roll_and_rearm, successor_roll_cycle_id, roll_cycle_matches_anchor_lineage, PendingMkRollOperation, RollActionTiming, RollCommandCorrelation, interaction_command_name, mudae_command_ack_matches, mudae_command_rejection_matches, next_daily_rolls_wake_deadline, normalized_mudae_command_matches, normalize_character_sphere_emoji, parse_kakera_result, queued_kakera_sort_key, roll_replenishment_cycle_key,
@@ -8153,7 +8153,7 @@ def run_bot(preset_name, preset_data, log_function=print_log):
             perk_eight_only=client.perk_eight_only,
             is_external_roll=is_external_roll,
             has_chaos_discount=chaos_count > 0,
-            has_perk_eight_discount=has_perk_eight_discount(marker_text),
+            has_perk_eight_discount=has_perk_eight_marker(marker_text),
         )
 
     def get_active_kakera_emojis(*, is_mk_roll=False, is_external_roll=False, has_chaos_discount=False, has_perk_eight_discount=False, has_op5=False):
@@ -8267,7 +8267,8 @@ def run_bot(preset_name, preset_data, log_function=print_log):
         )
         context = dict(
             is_mk_roll=is_mk_roll, is_external_roll=is_snipe,
-            has_perk_eight_discount=has_sp_perk,
+            # Colours follow every Perk 8 roll; only the cost below needs the discount.
+            has_perk_eight_discount=has_perk_eight_marker(marker_text),
             has_op5=has_op_perk_five_marker(marker_text),
         )
         target_list = get_active_kakera_emojis(has_chaos_discount=chaos_count > 0, **context)

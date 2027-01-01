@@ -8,7 +8,7 @@
     {
       "path": "mudae_bot.py",
       "url": "https://raw.githubusercontent.com/misutesu-desu/MudaRemote/v5.3.23/mudae_bot.py",
-      "sha256": "27a97b0f014f69037007a9b0d4a7fc088a15b03875b0639d695e6f4760f26d08"
+      "sha256": "4fcf18da39138bbd0e33f051b3c1714ad4a3352c6a1a4fb593934d8749c56b17"
     },
     {
       "path": "mudae_preset_editor.py",
@@ -18,7 +18,7 @@
     {
       "path": "mudae_core/__init__.py",
       "url": "https://raw.githubusercontent.com/misutesu-desu/MudaRemote/v5.3.23/mudae_core/__init__.py",
-      "sha256": "f4fb0cad3e9000ef3ff7d037ca69da393dd0231445c6ebcfff3302894f0d8d29"
+      "sha256": "59f6199f308871f68563e0d80e9e15a76da6cb1adfb089a686503f0809ac6c1a"
     },
     {
       "path": "mudae_core/claiming.py",
@@ -33,7 +33,7 @@
     {
       "path": "mudae_core/kakera.py",
       "url": "https://raw.githubusercontent.com/misutesu-desu/MudaRemote/v5.3.23/mudae_core/kakera.py",
-      "sha256": "a1df35edf144d2499558dc4fd054cbf639039e36ed7778012122dc883967c8af"
+      "sha256": "c99fbe497a45b4fdb6a38eeceb47fab1a757d2bb4126c82f4bc2c28e149f46d7"
     },
     {
       "path": "mudae_core/coordinator.py",
