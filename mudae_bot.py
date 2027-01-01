@@ -9201,7 +9201,9 @@ def run_bot(preset_name, preset_data, log_function=print_log):
         if update_event is not None:
             update_event.set()
         upgrader = client.perk_upgrader
-        if upgrader is not None and upgrader.reader.wants_edit(after):
+        if (upgrader is not None
+                and getattr(getattr(after, 'author', None), 'id', None) == TARGET_BOT_ID
+                and upgrader.reader.wants_edit(after)):
             upgrader.on_edit(after)
         client.sphere_runtime.capture_sphere_game_bonus(after)
         observe_sphere_game_result(after)
@@ -9249,15 +9251,16 @@ def run_bot(preset_name, preset_data, log_function=print_log):
         # Cached edits are handled by on_message_edit with the complete message.
         if getattr(payload, 'cached_message', None) is not None:
             return
+        data = getattr(payload, 'data', None) or {}
+        author_id = (data.get('author') or {}).get('id')
+        if author_id is not None and str(author_id) != str(TARGET_BOT_ID):
+            return
         channel_id = getattr(payload, 'channel_id', None)
         upgrader = client.perk_upgrader
         watches_page = upgrader is not None and upgrader.reader.watching(getattr(payload, 'message_id', None))
-        data = getattr(payload, 'data', {})
-        author_id = data.get('author', {}).get('id')
         check_wish = (
             client.snipe_mode and channel_id in {client.target_channel_id, *client.snipe_channels}
             and any(key in data for key in ('content', 'embeds', 'components'))
-            and (author_id is None or str(author_id) == str(TARGET_BOT_ID))
         )
         if not watches_page and not check_wish:
             return
@@ -9266,7 +9269,7 @@ def run_bot(preset_name, preset_data, log_function=print_log):
             message = await channel.fetch_message(payload.message_id)
         except (discord.HTTPException, AttributeError):
             return
-        if watches_page:
+        if watches_page and getattr(getattr(message, 'author', None), 'id', None) == TARGET_BOT_ID:
             upgrader.on_edit(message)
         if check_wish:
             await process_edited_wish(message)
