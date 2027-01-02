@@ -14,6 +14,7 @@ class PresetLogFileTests(unittest.TestCase):
         patches = (
             mock.patch.object(mudae_bot, "get_base_path", return_value=self.app_dir),
             mock.patch.object(mudae_bot.BotLogger, "_session_log_paths", {}),
+            mock.patch.object(mudae_bot.BotLogger, "_known_secrets", set()),
             mock.patch("builtins.print"),
         )
         for patcher in patches:
@@ -64,3 +65,21 @@ class PresetLogFileTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+    def test_short_registered_token_does_not_erase_ordinary_words(self):
+        mudae_bot.BotLogger.register_secrets("second", "first", "short")
+        self.assertEqual(mudae_bot.BotLogger._known_secrets, set())
+        mudae_bot.BotLogger.log("second line", "Remote1", "INFO")
+        remote = next(name for name in self._log_files() if name.startswith("Remote1-"))
+        self.assertIn(" | second line\n", self._read(remote))
+        self.assertNotIn("[token removed]", self._read(remote))
+
+    def test_long_registered_secret_is_removed_and_reset_forgets_it(self):
+        secret = "".join(("qx", "9")) * 12  # assembled at run time
+        mudae_bot.BotLogger.register_secrets(secret)
+        mudae_bot.BotLogger.log("value " + secret + " here", "Remote1", "INFO")
+        remote = next(name for name in self._log_files() if name.startswith("Remote1-"))
+        self.assertNotIn(secret, self._read(remote))
+        self.assertIn("[token removed]", self._read(remote))
+        mudae_bot.BotLogger.reset_secrets()
+        self.assertEqual(mudae_bot.BotLogger._known_secrets, set())
