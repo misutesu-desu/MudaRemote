@@ -46,6 +46,12 @@ class CommandTests(unittest.TestCase):
         self.assertEqual(mc.classify_command("!custom", "!", "custom"), (mc.ROLL, "custom"))
         self.assertEqual(mc.mentioned_ids("$givek <@123> <@!456> 5"), ["123", "456"])
 
+    def test_every_roll_pool_is_a_roll_whatever_the_preset_uses(self):
+        for gender in "whm":
+            for pool in ("", "x", "a", "g", "b"):
+                with self.subTest(gender=gender, pool=pool):
+                    self.assertEqual(mc.classify_command("$" + gender + pool, "$", "wa"), (mc.ROLL, gender + pool))
+
 
 class MarriageTests(unittest.TestCase):
     def test_parse_marriage(self):

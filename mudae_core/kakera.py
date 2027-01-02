@@ -298,10 +298,20 @@ def list_includes_purple(emoji_list: object) -> bool:
 def has_perk_eight_discount(description: object) -> bool:
     """Detect Perk 8's rendered half-power marker across Unicode variants."""
     normalized = str(description or "").replace("\ufe0f", "").replace("\u20e3", "")
+    return re.search(r"(?:💎|⚡)\s*(?:/|÷|➗)\s*2", normalized) is not None
+
+
+def has_perk_eight_marker(description: object) -> bool:
+    """Detect a Perk 8 roll, before or after its 40 half-power reactions.
+
+    After those 40 Mudae doubles the Ouroperk 5 spheres instead. Such a roll
+    keeps the Perk 8 colours and filter but costs the normal power.
+    """
+    text = str(description or "")
     return (
-        re.search(r"(?:💎|⚡)\s*(?:/|÷|➗)\s*2", normalized) is not None
-        or re.search(r"(?:<a?:sp:\d+>\s*){2}", normalized) is not None
-        or re.search(r"🔴\s*🔴", normalized) is not None
+        has_perk_eight_discount(text)
+        or re.search(r"(?:<a?:sp:\d+>\s*){2}", text) is not None
+        or re.search(r"🔴\s*🔴", text.replace("\ufe0f", "")) is not None
     )
 
 
@@ -471,7 +481,7 @@ def get_regular_kakera_filter_reason(
         (chaos_only, has_chaos_discount and not is_external_roll,
          "Chaos Key Only requires 10+ keys on your own roll"),
         (perk_eight_only, has_perk_eight_discount,
-         "Perk 8 Only requires the visible diamond / 2 marker"),
+         "Perk 8 Only requires the visible Perk 8 marker"),
         (shop_seven_only, is_shop_seven, "Shop 7 requires a blue-background Chaos Kakera button"),
     ]
     selected = [(matches, reason) for enabled, matches, reason in conditions if enabled]

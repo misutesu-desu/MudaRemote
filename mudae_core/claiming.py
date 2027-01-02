@@ -143,7 +143,7 @@ def classify_claim_text(
         rf"{character_pattern} and {owner_pattern} are now married",
         rf"{owner_pattern} (?<!not )(?<!never )(?<!n't )(?:has claimed|claimed) {character_pattern}",
         rf"{owner_pattern} (?:se casou com|casou com|se casó con|a épousé) {character_pattern}",
-        rf"{owner_pattern} e {character_pattern} (?:agora estão casados|estão agora casados)",
+        rf"(?:💖\ufe0f?\s*)?{owner_pattern} e {character_pattern} (?:agora (?:são|estão)|estão agora) casados",
         rf"{owner_pattern} et {character_pattern} sont (?:maintenant |désormais )?mariés",
         rf"{owner_pattern} y {character_pattern} (?:ahora están casados|están ahora casados)",
     )

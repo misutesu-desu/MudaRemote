@@ -1,0 +1,9 @@
+{
+  "private": true,
+  "scripts": { "build": "tsc --noEmit && node build.mjs" },
+  "dependencies": { "react": "18.3.1", "react-dom": "18.3.1" },
+  "devDependencies": {
+    "@types/react": "18.3.18", "@types/react-dom": "18.3.5",
+    "esbuild": "0.25.12", "typescript": "5.8.3", "tailwindcss": "3.4.17"
+  }
+}

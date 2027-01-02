@@ -8,6 +8,7 @@ presets.json
 # Runtime output
 logs.txt*
 logs/
+/running/
 __pycache__/
 *.py[cod]
 
@@ -51,3 +52,5 @@ android/*.jks
 # Packaging / session artifacts
 *.egg-info/
 pi-session-*.html
+/desktop/node_modules/
+/player.sqlite3*
