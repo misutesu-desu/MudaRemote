@@ -128,11 +128,74 @@ class ClaimingTests(unittest.TestCase):
             "**Maliss** se casou com **Satella**!",
             "**Maliss** se casó con **Satella**!",
             "**Maliss** a épousé **Satella**!",
+            "**Maliss** e **Satella** agora estão casados!",
+            "💖 **Maliss** e **Satella** agora são casados! 💖",
+            "**Maliss** e **Satella** agora são casados!",
         ):
             with self.subTest(text=text):
                 self.assertEqual(
                     classify_claim_text(text, "Satella", ["Maliss"]).outcome,
                     ClaimOutcome.SUCCESS,
+                )
+
+    def test_portuguese_marriage_announcement_with_hearts_and_mentions(self):
+        self.assertEqual(
+            classify_claim_text(
+                "💖 **Maliss** e **Satella** agora são casados! 💖\n**+120**<:kakera:1>(Emerald IV)",
+                "Satella",
+                ["Maliss"],
+            ).outcome,
+            ClaimOutcome.SUCCESS,
+        )
+
+        other = classify_claim_text(
+            "💖 **Someone Else** e **Satella** agora são casados! 💖",
+            "Satella",
+            ["Maliss"],
+        )
+        self.assertEqual(other.outcome, ClaimOutcome.FAILURE)
+        self.assertEqual(other.winner, "Someone Else")
+
+        mention_self = classify_claim_text(
+            "💖 **<@123>** e **Satella** agora são casados! 💖",
+            "Satella",
+            [],
+            user_id=123,
+        )
+        self.assertEqual(mention_self.outcome, ClaimOutcome.SUCCESS)
+
+        mention_other = classify_claim_text(
+            "💖 <@!456> e **Satella** agora são casados! 💖",
+            "Satella",
+            [],
+            user_id=123,
+        )
+        self.assertEqual(mention_other.outcome, ClaimOutcome.FAILURE)
+        self.assertEqual(mention_other.winner, "<@!456>")
+
+        self.assertEqual(
+            classify_claim_text(
+                "💖 **Someone Else** e **Tom e Jerry** agora são casados! 💖",
+                "Tom e Jerry",
+                ["Maliss"],
+            ),
+            classify_claim_text(
+                "**Someone Else** and **Tom e Jerry** are now married!",
+                "Tom e Jerry",
+                ["Maliss"],
+            ),
+        )
+
+        for non_confirmation in (
+            "> 💖 **Maliss** e **Satella** agora são casados! 💖",
+            "💖 **Maliss** e **Satella** não são casados! 💖",
+            "💖 **Maliss** e **Satella** agora são casados! Será?",
+            "💖 **🔥** e **Satella** agora são casados! 💖",
+        ):
+            with self.subTest(text=non_confirmation):
+                self.assertEqual(
+                    classify_claim_text(non_confirmation, "Satella", ["Maliss"]).outcome,
+                    ClaimOutcome.INCONCLUSIVE,
                 )
 
     def test_claim_announcement_detection_excludes_forcedivorce_prompts(self):

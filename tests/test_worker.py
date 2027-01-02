@@ -180,6 +180,27 @@ class WorkerSupervisorTest(unittest.TestCase):
         self.assertTrue(self.supervisor.execute(command("stop", action="stop"))["result"]["stopped"])
         self.assertTrue(self.supervisor.execute(start_command("second"))["success"])
 
+    def test_a_stopped_bot_gives_its_place_and_its_process_back(self):
+        self.supervisor.max_instances = 1
+        first = start_command("first", instance_id="one")
+        self.assertTrue(self.supervisor.execute(first)["success"])
+        self.assertEqual(self.supervisor.execute(start_command("full", instance_id="two"))["error"], "instance_limit")
+        process = self.supervisor.slots[("user", "one")].process
+        self.assertTrue(self.supervisor.execute(command("stop", instance_id="one", action="stop"))["result"]["stopped"])
+        self.assertIsNone(self.supervisor.slots[("user", "one")].process)
+        self.assertRaises(ValueError, process.is_alive)
+        self.assertEqual([r["event"]["event_type"] for r in self.supervisor.drain_records()], ["fake_event"])
+        [health] = self.supervisor.health()["instances"]
+        self.assertEqual((health["state"], health["health"]), ("stopped", "stopped"))
+        self.assertTrue(self.supervisor.execute(first)["success"])         # a replay takes no place
+        self.assertTrue(self.supervisor.execute(start_command("second", instance_id="two"))["success"])
+        for action in ("start", "restart"):
+            again = start_command("again-" + action, instance_id="one") if action == "start" else command(
+                "again-" + action, instance_id="one", action="restart")
+            self.assertEqual(self.supervisor.execute(again)["error"], "instance_limit")
+        self.assertTrue(self.supervisor.execute(command("stop-two", instance_id="two", action="stop"))["success"])
+        self.assertTrue(self.supervisor.execute(command("back", instance_id="one", action="restart"))["success"])
+
     def test_restart_after_process_crash(self):
         self.assertTrue(self.supervisor.execute(start_command("first"))["success"])
         slot = self.supervisor.slots[("user", "instance")]

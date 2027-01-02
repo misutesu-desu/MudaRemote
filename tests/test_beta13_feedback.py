@@ -69,16 +69,17 @@ class BetaFeedbackTests(unittest.IsolatedAsyncioTestCase):
         button.click.assert_awaited_once()
         self.assertEqual(client.current_dk_power, 82)
 
-    async def test_own_roll_post_forty_double_sphere_marker_halves_cost(self):
-        """The post-40 paired red-sphere marker selects Perk 8 at half price."""
+    def _perk_eight_roll(self, marker, **settings):
         client, channel = _create_test_client()
         client.kakera_emojis = ['kakeraO']
         client.sphere_perk_emojis = ['kakeraY']
         client.dk_consumption = 36
+        for name, value in settings.items():
+            setattr(client, name, value)
         message, button = _build_roll_message(
             channel, 1014, client.user.id, client.user.name, client=client,
         )
-        message.embeds[0].description += '\n46<:sp:123><:sp:456> ☑️'
+        message.embeds[0].description += '\n' + marker
 
         async def deliver_result():
             await client.events['on_message'](SimpleNamespace(
@@ -88,9 +89,29 @@ class BetaFeedbackTests(unittest.IsolatedAsyncioTestCase):
             ))
 
         button.click.side_effect = deliver_result
-        await client.events['on_message'](message)
-        button.click.assert_awaited_once()
-        self.assertEqual(client.current_dk_power, 82)
+        return client, message, button
+
+    async def test_own_roll_after_forty_keeps_perk_eight_colors_at_full_price(self):
+        """The doubled sphere marker replaces the half price once 40 reactions are used."""
+        for only in (False, True):
+            with self.subTest(perk_eight_only=only):
+                client, message, button = self._perk_eight_roll(
+                    '46<:sp:123><:sp:456> ☑️', perk_eight_only=only,
+                )
+                await client.events['on_message'](message)
+                button.click.assert_awaited_once()
+                self.assertEqual(client.current_dk_power, 64)
+
+    async def test_only_the_half_price_click_is_made_without_full_power(self):
+        for marker, clicks in (('46<:sp:123><:sp:456> ☑️', 0), ('💎 / 2', 1)):
+            with self.subTest(marker=marker, blocked_by='power'):
+                client, message, button = self._perk_eight_roll(marker, current_dk_power=20)
+                await client.events['on_message'](message)
+                self.assertEqual(button.click.await_count, clicks)
+            with self.subTest(marker=marker, blocked_by='cooldown'):
+                client, message, button = self._perk_eight_roll(marker, kakera_react_available=False)
+                await client.events['on_message'](message)
+                self.assertEqual(button.click.await_count, clicks)
 
     async def test_key_limit_notice_interrupts_rolling_but_still_collects_notice_and_followup_kakera(self):
         """A key-cap notice stops rolling without discarding that roll's own Kakera."""

@@ -39,6 +39,7 @@ class Perk10WiringTests(unittest.IsolatedAsyncioTestCase):
         self.begin_manual_during_tu = False
         self.check_roll_deferral = False
         self.page_edit = None
+        self.edits_before_reply = None
         self.tu_content = TU_WITH_STOCK
         for patch in (
             mock.patch.dict(os.environ, {"MUDAREMOTE_RUNTIME_HOME": directory.name}),
@@ -92,6 +93,8 @@ class Perk10WiringTests(unittest.IsolatedAsyncioTestCase):
             elif content == "$mmz-":
                 if self.check_roll_deferral:
                     await self.bot._runtime_start_roll_commands(self.bot, self.roll_channel, 1, False, False)
+                if self.edits_before_reply is not None:
+                    await self.edits_before_reply()
                 await self.send_list_reply(sent.id)
             elif content == OIC:
                 if self.refuse:
@@ -212,6 +215,64 @@ class Perk10WiringTests(unittest.IsolatedAsyncioTestCase):
         await self.read_tu()
         await self.finish_upgrade()
         self.assertEqual(self.command_channel.sent, ["$tu", "$mmz-", OIC, "Y"])
+
+    async def edit_list_in(self, author_id):
+        self.next_reply_id += 1
+        page = list_message(self.next_reply_id, owner=self.bot.user.name, pages=1, names=NAMES,
+                            channel=self.command_channel, buttons=())
+        page.author = SimpleNamespace(id=author_id)
+        await self.bot.events["on_message_edit"](page, page)
+
+    async def test_another_users_edit_is_not_read_as_the_list(self):
+        async def edits():
+            await self.edit_list_in(4242)
+            await self.edit_list_in(None)
+
+        self.edits_before_reply = edits
+        await self.ready()
+        with mock.patch.object(self.bot.perk_upgrader, "on_edit") as on_edit:
+            await self.read_tu()
+            await self.finish_upgrade()
+            on_edit.assert_not_called()
+        self.assertEqual(self.command_channel.sent, ["$tu", "$mmz-", OIC, "Y"])
+
+    async def test_mudae_edit_can_fill_in_the_pending_list(self):
+        async def edits():
+            await self.edit_list_in(mudae_bot.TARGET_BOT_ID)
+
+        self.edits_before_reply = edits
+        self.send_list_reply = mock.AsyncMock()  # the edit is the only list that arrives
+        await self.ready()
+        await self.read_tu()
+        await self.finish_upgrade()
+        self.assertEqual(self.command_channel.sent, ["$tu", "$mmz-", OIC, "Y"])
+
+    async def test_raw_edit_needs_a_watched_page_from_mudae(self):
+        await self.ready()
+        mudae = mudae_bot.TARGET_BOT_ID
+        reader = self.bot.perk_upgrader.reader
+        queue = reader._watch(70)
+        self.addCleanup(reader._unwatch, 70, queue)
+        for name, message_id, data, fetched_author, fetches, accepted in (
+            ("watched page without an author", 70, {}, mudae, 1, True),
+            ("watched page from Mudae", 70, {"author": {"id": str(mudae)}}, mudae, 1, True),
+            ("unknown message without an author", 71, {}, mudae, 0, False),
+            ("payload from another user", 70, {"author": {"id": "4242"}}, 4242, 0, False),
+            ("fetched message from another user", 70, {}, 4242, 1, False),
+            ("missing fetched author", 70, {}, None, 1, False),
+            ("conflicting authors", 70, {"author": {"id": str(mudae)}}, 4242, 1, False),
+        ):
+            with self.subTest(name):
+                message = list_message(message_id, channel=self.command_channel)
+                message.author = SimpleNamespace(id=fetched_author) if fetched_author else None
+                self.command_channel.fetch_message = mock.AsyncMock(return_value=message)
+                await self.bot.events["on_raw_message_edit"](SimpleNamespace(
+                    channel_id=self.command_channel.id, message_id=message_id, cached_message=None, data=data,
+                ))
+                self.assertEqual(self.command_channel.fetch_message.await_count, fetches)
+                self.assertEqual(queue.empty(), not accepted)
+                while not queue.empty():
+                    queue.get_nowait()
 
     async def test_last_sphere_game_result_triggers_upgrade_with_its_new_stock(self):
         self.tu_content = TU_WITH_STOCK.replace("**0** $oh", "**1** $oh")

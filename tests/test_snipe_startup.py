@@ -96,6 +96,9 @@ class _Channel:
 class _SphereStatus:
     refill_minutes = None
 
+    def count_for(self, kind):
+        return self.available_for(kind)
+
     def available_for(self, kind):
         return {"oh": 0, "oc": 1, "oq": 0, "ot": 0}[kind]
 

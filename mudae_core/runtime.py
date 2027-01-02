@@ -2,11 +2,12 @@
 
 import asyncio
 import datetime
+import math
 from dataclasses import dataclass, field
 import random
 import time
 
-from .spheres import SPHERE_GAME_KINDS, any_sphere_game_enabled
+from .spheres import SPHERE_GAME_KINDS, any_sphere_game_enabled, sphere_game_ready_uses
 from .status import (
     STATUS_FIELDS,
     PendingStatusRequest,
@@ -1787,6 +1788,11 @@ def active_stagger_seconds(active_index, interval=AUTOMATED_STAGGER_INTERVAL_SEC
     return max(0, int(active_index or 0)) * max(0.0, float(interval or 0.0))
 
 
+def next_stagger_index(now, turns_end, interval=AUTOMATED_STAGGER_INTERVAL_SECONDS) -> int:
+    """Turns a new launch waits for: only launches whose own turn is not over yet count."""
+    return max(0, math.ceil((max(turns_end, default=now) - now) / interval))
+
+
 def can_resume_claim_interrupted_rolls(client) -> bool:
     """Return whether a deliberate claim pause can keep using its known rolls."""
     return bool(
@@ -2005,6 +2011,47 @@ def _key_limit_pause_needs_tu(client, last_query_utc, now_utc) -> bool:
     )
 
 
+# A timer shown in whole minutes can place the reset slightly past one interval.
+ROLL_TIMER_ROUNDING_SECONDS = 90.0
+
+
+def status_snapshot_seconds_remaining(client, now_utc) -> float:
+    """Return how long the last ``$tu`` still answers for an idle account.
+
+    With no rolls left and a trusted roll reset nothing changes before that
+    reset, so the snapshot lasts until then instead of the usual half hour.
+    A returning ``$rt`` or the Lurker panic window ends it earlier.
+    """
+    last_query_utc = getattr(client, "last_tu_query_utc", None)
+    remaining = tu_cache_seconds_remaining(last_query_utc, now_utc)
+    anchor = getattr(client, "roll_reset_anchor", None)
+    reset_at = getattr(client, "roll_reset_at_utc", None)
+    if last_query_utc is None or reset_at is None or not getattr(anchor, "confidence", False):
+        return remaining
+    state = get_normal_roll_cycle_state(client, getattr(client, "current_roll_cycle_id", None))
+    if state is None or state.remaining != 0 or state.count_uncertain:
+        return remaining
+    window_seconds = float(anchor.interval_minutes) * 60.0 + ROLL_TIMER_ROUNDING_SECONDS
+    if (reset_at - last_query_utc).total_seconds() > window_seconds:
+        return remaining
+
+    valid_until = reset_at
+    rt_at = getattr(client, "rt_available_at_utc", None)
+    if rt_at is not None and not getattr(client, "rt_available", False):
+        valid_until = min(valid_until, rt_at)
+    claim_reset_at = getattr(client, "next_claim_reset_at_utc", None)
+    if (
+        getattr(client, "lurker_mode", False)
+        and getattr(client, "claim_right_available", False)
+        and claim_reset_at is not None
+    ):
+        lead_fn = getattr(client, "_panic_lead_minutes", None)
+        if not callable(lead_fn):
+            return remaining
+        valid_until = min(valid_until, claim_reset_at - datetime.timedelta(minutes=lead_fn()))
+    return max(remaining, (valid_until - now_utc).total_seconds())
+
+
 def is_tu_still_required(client, proceed_to_rolls: bool = True, is_maintenance_fn=None) -> tuple:
     """Return ``(required, reason)`` checking whether a queued $tu is still needed.
 
@@ -2108,7 +2155,7 @@ def is_tu_still_required(client, proceed_to_rolls: bool = True, is_maintenance_f
                 return False, "timing-wait-active"
 
     if not dirty and not scheduled_due and last_complete and last_query_utc is not None:
-        cache_seconds = tu_cache_seconds_remaining(last_query_utc, now_utc)
+        cache_seconds = status_snapshot_seconds_remaining(client, now_utc)
         claim_reset_at = getattr(client, "next_claim_reset_at_utc", None)
         roll_reset_at = getattr(client, "roll_reset_at_utc", None)
         is_before_claim = claim_reset_at is None or now_utc < claim_reset_at
@@ -2141,7 +2188,7 @@ def is_tu_still_required(client, proceed_to_rolls: bool = True, is_maintenance_f
                 )
                 sphere_retry = any(
                     bool(getattr(client, f"auto_{kind}_enabled", False))
-                    and int(getattr(client, "sphere_game_counts", {}).get(kind, 0) or 0) > 0
+                    and sphere_game_ready_uses(client, kind) > 0
                     and time.monotonic() >= float(getattr(client, "_sphere_game_retry_after", {}).get(kind, 0.0) or 0.0)
                     for kind in SPHERE_GAME_KINDS
                 )

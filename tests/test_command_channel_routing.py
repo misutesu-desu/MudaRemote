@@ -81,6 +81,9 @@ class _SphereStatus:
     def __init__(self, *, oh=0, oc=0):
         self._available = {"oh": oh, "oc": oc, "oq": 0, "ot": 0}
 
+    def count_for(self, kind):
+        return self.available_for(kind)
+
     def available_for(self, kind):
         return self._available[kind]
 

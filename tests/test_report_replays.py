@@ -77,7 +77,7 @@ class SavedRollReplay(unittest.IsolatedAsyncioTestCase):
         return sent
 
     async def test_full_pull_with_time_to_finish(self):
-        self.assertEqual(await self._pull(30), ["$us 20"])
+        self.assertEqual(await self._pull(30), ["$us 100"])
 
     async def test_last_minute_pull_only_takes_what_it_can_finish(self):
         self.assertEqual(await self._pull(1), ["$us 9"])
@@ -98,7 +98,7 @@ class SphereStockReplay(unittest.IsolatedAsyncioTestCase):
             wake_status=lambda: None, ambiguous_error=lambda error: False,
         )
         status = lambda stock: SimpleNamespace(
-            available_for=lambda kind: stock if kind == "oh" else 0, refill_minutes=962,
+            available_for=lambda kind: stock if kind == "oh" else 0, count_for=lambda kind: 0, refill_minutes=962,
         )
         with mock.patch.object(runtime, "run_sphere_game", mock.AsyncMock(return_value=True)) as run, \
                 mock.patch("mudae_core.sphere_runtime.time.monotonic") as clock:
@@ -125,7 +125,7 @@ class SphereStockReplay(unittest.IsolatedAsyncioTestCase):
             wake_status=lambda: None, ambiguous_error=lambda error: False,
         )
         status = lambda **stock: SimpleNamespace(
-            available_for=lambda kind: stock.get(kind, 0), refill_minutes=1410,
+            available_for=lambda kind: stock.get(kind, 0), count_for=lambda kind: 0, refill_minutes=1410,
         )
         played = []
 
@@ -138,7 +138,7 @@ class SphereStockReplay(unittest.IsolatedAsyncioTestCase):
         with mock.patch.object(runtime, "run_sphere_game", side_effect=play):
             await runtime.run_available_sphere_games("channel", status(oc=20, oq=2))
 
-        self.assertEqual(played, [("oc", 10), ("oc", 10), ("oq", 2), ("oh", 4)])
+        self.assertEqual(played, [("oc", 20), ("oq", 2), ("oh", 4)])
 
 
 class SpacedNumberReplay(unittest.TestCase):
