@@ -3,8 +3,8 @@ import unittest
 from types import SimpleNamespace as NS
 
 from mudae_core.harem_list import (
-    LIST_MM, LIST_MMI, LIST_MMRK, LIST_MMZ, HaremListReader, page_belongs_to, pager_buttons, parse_harem_page,
-    parse_mmi_footer, parse_page_footer,
+    LIST_MM, LIST_MMI, LIST_MMRK, LIST_MMZ, LIST_MMZ_PAID, HaremListReader, page_belongs_to, pager_buttons, parse_harem_page,
+    parse_mmi_footer, parse_page_footer, split_own_line, split_paid,
 )
 
 class FakeClock:
@@ -88,6 +88,11 @@ class ParsingTests(unittest.TestCase):
         self.assertEqual(read(LIST_MMRK, "\u200b\n(No results)").total_value, 0)
         self.assertEqual(read(LIST_MMZ, "Lucy (EL)").names, ("Lucy (EL)",))
 
+    def test_page_numbers_with_a_comma(self):
+        self.assertEqual(parse_page_footer("Page 1 / 1,002"), (1, 1002))
+        self.assertEqual(parse_page_footer("105 total ~~ 1,001 / 1,002"), (1001, 1002))
+        self.assertEqual(parse_mmi_footer("Belongs to Side User ~~ 1 / 3,190"), ("Side User", 1, 3190))
+
     def test_one_page_list_without_footer_is_page_one_of_one(self):
         embed = NS(author=NS(name="made_up_login's harem"), title=None, description="Alpha Made Up\nBeta Made Up",
                    footer=None)
@@ -128,6 +133,66 @@ class ParsingTests(unittest.TestCase):
         page = parse_harem_page(list_message(10, page=1, pages=158, description=description), LIST_MMZ)
         self.assertEqual(page.names, ("Satanichia McDowell Kurumizawa", "Senpai (TS)", "Mr. Satan"))
         self.assertEqual(page.pages, 158)
+
+    def test_mmz_paid_page(self):
+        description = "\n".join(["Alpha Made Up **30,000** sp", "", "Unit 07 **23,200** sp", "Mr\\. Two.Dots **600** sp",
+                                 "Nothing Paid", "\u200b **400** sp"])
+        page = parse_harem_page(list_message(10, page=2, pages=27, description=description), LIST_MMZ_PAID)
+        self.assertEqual((page.kind, page.page, page.pages), ("mmz=", 2, 27))
+        self.assertEqual(list(zip(page.names, page.paid)),
+                         [("Alpha Made Up", 30000), ("Unit 07", 23200), ("Mr. Two.Dots", 600), ("Nothing Paid", None)])
+
+    def test_paid_lines_that_end_with_a_percentage(self):
+        description = "\n".join(["Alpha **23,200** sp (77%)", "Unit 07 **29,000** sp · **96.7%**", "Mr. Two **50%**", "100% Made Up **600** sp",
+                                 "Done - 100%"])
+        page = parse_harem_page(list_message(10, description=description), LIST_MMZ_PAID)
+        self.assertEqual(list(zip(page.names, page.paid)),
+                         [("Alpha", 23200), ("Unit 07", 29000), ("Mr. Two", 14800), ("100% Made Up", 600), ("Done", 30000)])
+
+    def test_the_real_lists_of_the_log(self):
+        def read(kind, description, page=1, pages=1, footer=True):
+            embed = NS(author=NS(name="TestUser's harem"), title=None, description=description,
+                       footer=NS(text="Page {} / {}".format(page, pages)) if footer else None)
+            return parse_harem_page(NS(id=1, channel=CHANNEL, embeds=[embed], components=[], reference=None), kind)
+
+        head = "\u200b\nTotal invested: **551,000** <:sp:1437140700604137554>\n\n"
+        page = read(LIST_MMZ_PAID, head + "T.M. Opera O **23,200** sp\nK.S.Miracle **20,000** sp", pages=214)
+        self.assertEqual((page.names, page.paid), (("T.M. Opera O", "K.S.Miracle"), (23_200, 20_000)))
+        other = read(LIST_MMZ_PAID, head.replace("Total invested", "Something else") + "Übel **1,000** sp")
+        self.assertEqual(other.names, ("Übel",))
+        for kind in (LIST_MM, LIST_MMZ, LIST_MMZ_PAID):
+            empty = read(kind, "\u200b\n(No results)", footer=False)
+            self.assertEqual((empty.names, empty.paid, empty.pages), ((), (), 1), kind)
+        self.assertEqual(read(LIST_MMRK, "\u200b\n(No results)", footer=False).total_value, 0)
+        self.assertEqual(read(LIST_MMZ, "Lucy (EL)", footer=False).names, ("Lucy (EL)",))
+
+    def test_a_line_with_rank_and_kakera(self):
+        for line, found in (("**#1,129** - Yuno Gasai **1,092** ka **1,000** sp", ("Yuno Gasai", 1_000)),
+                            ("**#228** - Harley Quinn (Harleen Quinzel) **579** ka", ("Harley Quinn (Harleen Quinzel)", None)),
+                            ("K.S.Miracle **20,000** sp", ("K.S.Miracle", 20_000)), ("2B", ("2B", None))):
+            self.assertEqual(split_own_line(line), found)
+
+    def test_the_real_page_buttons_of_the_log(self):
+        def pager(name, emoji_id):
+            return NS(emoji=NS(name=name, id=emoji_id), label=None, disabled=False,
+                      custom_id="1586379521920077996p973901914557268008p{}".format(emoji_id))
+        left, right = pager("wleft", 847502744176820256), pager("wright", 847502746025459792)
+        self.assertEqual(pager_buttons(NS(components=[NS(children=[left, right])])), (left, right))
+
+    def test_paid_lines(self):
+        for line, expected in (
+                ("K.O.Made-Up **20.000** sp", ("K.O.Made-Up", 20000)),         # thousands as other languages write them
+                ("Zero 2 **15 600** sp", ("Zero 2", 15600)),
+                ("Zero 2 **15\u202f600** <:spR:1234567890>", ("Zero 2", 15600)),
+                ("Zero 2 15\u00a0600 :spP:", ("Zero 2", 15600)),
+                ("Coin$Purse [x] (TV) **7,000** <a:sp:12>", ("Coin$Purse [x] (TV)", 7000)),
+                ("**Alpha Made Up** **7,000** sp", ("Alpha Made Up", 7000)),
+                ("Android 18 **0** sp", ("Android 18", 0)),
+                ("Android 18", ("Android 18", None)),                           # the number is the name's own
+                ("Level 12 sp", ("Level 12 sp", None)),
+                ("Mr. 5,000 <:kakera:1>", ("Mr. 5,000", None))):
+            with self.subTest(line=line):
+                self.assertEqual(split_paid(line), expected)
 
     def test_mmrk(self):
         page = parse_harem_page(list_message(10, description=MMRK_DESCRIPTION), LIST_MMRK)
@@ -235,6 +300,20 @@ class ReaderTests(unittest.TestCase):
         reader, fake = self.make()
         result = self.clock.run(reader.read(CHANNEL, LIST_MM, ["SideUser"], max_pages=3))
         self.assertEqual([page.page for page in result.pages], [1, 2, 3])
+
+    def test_a_label_leads_every_line(self):
+        reader, fake = self.make(edit=False, replies=lambda mid, ref: list_message(mid, reference=ref))
+        lines = []
+        reader._label, reader._log = "Max perks", lambda text, *_level: lines.append(text)
+
+        async def run():
+            result = await reader.open(CHANNEL, LIST_MMZ_PAID, ["SideUser"])
+            return await result.pager.next()
+
+        self.assertIsNone(self.clock.run(run()))
+        self.assertEqual(fake.sent, ["$mmz%-z="])
+        self.assertTrue(lines)
+        self.assertEqual([line for line in lines if not line.startswith("Max perks")], [])
 
     def test_edit_timeout(self):
         reader, fake = self.make(edit=False)

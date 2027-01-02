@@ -190,6 +190,7 @@ There is support for:
 * `$oc`
 * `$oq`
 * `$ot`
+* finishing characters' perks with `$oiall`
 
 If multiple eligible Kakera show up together, MudaRemote can use your configured priority instead of just clicking randomly.
 

@@ -1,4 +1,4 @@
-"""Read this account's own harem lists (``$mm``, ``$mmz-``, ``$mmrk``, ``$mmi``).
+"""Read this account's own harem lists (``$mm``, ``$mmz-``, ``$mmz%-z=``, ``$mmrk``, ``$mmi``).
 
 Pure parsing plus a small pager; nothing here imports discord. Messages are
 read duck-typed (``id``, ``channel.id``/``channel_id``, ``embeds``,
@@ -9,6 +9,11 @@ Shapes (the owner's screenshots):
 
 * ``$mm`` / ``$mmz-``: author «<user>'s harem», one NAME per description line,
   footer «Page i / N».
+* ``$mmz%-z=`` (``$mmz=`` before): the same with the spheres paid for each character's perks,
+  highest first: «Some Name **23,200** sp»; a percentage may end the line.
+  Page 1 starts with «Total invested: **551,000** <sphere>». After the
+  upgraded characters come all the others (214 pages, 26 of them upgraded).
+* A list without characters: «(No results)», no footer, no buttons.
 * ``$mmrk``: header lines («AVG: 4,541», «Top 15 value: 183», «Total value:
   2,610,402 <kakera>»), then «#rank - Name 81,012 ka» lines (ranks are claim
   ranks, not consecutive), footer «Page i / N».
@@ -34,13 +39,31 @@ import unicodedata
 from dataclasses import dataclass, field
 from typing import Callable, List, Optional, Tuple
 
-from .totals import NUMBER, parse_amount
+from .bot_reply import within
+from .totals import NUMBER, SPHERES, emoji_kind, parse_amount
 
 LIST_MM = "mm"
 LIST_MMZ = "mmz-"
+LIST_MMZ_PAID = "mmz="
+LIST_MMZ_10 = "mmz-10"
 LIST_MMRK = "mmrk"
 LIST_MMI = "mmi"
-LIST_KINDS = (LIST_MM, LIST_MMZ, LIST_MMRK, LIST_MMI)
+LIST_KINDS = (LIST_MM, LIST_MMZ, LIST_MMZ_PAID, LIST_MMZ_10, LIST_MMRK, LIST_MMI)
+# What is written for a list whose command is no longer its (stored) name.
+LIST_COMMANDS = {LIST_MMZ_PAID: "mmz%-z="}
+
+
+# A list command the player wrote: «own:» and what is typed, without the prefix.
+OWN_LIST = "own:"
+
+
+def is_own_list(kind) -> bool:
+    return str(kind).startswith(OWN_LIST)
+
+
+def list_command(kind) -> str:
+    return kind[len(OWN_LIST):] if is_own_list(kind) else LIST_COMMANDS.get(kind, kind)
+
 
 REPLY_TIMEOUT_SECONDS = 15.0
 EDIT_TIMEOUT_SECONDS = 10.0
@@ -49,6 +72,8 @@ RETRY_DELAY_SECONDS = (1.5, 3.0)
 
 _CUSTOM_EMOJI = re.compile(r"<a?:[A-Za-z0-9_~]+:\d+>")
 _PAGE_FOOTER = re.compile(r"(?:page|p[aá]gina|seite)\s*(?P<i>\d[\d,]*)\s*/\s*(?P<n>\d[\d,]*)", re.IGNORECASE)
+# The same number without the word before it, at the end of a list's footer: «… ~~ 2 / 7».
+_PLAIN_FOOTER = re.compile(r"(?<![\d.,/])(?P<i>\d{1,5}|\d{1,3},\d{3})\s*/\s*(?P<n>\d{1,5}|\d{1,3},\d{3})\W*$")
 _MMI_FOOTER = re.compile(r"belongs to\s+(?P<owner>.+?)\s*~~\s*(?P<i>\d[\d,]*)\s*/\s*(?P<n>\d[\d,]*)", re.IGNORECASE)
 # «Name's harem», «Names' harem» (a name ending in s), and the localized «Harem de/di/von Name».
 _AUTHOR = re.compile(r"^(?P<owner>.+?)(?:'|’)s?\s+harem\b", re.IGNORECASE)
@@ -57,7 +82,14 @@ _AUTHOR_PLAIN = re.compile(r"^(?P<owner>.+?)\s+harem$", re.IGNORECASE)
 _AUTHOR_LOCALIZED = re.compile(r"^har[eé]m\s+(?:de|di|da|do|von|van)\s+(?P<owner>.+?)\s*$", re.IGNORECASE)
 _TOTAL_VALUE = re.compile(r"total value\s*:\s*\**\s*(?P<num>" + NUMBER + r")", re.IGNORECASE)
 _RANK_LINE = re.compile(r"^#(?P<rank>\d+)\s*[-–—]\s*(?P<name>.+?)\s+(?P<num>" + NUMBER + r")\s*ka\s*$", re.IGNORECASE)
-_HEADER_LINE = re.compile(r"^(?:avg|average|top\s*\d+\s*value|total value)\s*:", re.IGNORECASE)
+# «Some Name **23,200** sp»: the bold number ends the name, whatever digits the name holds itself.
+_PAID_BOLD = re.compile(r"^(?P<name>.*\S)?\s*\*\*\s*(?P<num>" + NUMBER + r")\s*\*\*\s*\S{0,60}\s*$")
+_PAID_PLAIN = re.compile(r"^(?P<name>.*?\S)\s+(?P<num>" + NUMBER + r")\s*(?:sp|<a?:(?P<raw>\w+):\d+>|:(?P<shown>\w+):)\s*$",
+                         re.IGNORECASE)
+_PAID_PERCENT = re.compile(r"[\s·:–—-]*[(*\[]*(?P<num>\d{1,3}(?:[.,]\d{1,2})?)\s*%[)*\]]*\s*$")
+FULL_PAID = 30_000  # all perks of one character
+PAID_STEP = 200  # every price of a perk, so every sum of them, is a multiple of this
+_HEADER_LINE = re.compile(r"^(?:avg|average|top\s*\d+\s*value|total value|total invested)\s*:", re.IGNORECASE)
 _CARD_VALUE = re.compile(r"(?:^|·|\s)\s*\**(?P<num>" + NUMBER + r")\**\s*(?:<a?:kakera[A-Za-z0-9_~]*:\d+>|:kakera[A-Za-z0-9_~]*:|ka\b)",
                          re.IGNORECASE)
 
@@ -130,6 +162,47 @@ def has_visible_text(text) -> bool:
     return any(unicodedata.category(ch)[0] in ("L", "N") for ch in str(text or "") if not is_invisible_char(ch))
 
 
+def split_paid(line) -> Tuple[str, Optional[int]]:
+    """«Some Name **23,200** sp» → («Some Name», 23200); a line without spheres → (the whole line, None)."""
+    raw = _text(line)
+    match = _PAID_BOLD.match(raw)
+    if match is None:
+        match = _PAID_PLAIN.match(raw)
+        emoji = match and (match.group("raw") or match.group("shown"))
+        if match and (emoji and emoji_kind(emoji) != SPHERES or (parse_amount(match.group("num")) or 0) % PAID_STEP):
+            match = None  # without the bold only a sum that perks can have cost is one; else it belongs to the name
+    if match is None:
+        return clean_line(raw), None
+    return clean_line(match.group("name") or ""), parse_amount(match.group("num"))
+
+
+def split_paid_percent(line) -> Tuple[str, Optional[int]]:
+    """``split_paid`` for a line that may end with how much of the character is done («… **23,200** sp (77%)»).
+
+    Without the spheres themselves the percentage tells about how many were paid, rounded down.
+    """
+    raw = _text(line)
+    percent = _PAID_PERCENT.search(raw)
+    if percent is None or not percent.start():
+        return split_paid(raw)
+    name, paid = split_paid(raw[:percent.start()])
+    if paid is None:
+        done = float(percent.group("num").replace(",", "."))
+        paid = FULL_PAID if done >= 100 else max(0, int((done - 0.5) * FULL_PAID / 100)) // PAID_STEP * PAID_STEP
+    return name, paid
+
+
+_RANK_BEFORE = re.compile(r"^[\s*_]*#\s*[\d.,]+[\s*_]*[-–—]\s*")
+_KAKERA_AFTER = re.compile(r"\s+\**(?:" + NUMBER + r")\**\s*ka\s*$", re.IGNORECASE)
+
+
+def split_own_line(line) -> Tuple[str, Optional[int]]:
+    """A line of any list that shows spheres: «**#129** - Some Name **1,092** ka **1,000** sp» → («Some Name», 1000)."""
+    raw = _KAKERA_AFTER.sub("", _RANK_BEFORE.sub("", _text(line)))
+    name, paid = split_paid_percent(raw)
+    return _KAKERA_AFTER.sub("", name), paid
+
+
 def owner_from_author(author_text) -> Optional[str]:
     text = clean_line(author_text)
     match = _AUTHOR.match(text) or _AUTHOR_LOCALIZED.match(text) or _AUTHOR_PLAIN.match(text)
@@ -142,7 +215,7 @@ def _is_plain_title(author_text) -> bool:
 
 
 def parse_page_footer(text) -> Optional[Tuple[int, int]]:
-    match = _PAGE_FOOTER.search(_text(text))
+    match = _PAGE_FOOTER.search(_text(text)) or _PLAIN_FOOTER.search(_text(text).strip())
     if not match:
         return None
     return parse_amount(match.group("i")), parse_amount(match.group("n"))
@@ -173,6 +246,7 @@ class HaremPage:
     ranked: Tuple[RankedCharacter, ...] = ()
     total_value: Optional[int] = None
     card_value: Optional[int] = None
+    paid: Tuple[Optional[int], ...] = ()  # $mmz= / $mmz-: spheres paid for each name (None: the line says nothing)
     message_id: object = None
     channel_id: object = None
     plain_title: bool = False  # «Names harem»: ``owner`` may end with the possessive s
@@ -254,6 +328,14 @@ def parse_harem_page(message, kind) -> Optional[HaremPage]:
             return None
         return HaremPage(kind, owner, page, pages, names=tuple(item.name for item in ranked),
                          ranked=tuple(ranked), total_value=total, message_id=message_id, channel_id=channel_id,
+                         plain_title=plain)
+    if kind in (LIST_MMZ, LIST_MMZ_PAID, LIST_MMZ_10) or is_own_list(kind):
+        split = split_own_line if is_own_list(kind) else split_paid if kind == LIST_MMZ else split_paid_percent
+        found = [split(raw) for raw, line in zip(parts["description"].splitlines(), lines) if not _HEADER_LINE.match(line)]
+        found = [(name, paid) for name, paid in found
+                 if has_visible_text(name) and not name.endswith(":")]  # «Total invested: …» in another language
+        return HaremPage(kind, owner, page, pages, names=tuple(name for name, _paid in found),
+                         paid=tuple(paid for _name, paid in found), message_id=message_id, channel_id=channel_id,
                          plain_title=plain)
     names = tuple(line for line in lines if line and has_visible_text(line) and not _HEADER_LINE.match(line))
     return HaremPage(kind, owner, page, pages, names=names, message_id=message_id, channel_id=channel_id,
@@ -501,7 +583,7 @@ class HaremPager:
                         break
                 if incoming is None:
                     try:
-                        incoming = await asyncio.wait_for(queue.get(), timeout=min(remaining, 0.25))
+                        incoming = await within(queue.get(), min(remaining, 0.25))
                     except asyncio.TimeoutError:
                         continue
                 page = parse_harem_page(incoming, self.current.kind)
@@ -545,7 +627,7 @@ class HaremListReader:
     def __init__(self, *, send, click, wait, log: Callable = lambda message, level: None,
                  monotonic=time.monotonic, reply_timeout=REPLY_TIMEOUT_SECONDS,
                  edit_timeout=EDIT_TIMEOUT_SECONDS, click_delay=CLICK_DELAY_SECONDS,
-                 retry_delay=RETRY_DELAY_SECONDS):
+                 retry_delay=RETRY_DELAY_SECONDS, label=""):
         self._send = send
         self._click = click
         self._wait = wait
@@ -555,6 +637,7 @@ class HaremListReader:
         self.edit_timeout = edit_timeout
         self.click_delay = click_delay
         self.retry_delay = retry_delay
+        self._label = label
         self.last_error = ""
         self.hard_stop = False
         self.own_names: Tuple[str, ...] = ()
@@ -563,10 +646,11 @@ class HaremListReader:
         self._replacements = []  # (channel_id, after_id, queue): a new list message instead of an edit
 
     # -- diagnostics -----------------------------------------------------
-    @staticmethod
-    def tag(kind) -> str:
+    def tag(self, kind) -> str:
         """The log label; «Perk 10» makes the $mmz- lines show under the PERK kind."""
-        return "Perk 10 list (${})".format(kind) if kind == LIST_MMZ else "Harem list (${})".format(kind)
+        if self._label:
+            return "{} list (${})".format(self._label, list_command(kind))
+        return "Perk 10 list (${})".format(kind) if kind == LIST_MMZ else "Harem list (${})".format(list_command(kind))
 
     def note(self, message):
         try:
@@ -577,8 +661,8 @@ class HaremListReader:
     def fail(self, kind, reason, seen=""):
         self.last_error = reason
         try:
-            self._log("could not turn the ${} page: {}{}".format(kind, reason, "; seen: {}".format(seen) if seen else ""),
-                      "ERROR")
+            self._log("{}could not turn the ${} page: {}{}".format(
+                self._label + ": " if self._label else "", list_command(kind), reason, "; seen: {}".format(seen) if seen else ""), "ERROR")
         except Exception:
             pass
 
@@ -654,7 +738,7 @@ class HaremListReader:
     # -- reading ---------------------------------------------------------
     async def open(self, channel, kind, own_names, *, prefix="$") -> ListRead:
         """Send ``$<kind>`` and return its first page with a pager."""
-        if kind not in LIST_KINDS:
+        if kind not in LIST_KINDS and not is_own_list(kind):
             return ListRead("failed", "unknown list {}".format(kind))
         if self._pending is not None:
             return ListRead("failed", "another list is being read")
@@ -663,22 +747,22 @@ class HaremListReader:
         queue = asyncio.Queue()
         self._pending = (channel_id, None, queue)
         try:
-            receipt = await self._send(channel, "{}{}".format(prefix or "$", kind))
+            receipt = await self._send(channel, "{}{}".format(prefix or "$", list_command(kind)))
             if not receipt:
-                return ListRead("failed", "the ${} command could not be sent".format(kind))
+                return ListRead("failed", "the ${} command could not be sent".format(list_command(kind)))
             sent_id = _get(receipt, "id")
             self._pending = (channel_id, sent_id, queue)
             self.note("{}: sent {}{}; waiting up to {:.0f} s for this account's list (names: {}).".format(
-                self.tag(kind), prefix or "$", kind, self.reply_timeout, ", ".join(self.own_names) or "none"))
+                self.tag(kind), prefix or "$", list_command(kind), self.reply_timeout, ", ".join(self.own_names) or "none"))
             deadline = self._monotonic() + self.reply_timeout
             rejected = []  # why each harem list seen while waiting was not taken (no ids)
             while True:
                 remaining = deadline - self._monotonic()
                 if remaining <= 0:
                     return ListRead("failed", "no ${} list of this account arrived in time{}".format(
-                        kind, " (seen: {})".format("; ".join(rejected[-3:])) if rejected else " (no list seen)"))
+                        list_command(kind), " (seen: {})".format("; ".join(rejected[-3:])) if rejected else " (no list seen)"))
                 try:
-                    message = await asyncio.wait_for(queue.get(), timeout=min(remaining, 0.5))
+                    message = await within(queue.get(), min(remaining, 0.5))
                 except asyncio.TimeoutError:
                     continue
                 if not _snowflake_after(_get(message, "id"), sent_id):
@@ -694,7 +778,7 @@ class HaremListReader:
                     author = _parts(message) or {}
                     if "harem" in _text(author.get("author")).casefold():
                         self._reject(kind, rejected, "an embed \"{}\" is not a ${} list page".format(
-                            clean_line(author.get("author"))[:80], kind))
+                            clean_line(author.get("author"))[:80], list_command(kind)))
                     continue
                 answers_ours = replied_to is not None and replied_to == sent_id
                 if not page_belongs_to(page, own_names) and not answers_ours:

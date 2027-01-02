@@ -30,6 +30,14 @@ class PlayerDashboardTests(unittest.TestCase):
     def set_token(self, value, key=None):
         return self.dashboard.request("credentials", dict(name="Main", field="token", key=key, value=value))
 
+    def test_the_now_buttons_count_up_their_own_request(self):
+        for action, key in (("perk", "perk10_now_round"), ("max_perks", "max_perks_now_round")):
+            with self.subTest(action=action):
+                before = {k: self.editor.presets["Main"].get(k, 0) for k in ("perk10_now_round", "max_perks_now_round")}
+                self.dashboard.request(action, {"name": "Main"})
+                after = {k: self.editor.presets["Main"].get(k, 0) for k in before}
+                self.assertEqual(after, dict(before, **{key: before[key] + 1}))
+
     def test_one_token_changes_without_touching_the_others(self):
         self.editor.secret_store.get_tokens.return_value = ["first", "second", "third"]
         for key, value, expected in ((token_key("second"), "new", ["first", "new", "third"]),

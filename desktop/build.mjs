@@ -9,6 +9,7 @@ execFileSync("python", ["../android/generate_schema.py", "..", temp])
 const {fields} = JSON.parse(readFileSync(join(temp, "android_schema.json"), "utf8"))
 fields.inactive_hours = {label:"Inactive hours", section:"Timing and Humanization", default:[], type:"json"}
 Object.assign(fields.kakera_power_thresholds, {type:"json", default:{}})
+fields.max_perks_list.description = "Pick one, or write your own $mm list that shows spheres, such as $mmz-20."
 fields.series_wishlist.section = "Wishlist and Farming"
 const layout = await build({ entryPoints: ["settings.ts"], bundle:true, write:false, format:"esm" })
 const {layoutProblems} = await import("data:text/javascript;base64," + Buffer.from(layout.outputFiles[0].contents).toString("base64"))

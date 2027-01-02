@@ -458,6 +458,7 @@ function App(){
      <section>{g.keys.map(setting)}
       {!query&&g.title==='Startup'&&<div className="row"><p className="flex-1">Send the fast setup message one more time.</p><button disabled={dirty||busy||!get('fast_setup')} onClick={()=>run('rearm')}>Send again</button></div>}
       {!query&&g.title==='Perk 10'&&<div className="row"><p className="flex-1">Run one upgrade now, even with the switch off.</p><button disabled={dirty||busy} onClick={()=>run('perk')}>Upgrade now</button></div>}
+      {!query&&g.title==='Max perks ($oiall)'&&<div className="row"><p className="flex-1">Run once now with these settings, even with the switch off.</p><button disabled={dirty||busy} onClick={()=>run('max_perks')}>Maximize now</button></div>}
      </section></React.Fragment>)}
     {!!query&&!sections.length&&<section><p className="p-5">Nothing found. Try a command such as $dk, or a shorter word.</p></section>}
    </div></div>}

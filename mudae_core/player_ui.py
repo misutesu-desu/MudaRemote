@@ -460,13 +460,14 @@ class Dashboard:
             self._edited(name)
             editor.select_preset(name)
             return self._state()
-        if action in ("rearm", "perk"):
+        if action in ("rearm", "perk", "max_perks"):
             source = editor.presets[name]
             updated = dict(source)
             if action == "rearm":
                 rearm(updated)
             else:
-                updated["perk10_now_round"] = setup_round(source.get("perk10_now_round", 0)) + 1
+                key = "perk10_now_round" if action == "perk" else "max_perks_now_round"
+                updated[key] = setup_round(source.get(key, 0)) + 1
             payload = dict(changes={k: v for k, v in updated.items() if source.get(k) != v},
                            before=self._values(name))
             action = "save"

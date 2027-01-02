@@ -96,10 +96,21 @@ function RollType({value,label,update}:Props){
 }
 
 /** Settings whose saved shape needs more than one plain field. */
+const maxPerkLists:Record<string,string>={'mmz=':'Upgraded, not maxed yet ($mmz%-z=)','mmz-':'Not upgraded at all ($mmz-)',
+ hybrid:'Hybrid: upgraded first, then not upgraded','mmz-10':'Without perk 10 ($mmz-10)'}
+/** One of the lists above, or a $mm command of the player's own. */
+function MaxPerksList({value,label,update}:Props){
+ const text=String(value??''), own=!(text in maxPerkLists)
+ return <div className="stack"><select aria-label={label} value={own?'own':text} onChange={e=>update(e.target.value==='own'?'$mmz-':e.target.value)}>
+   {Object.entries(maxPerkLists).map(([k,v])=><option key={k} value={k}>{v}</option>)}<option value="own">Your own list</option></select>
+  {own&&<input aria-label="Your own list" placeholder="$mmz-20" value={text} onChange={e=>update(e.target.value)}/>}</div>
+}
+
 export const special:Record<string,(props:Props)=>React.ReactElement>={
  roll_command:RollType, reactive_kakera_delay_range:Range, inactive_hours:Hours, kakera_power_thresholds:Powers, claim_rounds_thresholds:Rounds,
  kakera_emojis:pick(kakera), chaos_emojis:pick(kakera), sphere_perk_emojis:pick(kakera), op5_kakera_emojis:pick(kakera), mk_kakera_emojis:pick(kakera),
  kakera_priority_order:pick(kakera,true), sphere_click_targets:pick(spheres), oh_priority_order:pick(spheres,true), oc_reward_priority_order:pick(spheres,true),
+ max_perks_list:MaxPerksList,
  webhook_log_types:p=><Choices {...p} options={['ERROR','WARN','CLAIM','KAKERA','INFO','CHECK','RESET','DEBUG','ALL']}/>,
  debug_log_categories:p=><Choices {...p} options={['all','claim','kakera','roll','status','sphere','coordination','other']}/>,
 }

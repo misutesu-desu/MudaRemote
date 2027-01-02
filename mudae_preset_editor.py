@@ -32,6 +32,7 @@ try:
     from mudae_core.fast_setup import rearm, setup_round
     from mudae_core.filters import split_dollar_names
     from mudae_core.key_limit import normalize_scope
+    from mudae_core.max_perks import OWN_LIST_RULE, OWN_LISTS_MAX, own_list
     from mudae_core.running_bots import end_process_tree, running_bots, stop as stop_running_bot
     from mudae_core.secrets import SecretStoreError
     from mudae_core.versioning import (
@@ -54,6 +55,7 @@ except (ModuleNotFoundError, ImportError) as core_error:
     from mudae_core.fast_setup import rearm, setup_round
     from mudae_core.filters import split_dollar_names
     from mudae_core.key_limit import normalize_scope
+    from mudae_core.max_perks import OWN_LIST_RULE, OWN_LISTS_MAX, own_list
     from mudae_core.running_bots import end_process_tree, running_bots, stop as stop_running_bot
     from mudae_core.secrets import SecretStoreError
     from mudae_core.versioning import (
@@ -658,6 +660,13 @@ BOT_SCRIPT = os.path.join(get_base_path(), "mudae_bot.py")
 RESTART_WAIT_SECONDS = 15  # for a bot to close before it is opened again
 
 # Default values (for display hints)
+MAX_PERKS_LIST_CHOICES = {
+    "mmz=": "Upgraded, not maxed yet ($mmz%-z=)",
+    "mmz-": "Not upgraded at all ($mmz-)",
+    "hybrid": "Hybrid: upgraded first, then not upgraded",
+    "mmz-10": "Without perk 10 ($mmz-10)",
+}
+
 DEFAULTS = {
     "token": "",
     "additional_tokens": "",
@@ -692,6 +701,12 @@ DEFAULTS = {
     "perk10_daily_cap": 3,
     "perk10_amount": 0,
     "perk10_now_round": 0,
+    "auto_max_perks": False,
+    "max_perks_min_spheres": 30000,
+    "max_perks_list": "mmz=",
+    "max_perks_keep_spheres": 0,
+    "max_perks_daily_cap": 3,
+    "max_perks_now_round": 0,
     "roll_speed": 0.4,
     "snipe_delay": 2,
     "series_snipe_delay": 3,
@@ -1335,6 +1350,7 @@ class PresetEditor:
         self.current_preset = None
         self._fast_setup_draft = None
         self._perk10_now_round_draft = None
+        self._max_perks_now_round_draft = None
         self.widgets = {}  # Store widget references for data binding
         self.settings_fields = []  # References for real-time search/filter
         self.subframe_controls = {}  # Map of subframe -> control_key
@@ -3340,6 +3356,36 @@ class PresetEditor:
             bg_color=BG_PANEL, fg_color=TEXT_MAIN, hover_bg=BG_INPUT,
         ).pack(anchor=tk.W)
         self._register_settings_widget(perk10_frame.content, perk10_button_row, "Upgrade perk 10 now", "perk10_now_round")
+        max_frame = CollapsibleLabelFrame(power_frame.content, text="Max perks", start_open=False)
+        max_frame.pack(fill=tk.X, pady=(5, 10))
+        self.add_checkbox(
+            max_frame.content, "auto_max_perks", "Maximize characters' perks (spends spheres with $oiall)",
+            description="Brings a character up to its 30,000 spheres, then the next one on the list. Perk 10 goes first.",
+        )
+        self.add_number_field(
+            max_frame.content, "max_perks_min_spheres", "When spheres reach this amount or more", 30000,
+            description="Starts by itself when this many spheres are free, then uses them all.",
+        )
+        self.add_choice_field(
+            max_frame.content, "max_perks_list", "Characters to take", dict(MAX_PERKS_LIST_CHOICES),
+            description="Pick one, or add your own $mm list that shows spheres and pick that.",
+        )
+        self.add_own_lists("max_perks_list")
+        self.add_number_field(
+            max_frame.content, "max_perks_keep_spheres", "Spheres to leave untouched", 0,
+            description="It never spends below this number.",
+        )
+        self.add_number_field(
+            max_frame.content, "max_perks_daily_cap", "Runs a day", 3,
+            description="It starts by itself at most this often in one day.",
+        )
+        max_button_row = tk.Frame(max_frame.content, bg=self._get_parent_bg(max_frame.content))
+        max_button_row.pack(fill=tk.X, pady=5)
+        self.create_flat_button(
+            max_button_row, "Maximize perks now", self._request_max_perks,
+            bg_color=BG_PANEL, fg_color=TEXT_MAIN, hover_bg=BG_INPUT,
+        ).pack(anchor=tk.W)
+        self._register_settings_widget(max_frame.content, max_button_row, "Maximize perks now", "max_perks_now_round")
         self.add_checkbox(power_frame.content, "dk_power_management", "Smart Power Refill (Uses $dk right when a kakera needs more power than you have. Needs Auto $dk)")
         self.add_text_field(
             power_frame.content, "dk_schedule_time",
@@ -3593,6 +3639,7 @@ class PresetEditor:
         container.pack(fill=tk.X, pady=5)
         ttk.Label(container, text=label).pack(anchor=tk.W)
         var = tk.StringVar(value=DEFAULTS[key])
+        var.choice_container = container
         self.widgets[key] = var
         for value, text in choices.items():
             ttk.Radiobutton(container, text=text, value=value, variable=var, command=self.mark_dirty).pack(anchor=tk.W, padx=20)
@@ -3601,6 +3648,55 @@ class PresetEditor:
         self._register_settings_widget(
             parent, container, " ".join([label, *choices.values(), description or ""]), key,
         )
+
+    def add_own_lists(self, key):
+        """Under a choice: the commands the player added, each to pick or remove, and a line to add one."""
+        var = self.widgets[key]
+        var.own_lists = []
+        container = var.choice_container
+        rows = ttk.Frame(container)
+        rows.pack(fill=tk.X)
+        line = ttk.Frame(container)
+        line.pack(fill=tk.X, padx=20, pady=(4, 0))
+        entry = ttk.Entry(line, width=30)
+        entry.pack(side=tk.LEFT)
+        problem = ttk.Label(container, text="", foreground=COLOR_DANGER, wraplength=600)
+
+        def show():
+            for child in rows.winfo_children():
+                child.destroy()
+            for command in var.own_lists:
+                row = ttk.Frame(rows)
+                row.pack(fill=tk.X, padx=20)
+                ttk.Radiobutton(row, text=command, value=command, variable=var, command=self.mark_dirty).pack(side=tk.LEFT)
+                ttk.Button(row, text="Remove", command=lambda text=command: remove(text)).pack(side=tk.LEFT, padx=8)
+
+        def remove(command):
+            var.own_lists.remove(command)
+            if var.get() == command:
+                var.set(DEFAULTS[key])
+            self.mark_dirty()
+            show()
+
+        def add(_event=None):
+            command = own_list(entry.get())
+            if not command or (command not in var.own_lists and len(var.own_lists) >= OWN_LISTS_MAX):
+                problem.configure(text="At most {} commands.".format(OWN_LISTS_MAX) if command else "It {}.".format(OWN_LIST_RULE))
+                problem.pack(anchor=tk.W, padx=20)
+                return "break"
+            problem.pack_forget()
+            entry.delete(0, tk.END)
+            same = next((value for value, text in MAX_PERKS_LIST_CHOICES.items() if text.endswith("({})".format(command))), None)
+            if not same and command not in var.own_lists:
+                var.own_lists.append(command)
+            var.set(same or command)
+            self.mark_dirty()
+            show()
+            return "break"
+
+        entry.bind("<Return>", add)
+        ttk.Button(line, text="Add your own", command=add).pack(side=tk.LEFT, padx=8)
+        var.show_own_lists = show
 
     def add_checkbox(self, parent, key, label, description=None):
         """Add a checkbox."""
@@ -3891,6 +3987,7 @@ class PresetEditor:
         data = self.presets[preset_name]
         self._fast_setup_draft = None
         self._perk10_now_round_draft = None
+        self._max_perks_now_round_draft = None
 
         # Update title
         self.title_label.config(text=preset_name)
@@ -3919,6 +4016,7 @@ class PresetEditor:
                     "max_claim_rank", "max_like_rank", "hybrid_panic_instant_claim_min_kakera",
                     "hybrid_panic_instant_claim_max_rank", "oh_unknown_explore_clicks", "sphere_collect_any_last",
                     "perk10_min_spheres", "perk10_max_characters", "perk10_daily_cap", "perk10_amount",
+                    "max_perks_min_spheres", "max_perks_keep_spheres", "max_perks_daily_cap",
                     "scrap_target_id", "slash_claim_target", "kl_amount", "kl_arlp_every", "scrap_amount",
                     "loot_min_cooldown", "loot_max_cooldown", "slash_claim_limit", "slash_claim_window_minutes"]:
             if key in self.widgets:
@@ -3940,9 +4038,19 @@ class PresetEditor:
             self.widgets["loot_mode"].set(data.get("loot_mode", "off"))
         if "key_limit_pause_scope" in self.widgets:
             self.widgets["key_limit_pause_scope"].set(normalize_scope(data.get("key_limit_pause_scope")))
+        if "max_perks_list" in self.widgets:
+            chosen = data.get("max_perks_list")
+            chosen = chosen if chosen in MAX_PERKS_LIST_CHOICES else own_list(chosen) or DEFAULTS["max_perks_list"]
+            added = data.get("max_perks_own_lists")
+            added = [text for text in map(own_list, added if isinstance(added, list) else []) if text]
+            if chosen not in MAX_PERKS_LIST_CHOICES and chosen not in added:
+                added.append(chosen)
+            self.widgets["max_perks_list"].own_lists = added
+            self.widgets["max_perks_list"].set(chosen)
+            self.widgets["max_perks_list"].show_own_lists()
 
         # Populate boolean fields
-        for key in ["rolling", "use_slash_rolls", "pause_on_key_limit", "fast_setup", "auto_perk10", "snipe_mode", "snipe_ignore_min_kakera_reset",
+        for key in ["rolling", "use_slash_rolls", "pause_on_key_limit", "fast_setup", "auto_perk10", "auto_max_perks", "snipe_mode", "snipe_ignore_min_kakera_reset",
                     "series_snipe_mode", "series_snipe_only_self_rolls", "kakera_snipe_mode", "kakera_reaction_snipe_mode",
                     "reactive_snipe_on_own_rolls", "key_mode", "only_chaos", "perk_eight_only", "shop_perk_7_only",
                     "auto_free_claim",
@@ -4156,6 +4264,14 @@ class PresetEditor:
         self._perk10_now_round_draft += 1
         self.mark_dirty()
 
+    def _request_max_perks(self):
+        if not self.current_preset:
+            return
+        if self._max_perks_now_round_draft is None:
+            self._max_perks_now_round_draft = setup_round(self.presets[self.current_preset].get("max_perks_now_round", 0))
+        self._max_perks_now_round_draft += 1
+        self.mark_dirty()
+
     def save_current_preset(self, show_success=True, require_runtime=False):
         """Save the current form data to the preset."""
         if not self.current_preset:
@@ -4173,6 +4289,11 @@ class PresetEditor:
             if now_round is None:
                 now_round = self.presets[self.current_preset].get("perk10_now_round", 0)
             data["perk10_now_round"] = now_round
+        if "auto_max_perks" in self.widgets:
+            max_perks_round = self._max_perks_now_round_draft
+            if max_perks_round is None:
+                max_perks_round = self.presets[self.current_preset].get("max_perks_now_round", 0)
+            data["max_perks_now_round"] = max_perks_round
 
         resolved_token = self.widgets["token"].get().strip() if "token" in self.widgets else ""
         additional_token_text = (
@@ -4214,13 +4335,14 @@ class PresetEditor:
                     "hybrid_panic_instant_claim_min_kakera", "hybrid_panic_instant_claim_max_rank",
                     "oh_unknown_explore_clicks", "sphere_collect_any_last", "kl_amount", "kl_arlp_every", "scrap_amount",
                     "perk10_min_spheres", "perk10_max_characters", "perk10_daily_cap", "perk10_amount",
+                    "max_perks_min_spheres", "max_perks_keep_spheres", "max_perks_daily_cap",
                     "loot_min_cooldown", "loot_max_cooldown", "slash_claim_limit", "slash_claim_window_minutes"]
         for key in numeric_keys:
             if key in self.widgets:
                 value = self.widgets[key].get().strip()
                 if value:
                     try:
-                        if key in {"perk10_min_spheres", "perk10_max_characters", "perk10_daily_cap", "perk10_amount"}:
+                        if key in {"max_perks_min_spheres", "max_perks_keep_spheres", "max_perks_daily_cap", "perk10_min_spheres", "perk10_max_characters", "perk10_daily_cap", "perk10_amount"}:
                             data[key] = int(value.replace(",", ""))
                             continue
                         if key in {"kl_amount", "kl_arlp_every", "scrap_amount", "slash_claim_limit", "slash_claim_window_minutes"}:
@@ -4287,9 +4409,12 @@ class PresetEditor:
             data["loot_mode"] = self.widgets["loot_mode"].get()
         if "key_limit_pause_scope" in self.widgets:
             data["key_limit_pause_scope"] = self.widgets["key_limit_pause_scope"].get()
+        if "max_perks_list" in self.widgets:
+            data["max_perks_list"] = self.widgets["max_perks_list"].get()
+            data["max_perks_own_lists"] = list(getattr(self.widgets["max_perks_list"], "own_lists", ()))
 
         # Collect boolean fields
-        for key in ["rolling", "use_slash_rolls", "pause_on_key_limit", "fast_setup", "auto_perk10", "snipe_mode", "snipe_ignore_min_kakera_reset",
+        for key in ["rolling", "use_slash_rolls", "pause_on_key_limit", "fast_setup", "auto_perk10", "auto_max_perks", "snipe_mode", "snipe_ignore_min_kakera_reset",
                     "series_snipe_mode", "series_snipe_only_self_rolls", "kakera_snipe_mode", "kakera_reaction_snipe_mode",
                     "reactive_snipe_on_own_rolls", "key_mode", "only_chaos", "perk_eight_only", "shop_perk_7_only",
                     "auto_free_claim",
@@ -4458,6 +4583,7 @@ class PresetEditor:
         if saved:
             self._fast_setup_draft = None
             self._perk10_now_round_draft = None
+            self._max_perks_now_round_draft = None
         return saved
 
     def _manage_autostart(self, preset_name, enable):
