@@ -272,18 +272,29 @@ class BotInstance:
             self._state = InstanceState.STARTING
             self._stop_event.clear()
             self._error = None
+            announced = threading.Event()
+
+            def run_once_announced():
+                # A quick bot would otherwise report "running" before "starting" is out.
+                while not announced.wait(0.05) and not self._stop_event.is_set():
+                    pass
+                self._run_lifecycle()
+
             self._thread = threading.Thread(
-                target=self._run_lifecycle,
+                target=run_once_announced,
                 name=f"BotInstance-{self.instance_id}", daemon=False,
             )
             self._thread.start()
-        if self._watchdog is not None:
-            self._watchdog.start()
+        try:
+            if self._watchdog is not None:
+                self._watchdog.start()
 
-        self._emit_event("state_change", {
-            "old_state": old_state.value,
-            "new_state": InstanceState.STARTING.value,
-        })
+            self._emit_event("state_change", {
+                "old_state": old_state.value,
+                "new_state": InstanceState.STARTING.value,
+            })
+        finally:
+            announced.set()
 
         if block:
             # Wait for RUNNING or FAILED
