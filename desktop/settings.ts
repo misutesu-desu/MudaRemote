@@ -23,6 +23,7 @@ export const categories:Category[] = [
   {title:'Before the claim reset',keys:['snipe_ignore_min_kakera_reset','enable_hybrid_panic_claim','hybrid_panic_instant_claim_min_kakera','hybrid_panic_instant_claim_max_rank','panic_roll_minutes','lurker_mode','lurker_final_round_only']},
   {title:'Claim restore ($rt)',keys:['auto_rt_enabled','rt_min_kakera','rt_ignore_min_kakera_for_wishlist','rt_only_self_rolls','rt_valuable_roll_enabled','rt_valuable_roll_min_kakera','auto_rt_after_claim','rt_in_command_channel']},
   {title:'Claim emojis',keys:['claim_emojis','randomized_claim_reactions']},
+  {title:'Harem pages for the main account ($give)',keys:['auto_give_harem','harem_give_trigger','harem_give_pages','harem_give_characters','harem_give_value','harem_give_pages_text','harem_keep_first_pages','harem_check_hours','harem_give_daily_cap']},
  ]},
  {title:'Sniping',hint:'Characters other people roll.',groups:[
   {title:'Wished characters',keys:['snipe_mode','snipe_delay']},
@@ -37,6 +38,7 @@ export const categories:Category[] = [
   {title:'Only click when',hint:'With nothing turned on, every crystal counts.',keys:['kakera_filter_match_mode','only_chaos','perk_eight_only','shop_perk_7_only','mk_only','op_perk_5_only','wish_starwish_kakera_only']},
   {title:'Power and $dk',keys:['auto_dk_enabled','auto_dk_min_power','dk_power_management','dk_schedule_time','max_dk_power','kakera_power_thresholds']},
   {title:'Crystal colors',keys:['kakera_emojis','kakera_priority_order','chaos_emojis','sphere_perk_emojis','op5_kakera_emojis','mk_kakera_emojis']},
+  {title:'Give kakera to the main account ($givek)',keys:['auto_give_kakera','give_kakera_threshold','give_kakera_amount_mode','give_kakera_daily_cap']},
  ]},
  {title:'Spheres',hint:'Sphere games, sphere buttons and perk 10.',groups:[
   {title:'All games',keys:['sphere_games_daily_only']},
@@ -46,6 +48,7 @@ export const categories:Category[] = [
   {title:'Trace ($ot)',keys:['auto_ot_enabled','ot_wait_enabled','ot_wait_count']},
   {title:'Sphere buttons',keys:['sphere_click_targets','sphere_collect_any_last']},
   {title:'Perk 10',keys:['auto_perk10','perk10_min_spheres','perk10_max_characters','perk10_daily_cap','perk10_amount']},
+  {title:'Give spheres to the main account ($givesp)',keys:['auto_give_spheres','spheres_keep','sphere_give_interval_min']},
  ]},
  {title:'Keys and divorce',hint:'Key farming, the farming loop and automatic divorces.',groups:[
   {title:'Keys',keys:['key_mode']},
@@ -96,6 +99,10 @@ export const needs:Record<string,string> = {
  auto_divorce_max_kakera:'auto_divorce_enabled', auto_divorce_series:'auto_divorce_enabled', auto_divorce_protect_wishes:'auto_divorce_enabled',
  auto_divorce_blacklist:'auto_divorce_enabled', auto_divorce_blacklist_series:'auto_divorce_enabled',
  humanization_window_minutes:'humanization_enabled', humanization_inactivity_seconds:'humanization_enabled',
+ give_kakera_threshold:'auto_give_kakera', give_kakera_amount_mode:'auto_give_kakera', give_kakera_daily_cap:'auto_give_kakera',
+ spheres_keep:'auto_give_spheres', sphere_give_interval_min:'auto_give_spheres',
+ harem_give_trigger:'auto_give_harem', harem_give_pages:'auto_give_harem', harem_give_characters:'auto_give_harem', harem_give_value:'auto_give_harem',
+ harem_give_pages_text:'auto_give_harem', harem_keep_first_pages:'auto_give_harem', harem_check_hours:'auto_give_harem', harem_give_daily_cap:'auto_give_harem',
  fast_setup_message:'fast_setup',
  debug_log_categories:'debug_mode',
 }
