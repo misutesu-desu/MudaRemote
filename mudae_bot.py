@@ -399,6 +399,7 @@ _install_discord_login_fallbacks()
 
 from mudae_core.claiming import restore_rule, restore_skip_reason, rt_not_used_line, valuable_rt_line
 from mudae_core.fast_setup import FastSetup
+from mudae_core.harem_give_service import HaremGiveService
 from mudae_core.perk_upgrade import Perk10Settings, PerkUpgrader, sphere_games_pending
 from mudae_core import manual_commands as _manual
 from mudae_core import loop_watchdog as _loop_watchdog
@@ -1454,6 +1455,7 @@ def run_bot(preset_name, preset_data, log_function=print_log):
             if changed.intersection(("auto_perk10", "perk10_min_spheres", "perk10_max_characters",
                                      "perk10_daily_cap", "perk10_amount")):
                 schedule_perk10("settings changed")
+            client.harem_give.settings_changed(set(changed))
             if "perk10_now_round" in changed and client.perk10_now_round > previous_perk10_now_round:
                 client.loop.create_task(run_perk10_now())
             if "pause_on_key_limit" in changed and not client.pause_on_key_limit:
@@ -3811,6 +3813,8 @@ def run_bot(preset_name, preset_data, log_function=print_log):
                 log=log_perk10,
             )
             client.loop.create_task(perk10_schedule_task())
+            client.harem_give.signed_in(user_id, store=_get_account_state_store(), click=guarded_click)
+            client.loop.create_task(harem_give_schedule_task())
 
         if client.rolling_enabled:
             if not client.skip_initial_commands:
@@ -5258,6 +5262,7 @@ def run_bot(preset_name, preset_data, log_function=print_log):
         if client.is_paused or key_limit_blocks(client, AREA_OTHER) or is_maintenance_active(): return
         if getattr(client, 'is_claiming', False): return
         if getattr(client, 'is_processing_cycle', False): return
+        if client.harem_give.holds: return
         if (
             float(getattr(client, '_status_cycle_not_before_monotonic', 0.0) or 0.0) > time.monotonic()
             and not status_dirty_fields(client)
@@ -6869,6 +6874,10 @@ def run_bot(preset_name, preset_data, log_function=print_log):
         if client.perk_upgrader is not None and client.perk_upgrader.active:
             BotLogger.log("Own roll batch deferred: a perk-10 upgrade is in progress.", preset_name, "DEBUG", client)
             mark_status_dirty(client, {"rolls"}, reason="perk10-busy")
+            return
+        if client.harem_give.holds:
+            BotLogger.log("Own roll batch deferred: harem pages are being given.", preset_name, "DEBUG", client)
+            mark_status_dirty(client, {"rolls"}, reason="harem-give-busy")
             return
         client.interrupt_rolling = False
         client._roll_interrupt_reason = None
@@ -9053,6 +9062,8 @@ def run_bot(preset_name, preset_data, log_function=print_log):
                                     status_seen=client._perk10_sphere_status_seen)
 
     def perk10_busy_reason():
+        if client.harem_give.holds:
+            return "giving harem pages"
         return manual_busy_reason() or ("rolling or claiming" if claim_critical_work_pending() else None)
 
     def auto_perk10_busy_reason():
@@ -9149,6 +9160,42 @@ def run_bot(preset_name, preset_data, log_function=print_log):
                     return
                 await asyncio.sleep(60.0)
 
+    def harem_give_busy_reason():
+        """Why this account can neither give nor receive harem pages right now."""
+        if client.is_paused or key_limit_blocks(client, AREA_OTHER):
+            return "paused"
+        if client.loot_automation is not None:
+            return "loot mode"
+        if is_maintenance_active():
+            return "maintenance"
+        if is_inactive_hour():
+            return "inactive hours"
+        upgrader = client.perk_upgrader
+        if upgrader is not None and (upgrader.active or upgrader.reader.active):
+            return "upgrading perk 10"
+        if claim_critical_work_pending() or getattr(client, "is_processing_cycle", False):
+            return "rolling, claiming or checking $tu"
+        return manual_busy_reason()
+
+    def running_accounts():
+        with _active_clients_lock:
+            return list(_active_clients)
+
+    client.harem_give = HaremGiveService(
+        client, send=guarded_send, delay=active_delay,
+        log=lambda message, level: BotLogger.log(message, preset_name, level, client),
+        channel=_resolve_administrative_command_channel, own_names=own_display_names,
+        busy=harem_give_busy_reason, wake=wake_status_loop, accounts=running_accounts,
+    )
+
+    async def harem_give_schedule_task():
+        while not client.is_closed():
+            client.harem_give.schedule("schedule")
+            if not await active_delay(600.0):
+                if client.is_closed() or getattr(client, "_runtime_stopping", False):
+                    return
+                await asyncio.sleep(60.0)
+
     def bot_message_text(message):
         parts = [str(getattr(message, "content", "") or "")]
         for embed in getattr(message, "embeds", ()) or ():
@@ -9214,6 +9261,8 @@ def run_bot(preset_name, preset_data, log_function=print_log):
                 and getattr(getattr(after, 'author', None), 'id', None) == TARGET_BOT_ID
                 and upgrader.reader.wants_edit(after)):
             upgrader.on_edit(after)
+        if getattr(getattr(after, 'author', None), 'id', None) == TARGET_BOT_ID:
+            client.harem_give.on_edit(after)
         client.sphere_runtime.capture_sphere_game_bonus(after)
         observe_sphere_game_result(after)
         schedule_farm_release_after_other_claim(after, previous_message=before)
@@ -9228,6 +9277,7 @@ def run_bot(preset_name, preset_data, log_function=print_log):
         if mudae_command_rejection_matches(payload, message_id, TARGET_BOT_ID):
             if client.perk_upgrader is not None:
                 client.perk_upgrader.on_refused(message_id)
+            client.harem_give.on_refused(message_id)
             client._recent_mudae_command_rejections[message_id] = time.monotonic()
             while len(client._recent_mudae_command_rejections) > 200:
                 client._recent_mudae_command_rejections.pop(next(iter(client._recent_mudae_command_rejections)))
@@ -9266,7 +9316,8 @@ def run_bot(preset_name, preset_data, log_function=print_log):
             return
         channel_id = getattr(payload, 'channel_id', None)
         upgrader = client.perk_upgrader
-        watches_page = upgrader is not None and upgrader.reader.watching(getattr(payload, 'message_id', None))
+        message_id = getattr(payload, 'message_id', None)
+        watches_page = (upgrader is not None and upgrader.reader.watching(message_id)) or client.harem_give.watching(message_id)
         check_wish = (
             client.snipe_mode and channel_id in {client.target_channel_id, *client.snipe_channels}
             and any(key in data for key in ('content', 'embeds', 'components'))
@@ -9279,7 +9330,9 @@ def run_bot(preset_name, preset_data, log_function=print_log):
         except (discord.HTTPException, AttributeError):
             return
         if watches_page and getattr(getattr(message, 'author', None), 'id', None) == TARGET_BOT_ID:
-            upgrader.on_edit(message)
+            if upgrader is not None:
+                upgrader.on_edit(message)
+            client.harem_give.on_edit(message)
         if check_wish:
             await process_edited_wish(message)
 
@@ -9327,6 +9380,7 @@ def run_bot(preset_name, preset_data, log_function=print_log):
             return
         client.manual_watch.begin(kind, word, channel_id, message_id, content)
         if kind == _manual.ANSWER:
+            client.harem_give.answered_by_hand(channel_id)
             return
 
         total = None
@@ -9364,6 +9418,8 @@ def run_bot(preset_name, preset_data, log_function=print_log):
                     upgrader.on_message(message, bot_message_text(message))
                 except Exception as error:
                     log_perk10(f"Perk 10 message error: {error}", "WARN")
+            if client.harem_give.holds and message.author.id == TARGET_BOT_ID:
+                client.harem_give.on_message(message, bot_message_text(message))
         try:
             observe_manual_activity(message)
         except Exception as error:

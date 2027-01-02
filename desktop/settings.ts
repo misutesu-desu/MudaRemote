@@ -8,6 +8,7 @@ export const categories:Category[] = [
   {title:'Channels',keys:['channel_id','command_channel_id']},
   {title:'Accounts',keys:['token','tokens','main_account_id']},
   {title:'Prefixes',keys:['mudae_prefix','prefix']},
+  {title:'Harem pages for the main account ($give)',keys:['auto_give_harem','harem_give_trigger','harem_give_pages','harem_give_characters','harem_give_value','harem_give_pages_text','harem_keep_first_pages','harem_check_hours','harem_give_daily_cap']},
  ]},
  {title:'Rolling',hint:'What it rolls, how fast, and which stored rolls it uses.',groups:[
   {title:'Rolls',keys:['rolling','roll_command','use_slash_rolls','roll_speed','skip_initial_commands']},
@@ -97,6 +98,8 @@ export const needs:Record<string,string> = {
  auto_divorce_blacklist:'auto_divorce_enabled', auto_divorce_blacklist_series:'auto_divorce_enabled',
  humanization_window_minutes:'humanization_enabled', humanization_inactivity_seconds:'humanization_enabled',
  fast_setup_message:'fast_setup',
+ harem_give_trigger:'auto_give_harem', harem_give_pages:'auto_give_harem', harem_give_characters:'auto_give_harem', harem_give_value:'auto_give_harem',
+ harem_give_pages_text:'auto_give_harem', harem_keep_first_pages:'auto_give_harem', harem_check_hours:'auto_give_harem', harem_give_daily_cap:'auto_give_harem',
  debug_log_categories:'debug_mode',
 }
 

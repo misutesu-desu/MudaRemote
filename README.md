@@ -232,6 +232,8 @@ Each preset keeps its own state but configured accounts can coordinate things li
 
 This is useful if you're already managing multiple Mudae accounts and don't want to run completely separate copies of everything.
 
+An alt can also give its harem pages to your main account with `$give` once its harem is big enough. The main account has to be running in the same app, and it only confirms gifts that are free and come from that alt.
+
 ---
 
 ## 🕒 Timing stuff

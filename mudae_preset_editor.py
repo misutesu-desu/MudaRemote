@@ -692,6 +692,15 @@ DEFAULTS = {
     "perk10_daily_cap": 3,
     "perk10_amount": 0,
     "perk10_now_round": 0,
+    "auto_give_harem": False,
+    "harem_give_trigger": "pages",
+    "harem_give_pages": 2,
+    "harem_give_characters": 150,
+    "harem_give_value": 100000,
+    "harem_check_hours": 6,
+    "harem_give_pages_text": "",
+    "harem_keep_first_pages": 0,
+    "harem_give_daily_cap": 1,
     "roll_speed": 0.4,
     "snipe_delay": 2,
     "series_snipe_delay": 3,
@@ -3340,6 +3349,40 @@ class PresetEditor:
             bg_color=BG_PANEL, fg_color=TEXT_MAIN, hover_bg=BG_INPUT,
         ).pack(anchor=tk.W)
         self._register_settings_widget(perk10_frame.content, perk10_button_row, "Upgrade perk 10 now", "perk10_now_round")
+        harem_frame = CollapsibleLabelFrame(power_frame.content, text="Give harem pages to the main account", start_open=False)
+        harem_frame.pack(fill=tk.X, pady=(5, 10))
+        self.add_checkbox(
+            harem_frame.content, "auto_give_harem", "Give this account's harem pages to the main account ($give)",
+            description="Needs Main Account ID, and the main account running in this app: it answers y. "
+                        "The main account itself never gives.",
+        )
+        self.add_choice_field(
+            harem_frame.content, "harem_give_trigger", "Give when the harem reaches", {
+                "pages": "A number of pages ($mm)",
+                "characters": "A number of characters ($mmi)",
+                "value": "A Kakera value ($mmrk)",
+            },
+            description="Only the number of the chosen kind is used.",
+        )
+        self.add_number_field(harem_frame.content, "harem_give_pages", "Pages needed before a give", 2)
+        self.add_number_field(harem_frame.content, "harem_give_characters", "Characters needed before a give", 150)
+        self.add_number_field(harem_frame.content, "harem_give_value", "Harem value needed before a give", 100000)
+        self.add_text_field(
+            harem_frame.content, "harem_give_pages_text", "Pages to give",
+            description="Empty gives every page. 3 gives the first 3 pages; 1-3 or 2 4 5 gives those pages.",
+        )
+        self.add_number_field(
+            harem_frame.content, "harem_keep_first_pages", "First pages to keep", 0,
+            description="These pages are never given. Put the characters you want to keep on them.",
+        )
+        self.add_number_field(
+            harem_frame.content, "harem_check_hours", "Hours between harem checks", 6,
+            description="Look at the harem at most once in this many hours.",
+        )
+        self.add_number_field(
+            harem_frame.content, "harem_give_daily_cap", "Daily give limit", 1,
+            description="Give at most this many times per day. Pages sent in several messages count as one give.",
+        )
         self.add_checkbox(power_frame.content, "dk_power_management", "Smart Power Refill (Uses $dk right when a kakera needs more power than you have. Needs Auto $dk)")
         self.add_text_field(
             power_frame.content, "dk_schedule_time",
@@ -3919,6 +3962,7 @@ class PresetEditor:
                     "max_claim_rank", "max_like_rank", "hybrid_panic_instant_claim_min_kakera",
                     "hybrid_panic_instant_claim_max_rank", "oh_unknown_explore_clicks", "sphere_collect_any_last",
                     "perk10_min_spheres", "perk10_max_characters", "perk10_daily_cap", "perk10_amount",
+                    "harem_give_pages", "harem_give_characters", "harem_give_value", "harem_check_hours", "harem_keep_first_pages", "harem_give_daily_cap", "harem_give_pages_text",
                     "scrap_target_id", "slash_claim_target", "kl_amount", "kl_arlp_every", "scrap_amount",
                     "loot_min_cooldown", "loot_max_cooldown", "slash_claim_limit", "slash_claim_window_minutes"]:
             if key in self.widgets:
@@ -3938,11 +3982,13 @@ class PresetEditor:
             self.widgets["kakera_filter_match_mode"].set(data.get("kakera_filter_match_mode", "all"))
         if "loot_mode" in self.widgets:
             self.widgets["loot_mode"].set(data.get("loot_mode", "off"))
+        if "harem_give_trigger" in self.widgets:
+            self.widgets["harem_give_trigger"].set(data.get("harem_give_trigger", "pages"))
         if "key_limit_pause_scope" in self.widgets:
             self.widgets["key_limit_pause_scope"].set(normalize_scope(data.get("key_limit_pause_scope")))
 
         # Populate boolean fields
-        for key in ["rolling", "use_slash_rolls", "pause_on_key_limit", "fast_setup", "auto_perk10", "snipe_mode", "snipe_ignore_min_kakera_reset",
+        for key in ["rolling", "use_slash_rolls", "pause_on_key_limit", "fast_setup", "auto_perk10", "auto_give_harem", "snipe_mode", "snipe_ignore_min_kakera_reset",
                     "series_snipe_mode", "series_snipe_only_self_rolls", "kakera_snipe_mode", "kakera_reaction_snipe_mode",
                     "reactive_snipe_on_own_rolls", "key_mode", "only_chaos", "perk_eight_only", "shop_perk_7_only",
                     "auto_free_claim",
@@ -4190,7 +4236,7 @@ class PresetEditor:
 
         # Collect text fields
         # [NEW] Include main_account_id and farm_character in text fields collection
-        for key in ["prefix", "mudae_prefix", "channel_id", "command_channel_id", "forcedivorce_channel_id", "roll_command", "main_account_id", "webhook_url", "scrap_target_id", "slash_claim_target", "dk_schedule_time"]:
+        for key in ["prefix", "mudae_prefix", "channel_id", "command_channel_id", "forcedivorce_channel_id", "roll_command", "main_account_id", "webhook_url", "scrap_target_id", "slash_claim_target", "dk_schedule_time", "harem_give_pages_text"]:
             if key in self.widgets:
                 value = self.widgets[key].get().strip()
                 # Special handling for channel_id
@@ -4214,13 +4260,15 @@ class PresetEditor:
                     "hybrid_panic_instant_claim_min_kakera", "hybrid_panic_instant_claim_max_rank",
                     "oh_unknown_explore_clicks", "sphere_collect_any_last", "kl_amount", "kl_arlp_every", "scrap_amount",
                     "perk10_min_spheres", "perk10_max_characters", "perk10_daily_cap", "perk10_amount",
+                    "harem_give_pages", "harem_give_characters", "harem_give_value", "harem_check_hours", "harem_keep_first_pages", "harem_give_daily_cap",
                     "loot_min_cooldown", "loot_max_cooldown", "slash_claim_limit", "slash_claim_window_minutes"]
         for key in numeric_keys:
             if key in self.widgets:
                 value = self.widgets[key].get().strip()
                 if value:
                     try:
-                        if key in {"perk10_min_spheres", "perk10_max_characters", "perk10_daily_cap", "perk10_amount"}:
+                        if key in {"perk10_min_spheres", "perk10_max_characters", "perk10_daily_cap", "perk10_amount",
+                                   "harem_give_pages", "harem_give_characters", "harem_give_value", "harem_check_hours", "harem_keep_first_pages", "harem_give_daily_cap"}:
                             data[key] = int(value.replace(",", ""))
                             continue
                         if key in {"kl_amount", "kl_arlp_every", "scrap_amount", "slash_claim_limit", "slash_claim_window_minutes"}:
@@ -4285,11 +4333,13 @@ class PresetEditor:
             data["kakera_filter_match_mode"] = self.widgets["kakera_filter_match_mode"].get()
         if "loot_mode" in self.widgets:
             data["loot_mode"] = self.widgets["loot_mode"].get()
+        if "harem_give_trigger" in self.widgets:
+            data["harem_give_trigger"] = self.widgets["harem_give_trigger"].get()
         if "key_limit_pause_scope" in self.widgets:
             data["key_limit_pause_scope"] = self.widgets["key_limit_pause_scope"].get()
 
         # Collect boolean fields
-        for key in ["rolling", "use_slash_rolls", "pause_on_key_limit", "fast_setup", "auto_perk10", "snipe_mode", "snipe_ignore_min_kakera_reset",
+        for key in ["rolling", "use_slash_rolls", "pause_on_key_limit", "fast_setup", "auto_perk10", "auto_give_harem", "snipe_mode", "snipe_ignore_min_kakera_reset",
                     "series_snipe_mode", "series_snipe_only_self_rolls", "kakera_snipe_mode", "kakera_reaction_snipe_mode",
                     "reactive_snipe_on_own_rolls", "key_mode", "only_chaos", "perk_eight_only", "shop_perk_7_only",
                     "auto_free_claim",
