@@ -329,6 +329,44 @@ class DkKakeraRecoveryTests(unittest.IsolatedAsyncioTestCase):
                     if 'kakerainfo' in call.args[0] and '35%' in call.args[0]]
         self.assertEqual(len(warnings), 1, warnings)
 
+    # ---- Spanish $tu with stored $dk ---------------------------------------------------------
+    async def spanish_status(self, power):
+        """A Spanish $tu of a premium user with two stored $dk."""
+        bot = self.bot
+        bot.rolling_enabled = True
+        bot.auto_dk_enabled = True
+        bot.dk_power_management = True
+        bot.auto_dk_min_power = 15
+        bot.auto_p_enabled = False
+        bot.dk_schedule_time = ''
+        self.command_channel_answering([], (
+            '**%s**, __puedes__ reclamar ahora mismo. El siguiente reclamo será en **1h 00** min.\n'
+            'Tienes **112** rolls (+**7** $mk) restantes.\nEl siguiente reinicio será en **60** min.\n'
+            'Siguiente reinicio de $daily en **10h 00** min.\n'
+            '¡__Puedes__ reaccionar a kakera en este momento!\nPoder: **%d%%**\n'
+            'Cada botón de kakera consume 30%% de su poder de reacción.\n'
+            'Tus personajes con 10+ llaves, consumen la mitad del poder (15%%)\n'
+            'El enfriamiento de $rt no ha terminado. Tiempo restante: **2h 34** min. ($rtu)\n'
+            '**2** $dk en inventario. El siguiente en **2h 54** min.\n'
+            'Tienes **138** reinicios de rolls en el inventario.\n'
+            'Tiempo restante antes de su próximo $p: **2h 00** min.'
+        ) % (bot.user.name, power))
+        bot.last_tu_snapshot_complete = False
+        bot.last_tu_query_utc = None
+        bot._tu_next_allowed_monotonic = 0
+        await bot._runtime_check_status(bot, self.channel, '$', proceed_to_rolls=False)
+        return bot
+
+    async def test_spanish_stored_dk_is_used_when_power_is_low(self):
+        # Reported: "2 $dk en inventario" was read as no $dk, so Smart Power Refill never used it.
+        bot = await self.spanish_status(power=0)
+        self.assertEqual(self.command_channel.sent.count('$dk'), 1)
+        self.assertEqual(bot.dk_stock_count, 1)
+
+    async def test_spanish_stored_dk_is_kept_while_power_is_above_the_minimum(self):
+        bot = await self.spanish_status(power=49)
+        self.assertNotIn('$dk', self.command_channel.sent)
+        self.assertEqual(bot.dk_stock_count, 2)
 
 
 class PowerAboveConfiguredMaximumTests(unittest.TestCase):

@@ -701,7 +701,7 @@ REGEX_PATTERNS = {
     "OWNER": r'(?:[Bb]elongs to|[Pp]ertence a|[Pp]ertenece a|[Aa]ppartient [àa])\s+(.+?)$',
     "CLAIMS_RANK": r"Claims:\s*#\s*(" + MUDAE_NUMBER + ")",
     "LIKES_RANK": r"Likes:\s*#\s*(" + MUDAE_NUMBER + ")",
-    "DK_STOCK": r"\**(\d+)\**\s*\$dk\s*(?:available|dispon[ií]ve(?:l|is)|no estoque|disponible|en stock|disponibles?)",
+    "DK_STOCK": r"\**(\d+)\**\s*\$dk\s*(?:available|dispon[ií]ve(?:l|is)|no estoque|disponible|en stock|en inventario|disponibles?)",
     "DK_READY": r"\$dk.*?(?:ready|available|pronto|disponible|prêt|dispon[ií]vel|listo)",
     "DK_COOLDOWN": r"(?:next \$dk|próximo \$dk|siguiente \$dk|prochain \$dk).*?\*{0,2}(\d+h)?\s*(\d+)\*{0,2}\s*min",
     "DK_POWER": r"(?:power|poder):\s*\*{0,2}(\d+)%\*{0,2}",
