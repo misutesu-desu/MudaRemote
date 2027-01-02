@@ -53,7 +53,7 @@ export const categories:Category[] = [
   {title:'Auto-divorce',keys:['auto_divorce_enabled','auto_divorce_max_kakera','auto_divorce_series','auto_divorce_protect_wishes','auto_divorce_blacklist','auto_divorce_blacklist_series']},
  ]},
  {title:'Timing',hint:'Reset times, breaks and random delays.',groups:[
-  {title:'Server timers',keys:['roll_interval','claim_interval','server_reset_minute','time_rolls_to_claim_reset']},
+  {title:'Server timers',keys:['roll_interval','claim_interval','server_reset_minute','auto_reset_minute','time_rolls_to_claim_reset']},
   {title:'Schedule',keys:['scheduled_roll_times','inactive_hours']},
   {title:'Random delays',keys:['humanization_enabled','humanization_window_minutes','humanization_inactivity_seconds']},
   {title:'Status checks',keys:['hourly_tu_refresh','delay_seconds','start_delay']},

@@ -8,12 +8,12 @@
     {
       "path": "mudae_bot.py",
       "url": "https://raw.githubusercontent.com/misutesu-desu/MudaRemote/v5.3.24/mudae_bot.py",
-      "sha256": "4ccb39c0091ecf986158e50c9554de3cfd1e76e4ccab3bfe75995fe0172a56f9"
+      "sha256": "7e72a6d24bd92554cf3224aec6b627af3050544e32cf4b66f03f4f3ae2c727b9"
     },
     {
       "path": "mudae_preset_editor.py",
       "url": "https://raw.githubusercontent.com/misutesu-desu/MudaRemote/v5.3.24/mudae_preset_editor.py",
-      "sha256": "94ef90bd15a4b3a9ef155bdc55e8a96e5e69c3867184dfa9f94f6a97437f9a83"
+      "sha256": "2b6a65b38d6f760fc551bdf1977a6cd949a4eeab1b6ae92df2174aeb540346d5"
     },
     {
       "path": "mudae_core/__init__.py",
@@ -53,7 +53,7 @@
     {
       "path": "mudae_core/status.py",
       "url": "https://raw.githubusercontent.com/misutesu-desu/MudaRemote/v5.3.24/mudae_core/status.py",
-      "sha256": "e561d54ebb17cb378bb14acdaabd80c377c5da45b79e8d1ff87e03dd206e19a0"
+      "sha256": "026bfe8b23df778a490ee9bd4d6bf4d0980a2a2f140d277b432a0981c94f7eca"
     },
     {
       "path": "mudae_core/spheres.py",
@@ -83,7 +83,7 @@
     {
       "path": "mudae_core/bot_config.py",
       "url": "https://raw.githubusercontent.com/misutesu-desu/MudaRemote/v5.3.24/mudae_core/bot_config.py",
-      "sha256": "34ab6217e994d13c885f972fb7beef9a37c8b548f8d2d470a8c7b3012c1fb4a6"
+      "sha256": "b8975c0ade450738ecf6d72d9b0527eafcd73650efbf561a293af26c6a4237da"
     },
     {
       "path": "mudae_core/activity_events.py",
@@ -198,7 +198,7 @@
     {
       "path": "mudae_core/player.json",
       "url": "https://raw.githubusercontent.com/misutesu-desu/MudaRemote/v5.3.24/mudae_core/player.json",
-      "sha256": "dadda44fb8c57239c0b7743fba4fa306c59adec80579d49fd77c9befb4503763"
+      "sha256": "7f79774354ed552f29340972363d8100fcdde74e6ee5cd0c707bdac62ed4e9f4"
     },
     {
       "path": "mudae_core/player_stats.py",
@@ -209,6 +209,10 @@
       "path": "mudae_core/player_ui.py",
       "url": "https://raw.githubusercontent.com/misutesu-desu/MudaRemote/v5.3.24/mudae_core/player_ui.py",
       "sha256": "e3d748486fad4f69be2247d85b09fbf9898d4810237184152dd4745fa2402726"
+    },
+    {
+      "path": "mudae_core/reset_minute.py",
+      "sha256": "414dd8dc5d7b89e50426729f81a29299dcc6419c58909efcea49c118051b23b0"
     },
     {
       "path": "mudae_core/running_bots.py",
