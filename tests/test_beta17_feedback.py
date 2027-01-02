@@ -298,14 +298,14 @@ class Beta17RuntimeTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(channel.sent, ['$dk'] if refill else [])
 
     async def test_cached_minigames_obey_batch_size_and_finish_before_next(self):
-        for individual, expected in ((True, ['$oh 1'] * 13), (False, ['$oh 10', '$oh 3'])):
+        for individual, expected in ((True, ['$oh 1'] * 28), (False, ['$oh 25', '$oh 3'])):
             bot = _build_runtime()
             channel = _Channel()
             bot._main_channel = channel
             bot.auto_oh_enabled = bot.auto_oc_enabled = True
             bot.oh_use_individually = individual
             bot.auto_p_enabled = bot.auto_mk_enabled = False
-            bot.sphere_game_counts.update(oh=13, oc=2)
+            bot.sphere_game_counts.update(oh=28, oc=2)
             bot.command_pacer.minimum_delay = bot.command_pacer.maximum_delay = 0
             work = closure(bot._runtime_check_status, 'run_independent_known_work').cell_contents
             board_active = False

@@ -14,6 +14,7 @@ dependencies = [
     "inquirer>=3.1,<4",
     "keyring>=24,<25",
     "requests>=2.31,<3",
+    "pywebview>=5,<7; sys_platform == 'win32'",
 ]
 
 [tool.setuptools]
@@ -22,3 +23,6 @@ py-modules = ["mudae_bot", "mudae_preset_editor"]
 
 [tool.setuptools.dynamic]
 version = { attr = "mudae_core.versioning.CURRENT_VERSION" }
+
+[tool.setuptools.package-data]
+mudae_core = ["player.json"]

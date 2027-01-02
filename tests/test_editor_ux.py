@@ -92,9 +92,9 @@ class EditorUxContractTests(unittest.TestCase):
         self.assertIn('"Additional Tokens (Optional, comma-separated; securely encrypted)"', self.editor)
         self.assertIn('"Show Token"', self.editor)
 
-    def test_quick_setup_includes_every_supported_x_roll_pool(self):
+    def test_quick_setup_includes_every_supported_roll_pool(self):
         self.assertIn(
-            '("wa", "ha", "ma", "wx", "hx", "mx", "wg", "hg", "mg")',
+            '("wa", "ha", "ma", "wx", "hx", "mx", "wg", "hg", "mg", "wb", "hb", "mb")',
             self.editor,
         )
 
