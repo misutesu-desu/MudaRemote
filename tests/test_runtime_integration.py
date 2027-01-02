@@ -591,6 +591,42 @@ class TestOwnedClientStartup(RuntimeTestCase):
         finally:
             self.stop_and_join(instance)
 
+    def test_starting_is_announced_before_anything_the_bot_reports(self):
+        ready = threading.Event()
+        instance, clients, client_type = self.make_instance(self.ready_behavior(ready))
+        instance.preset_data.update({"rolling": False, "skip_initial_commands": True})
+        states = []
+
+        def slow_listener(event):
+            if event.event_type == "state_change":
+                if event.data["new_state"] == "starting":
+                    ready.wait(0.3)  # a quick bot would be ready by now
+                states.append(event.data["new_state"])
+
+        instance.event_callback = slow_listener
+        try:
+            self.start_with_real_run_bot(instance, clients, client_type)
+            self.assertTrue(ready.wait(2))
+            self.assertEqual(states, ["starting", "running"])
+        finally:
+            self.stop_and_join(instance)
+
+    def test_a_stop_from_the_starting_announcement_does_not_hang(self):
+        instance, _clients, _client_type = self.make_instance(self.ready_behavior(threading.Event()))
+        took = []
+
+        def stop_at_once(event):
+            if event.event_type == "state_change" and event.data["new_state"] == "starting":
+                began = time.monotonic()
+                instance.stop(timeout=5)
+                took.append(time.monotonic() - began)
+
+        instance.event_callback = stop_at_once
+        instance.start()
+        self.assertEqual(len(took), 1)
+        self.assertLess(took[0], 3)
+        self.assertEqual(instance.state, InstanceState.STOPPED)
+
     def test_lost_connection_keeps_retrying_until_discord_answers(self):
         attempts = []
         ready = threading.Event()
