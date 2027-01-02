@@ -527,7 +527,7 @@ class MudaRemoteService : Service() {
         private const val EXTRA_ACCOUNT_TOKENS = "com.mudaremote.android.ACCOUNT_TOKENS"
         private const val CHANNEL_ID = "mudaremote_runtime"
         private const val NOTIFICATION_ID = 41
-        private const val LOG_FILE = "mudaremote_android.log"
+        internal const val LOG_FILE = "mudaremote_android.log"
         private const val WAKE_LOCK_TIMEOUT_MS = 24L * 60L * 60L * 1000L
         private const val ACTIVE_PROFILES_KEY = "active_runtime_profiles"
         private const val ACTIVE_TOKENS_KEY = "active_runtime_tokens"
