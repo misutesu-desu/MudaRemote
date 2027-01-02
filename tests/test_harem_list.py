@@ -3,7 +3,7 @@ import unittest
 from types import SimpleNamespace as NS
 
 from mudae_core.harem_list import (
-    LIST_MM, LIST_MMI, LIST_MMRK, LIST_MMZ, HaremListReader, pager_buttons, parse_harem_page,
+    LIST_MM, LIST_MMI, LIST_MMRK, LIST_MMZ, HaremListReader, page_belongs_to, pager_buttons, parse_harem_page,
     parse_mmi_footer, parse_page_footer,
 )
 
@@ -75,6 +75,18 @@ class ParsingTests(unittest.TestCase):
         self.assertEqual(parse_page_footer("Page 1 / 158"), (1, 158))
         self.assertEqual(parse_mmi_footer("Belongs to Side User ~~ 1 / 2655"), ("Side User", 1, 2655))
         self.assertIsNone(parse_page_footer("no footer"))
+        self.assertEqual(parse_page_footer("Page 1 / 1,002"), (1, 1002))
+        self.assertEqual(parse_mmi_footer("Belongs to Side User ~~ 1 / 3,190"), ("Side User", 1, 3190))
+
+    def test_a_list_without_characters_has_no_names(self):
+        def read(kind, description):
+            embed = NS(author=NS(name="TestUser's harem"), title=None, description=description, footer=None)
+            return parse_harem_page(NS(id=9, channel=CHANNEL, embeds=[embed], components=[]), kind)
+
+        for kind in (LIST_MM, LIST_MMZ):
+            self.assertEqual(read(kind, "\u200b\n(No results)").names, ())
+        self.assertEqual(read(LIST_MMRK, "\u200b\n(No results)").total_value, 0)
+        self.assertEqual(read(LIST_MMZ, "Lucy (EL)").names, ("Lucy (EL)",))
 
     def test_one_page_list_without_footer_is_page_one_of_one(self):
         embed = NS(author=NS(name="made_up_login's harem"), title=None, description="Alpha Made Up\nBeta Made Up",
@@ -84,6 +96,19 @@ class ParsingTests(unittest.TestCase):
         self.assertEqual(page.names, ("Alpha Made Up", "Beta Made Up"))
         not_a_list = NS(author=NS(name="Some Character"), title=None, description="x", footer=None)
         self.assertIsNone(parse_harem_page(NS(id=9, channel=CHANNEL, embeds=[not_a_list], components=[]), LIST_MMZ))
+
+    def test_title_without_an_apostrophe_is_a_list(self):
+        message = list_message(9)
+        message.embeds[0].author.name = "viniisss harem"
+        page = parse_harem_page(message, LIST_MMZ)
+        self.assertEqual(list(page.names), MM_NAMES)
+        self.assertTrue(page_belongs_to(page, ["viniiss"]))
+        self.assertTrue(page_belongs_to(page, ["viniisss"]))
+        self.assertFalse(page_belongs_to(page, ["vini"]))
+
+    def test_an_extra_s_before_an_apostrophe_is_another_user(self):
+        page = parse_harem_page(list_message(9, owner="viniisss"), LIST_MMZ)
+        self.assertFalse(page_belongs_to(page, ["viniiss"]))
 
     def test_unreadable_footer_is_not_a_single_page(self):
         message = list_message(9, buttons=())

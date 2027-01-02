@@ -88,6 +88,7 @@ class EditorExtensionTests(unittest.TestCase):
     def test_launch_gui_can_skip_public_update_check(self):
         with mock.patch("mudae_bot.check_for_updates") as check, \
                 mock.patch.object(mudae_preset_editor.tk.Tk, "mainloop"), \
+                mock.patch("mudae_core.player_ui.launch"), \
                 mock.patch.object(mudae_preset_editor, "PresetEditor") as editor_class, \
                 mock.patch.object(mudae_preset_editor.tk.Tk, "deiconify"):
             extensions = [FakeExtension()]
@@ -97,7 +98,7 @@ class EditorExtensionTests(unittest.TestCase):
         self.assertEqual(editor_class.call_args.kwargs["extensions"], extensions)
 
     def test_launch_gui_skips_the_update_check_when_turned_off_at_startup(self):
-        with mock.patch("mudae_bot.check_for_updates") as check,                 mock.patch("mudae_bot.cleanup_after_update") as cleanup,                 mock.patch.object(mudae_preset_editor, "load_startup_update_check_setting", return_value=False),                 mock.patch.object(mudae_preset_editor.tk.Tk, "mainloop"),                 mock.patch.object(mudae_preset_editor, "PresetEditor") as editor_class,                 mock.patch.object(mudae_preset_editor.tk.Tk, "deiconify"):
+        with mock.patch("mudae_bot.check_for_updates") as check,                 mock.patch("mudae_bot.cleanup_after_update") as cleanup,                 mock.patch.object(mudae_preset_editor, "load_startup_update_check_setting", return_value=False),                 mock.patch.object(mudae_preset_editor.tk.Tk, "mainloop"),                 mock.patch("mudae_core.player_ui.launch"),                 mock.patch.object(mudae_preset_editor, "PresetEditor") as editor_class,                 mock.patch.object(mudae_preset_editor.tk.Tk, "deiconify"):
             mudae_preset_editor.launch_gui()
         check.assert_not_called()
         cleanup.assert_called_once()

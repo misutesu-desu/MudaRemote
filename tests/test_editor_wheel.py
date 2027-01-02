@@ -143,6 +143,16 @@ class MouseWheelRoutingTests(unittest.TestCase):
             dialog._do_install()
         return captured
 
+    def test_version_selector_shows_while_the_editor_window_is_hidden(self):
+        # Tk keeps a transient window of a hidden parent hidden as well.
+        import unittest.mock as mock
+        self.root.withdraw()
+        with mock.patch("mudae_core.versioning.fetch_available_releases", return_value=[]):
+            dialog = VersionSelectorDialog(self.root, on_install=lambda tag, ch=None: None)
+            self.assertEqual(dialog.dialog.transient(), "")
+            self.assertTrue(dialog.dialog.attributes("-topmost"))
+            dialog._close()
+
     def test_version_selector_release_rows_map_to_real_tags(self):
         self.assertEqual(self._install_via_dialog("beta"), [("v4.9.0", "beta")])
 

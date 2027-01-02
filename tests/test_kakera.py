@@ -10,6 +10,7 @@ from mudae_core.kakera import (
     get_regular_kakera_filter_reason,
     has_op_perk_five_marker,
     has_perk_eight_discount,
+    has_perk_eight_marker,
     has_purple_kakera_button,
     is_character_sphere_emoji,
     kakera_embed_text,
@@ -417,12 +418,16 @@ class KakeraPowerTests(unittest.TestCase):
         for marker in ("💎/2", "💎 / 2", "💎 ÷ 2", "💎 ➗ 2️⃣", "⚡/2", "⚡ / 2"):
             self.assertTrue(has_perk_eight_discount("Perk 8: {}".format(marker)), marker)
         self.assertFalse(has_perk_eight_discount("<:spR:1234567890>"))
-        self.assertTrue(has_perk_eight_discount("46<:sp:123><:sp:456> ☑️"))
-        self.assertTrue(has_perk_eight_discount("46<a:sp:123> <a:sp:456> ☑️"))
-        self.assertTrue(has_perk_eight_discount("46🔴🔴 ☑️"))
-        self.assertFalse(has_perk_eight_discount("46<:sp:123> ☑️"))
+        self.assertFalse(has_perk_eight_discount("46<:sp:123><:sp:456> ☑️"))
+        self.assertTrue(has_perk_eight_marker("46<:sp:123><:sp:456> ☑️"))
+        self.assertFalse(has_perk_eight_discount("46<a:sp:123> <a:sp:456> ☑️"))
+        self.assertTrue(has_perk_eight_marker("46<a:sp:123> <a:sp:456> ☑️"))
+        self.assertFalse(has_perk_eight_discount("46🔴🔴 ☑️"))
+        self.assertTrue(has_perk_eight_marker("46🔴🔴 ☑️"))
+        self.assertFalse(has_perk_eight_marker("46<:sp:123> ☑️"))
         self.assertTrue(has_perk_eight_discount("⚡/2 ... 23🔴 ☑️"))
-        self.assertFalse(has_perk_eight_discount("2x spheres"))
+        self.assertTrue(has_perk_eight_marker("⚡/2 ... 23🔴 ☑️"))
+        self.assertFalse(has_perk_eight_marker("2x spheres"))
 
     def test_perk_markers_are_collected_from_embed_fields_and_footer(self):
         embed = SimpleNamespace(
@@ -431,7 +436,7 @@ class KakeraPowerTests(unittest.TestCase):
             footer=SimpleNamespace(text="<:sp:1234567890>"),
         )
         marker_text = kakera_embed_text(embed)
-        self.assertTrue(has_perk_eight_discount(marker_text))
+        self.assertTrue(has_perk_eight_marker(marker_text))
         self.assertTrue(has_op_perk_five_marker(marker_text))
 
     def test_red_sphere_button_aliases_match_the_same_target(self):
