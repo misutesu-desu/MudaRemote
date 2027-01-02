@@ -21,6 +21,8 @@ export const categories:Category[] = [
   {title:'What to claim',keys:['min_kakera','max_claim_rank','max_like_rank','claim_rounds_thresholds','auto_free_claim','reactive_snipe_on_own_rolls','reactive_snipe_delay']},
   {title:'Lists',keys:['wishlist','series_wishlist','avoid_list']},
   {title:'Before the claim reset',keys:['snipe_ignore_min_kakera_reset','enable_hybrid_panic_claim','hybrid_panic_instant_claim_min_kakera','hybrid_panic_instant_claim_max_rank','panic_roll_minutes','lurker_mode','lurker_final_round_only']},
+  {title:'Claims between your accounts',keys:['main_claims_alt_rolls','main_claims_alt_rolls_mode','alts_claim_main_rolls']},
+  {title:'Alts and the main account',keys:['side_rolls_for_main','side_rolls_max_per_reset','side_claim_leftovers','main_rolls_while_alt_can_claim','accounts_share_kakera_reacts']},
   {title:'Claim restore ($rt)',keys:['auto_rt_enabled','rt_min_kakera','rt_ignore_min_kakera_for_wishlist','rt_only_self_rolls','rt_valuable_roll_enabled','rt_valuable_roll_min_kakera','auto_rt_after_claim','rt_in_command_channel']},
   {title:'Claim emojis',keys:['claim_emojis','randomized_claim_reactions']},
  ]},
@@ -96,6 +98,7 @@ export const needs:Record<string,string> = {
  auto_divorce_max_kakera:'auto_divorce_enabled', auto_divorce_series:'auto_divorce_enabled', auto_divorce_protect_wishes:'auto_divorce_enabled',
  auto_divorce_blacklist:'auto_divorce_enabled', auto_divorce_blacklist_series:'auto_divorce_enabled',
  humanization_window_minutes:'humanization_enabled', humanization_inactivity_seconds:'humanization_enabled',
+ side_rolls_max_per_reset:'side_rolls_for_main', side_claim_leftovers:'side_rolls_for_main',
  fast_setup_message:'fast_setup',
  debug_log_categories:'debug_mode',
 }
