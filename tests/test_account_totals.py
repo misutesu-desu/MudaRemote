@@ -97,6 +97,11 @@ class SphereGameResultTests(unittest.TestCase):
         totals.apply_sphere_game_result(900, GAME_NO_STOCK)
         self.assertIsNone(totals.spheres)
 
+    def test_a_dark_sphere_that_changes_color_counts_on_its_own_line(self):
+        text = ("<:spT:1> +304\n<:spD:2> turns into <:spP:3> (Free) +56\n"
+                "<:spD:2> turns into <:spP:3>\n<:spP:3> (Free) +1,224")
+        self.assertEqual(parse_sphere_game_result(text).gains, (304, 56, 1224))
+
     def test_new_gain_lines_count_once_across_edits(self):
         totals = AccountTotals()
         totals.set_total(SPHERES, 1000, SOURCE_TU)
@@ -217,8 +222,12 @@ class AccountTotalsBotTests(unittest.IsolatedAsyncioTestCase):
         bot._sphere_game_response_kind = None
         bot._sphere_game_response_channel_id = None
         edited = SimpleNamespace(**{**vars(first), "content": first.content + "\n<:spB:11> +28"})
-        await bot.events["on_message_edit"](first, edited)
-        await bot.events["on_message_edit"](edited, edited)
+        with mock.patch("mudae_core.player_stats.Recorder.send") as recorded:
+            await bot.events["on_message_edit"](first, edited)
+            await bot.events["on_message_edit"](edited, edited)
+        # Each line keeps its number, so the counter takes it once however often the board is edited.
+        self.assertEqual({call.args for call in recorded.call_args_list},
+                         {("spheres", "900:0", 28), ("spheres", "900:1", 28)})
         self.assertEqual(bot.account_totals.spheres, 1056)
         self.assertEqual(list(bot._own_sphere_result_ids), [first.id])
         logs = [call.args[0] for call in mudae_bot.BotLogger.log.call_args_list

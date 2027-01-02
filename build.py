@@ -77,6 +77,7 @@ def build(onefile=False, console=False, update_manifest=False):
             "--hidden-import=discord.http",
             "--hidden-import=inquirer",
             "--collect-submodules=mudae_core",
+            "--collect-data=mudae_core",
             "--hidden-import=keyring",
             f"--version-file={version_file}",
         ]

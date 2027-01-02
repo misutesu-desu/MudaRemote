@@ -50,6 +50,23 @@ class CharacterFilterTests(unittest.TestCase):
             "Berserk <:sw:1163913219782492220>\n+**613**<:kakera:469835869059153940>"
         ))
 
+    def test_key_count_on_the_series_line_is_not_a_starwish(self):
+        rest = "\nClaims: #1,977\n**320**<:kakera:469835869059153940>"
+        key = "  <:bronzekey:813327760360734740>  (1)"
+        self.assertEqual(character_series_line("Example Series" + key + rest), "Example Series")
+        self.assertFalse(series_line_has_emoji("Example Series" + key + rest))
+        for star in ("⭐", "<:sw:1163913219782492220>"):
+            self.assertTrue(series_line_has_emoji("Example Series " + star + key + rest), star)
+
+    def test_grouped_key_count_line_is_not_a_starwish(self):
+        for separator in (",", ".", " ", "\u00a0", "\u202f"):
+            description = (
+                "Example Series\n"
+                f"<:chaoskey:690110264166842421> (**1{separator}234**) +5% kakera value"
+            )
+            self.assertEqual(character_series_line(description), "Example Series", repr(separator))
+            self.assertFalse(series_line_has_emoji(description), repr(separator))
+
     def test_configured_name_and_series_wishes_are_case_insensitive(self):
         self.assertTrue(name_or_series_is_configured_wish("Rem", "", ["rem"], []))
         self.assertTrue(

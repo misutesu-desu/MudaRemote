@@ -107,6 +107,7 @@ class _Slot:
         self.secrets = set()
         self.state = "stopped"
         self.failed = False
+        self.occupied = False       # holds one of the worker's places; guarded by the supervisor lock
         self.seen = OrderedDict()
         self.start_command = None
         self.crash_reported = False
@@ -256,9 +257,13 @@ class WorkerSupervisor:
             if slot is None:
                 if command["action"] != "start":
                     return {"success": False, "error": "instance_not_found"}
-                if len(self.slots) >= self.max_instances:
+                slot = _Slot(key)
+            if (command["action"] in {"start", "restart"} and not slot.occupied
+                    and command["command_id"] not in slot.seen):
+                if sum(other.occupied for other in self.slots.values()) >= self.max_instances:
                     return {"success": False, "error": "instance_limit"}
-                slot = self.slots[key] = _Slot(key)
+                slot.occupied = True
+            self.slots[key] = slot
         with slot.lock:
             if self.closed:
                 return {"success": False, "error": "worker_stopped"}
@@ -314,9 +319,15 @@ class WorkerSupervisor:
                 if action == "status":
                     slot.state = result.get("state", slot.state)
                 elif action == "stop" and result.get("stopped"):
+                    # An idle process still holds about 50 MB, so it goes too.
+                    self._request(slot, {"action": "shutdown"})
+                    self._dispose(slot)
                     slot.state = "stopped"
                 elif action == "restart" and result.get("restarted"):
                     slot.state = "running"
+            if action == "stop" and (not alive or slot.state == "stopped"):
+                with self.lock:
+                    slot.occupied = False
             slot.seen[command["command_id"]] = (fingerprint, copy.deepcopy(response))
             while len(slot.seen) > self.history_size:
                 slot.seen.popitem(last=False)

@@ -4,9 +4,11 @@ import os
 import sys
 import tempfile
 import unittest
+from types import SimpleNamespace
 from unittest import mock
 
 from mudae_core import config as config_module
+from mudae_core.bot_config import configure_client
 from mudae_core.config import atomic_write_json, read_json_file, parse_dk_schedule_time, seconds_until_window_end, parse_inactive_hours, parse_scheduled_times, validate_preset
 
 
@@ -56,6 +58,29 @@ class ConfigTests(unittest.TestCase):
         values, errors = parse_inactive_hours("12:00:00-15:00:45")
         self.assertEqual(values, [["12:00:00", "15:00:45"]])
         self.assertEqual(errors, [])
+
+    def test_sleep_times_saved_by_the_android_app_are_accepted(self):
+        cases = (
+            (["00:43-00:45"], [["00:43", "00:45"]]),
+            (["1-7", "23:45:30-06:10"], [["01:00", "07:00"], ["23:45:30", "06:10"]]),
+            # The Android list view turns a desktop [start, end] pair into JSON text.
+            (['["01:30","07:15"]'], [["01:30", "07:15"]]),
+            (["[1,7]"], [["01:00", "07:00"]]),
+        )
+        for saved, expected in cases:
+            with self.subTest(saved=saved):
+                self.assertEqual(parse_inactive_hours(saved), (expected, []))
+                self.assertFalse(any(
+                    "nactive" in error
+                    for error in validate_preset({"inactive_hours": saved}, require_runtime=False)
+                ))
+                client = SimpleNamespace()
+                configure_client(client, "Mobile", {"inactive_hours": saved}, bot_name="MudaRemote",
+                                 claim_emojis=[], kakera_emojis=[], sphere_emojis=[], slash_available=True)
+                self.assertEqual(client.inactive_hours, expected)
+        for broken in (["00:43"], ["7-7"], ["[1,7"], ["[1,2,3]"], ["25:00-26:00"]):
+            with self.subTest(broken=broken):
+                self.assertTrue(parse_inactive_hours(broken)[1])
 
     def test_sleep_window_ends_on_the_exact_second(self):
         import datetime

@@ -41,6 +41,7 @@ from mudae_core.runtime import (
     OutgoingRollCommand,
     RollCommandCorrelation,
     active_stagger_seconds,
+    next_stagger_index,
     normal_roll_behavior_flags,
     estimate_roll_batch_seconds,
     normal_roll_start_window,
@@ -1242,6 +1243,12 @@ class RollCommandCorrelationBehaviorTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(active_stagger_seconds(2), 40.0)
         self.assertEqual(prepared[0][1]["persistent_stagger_seconds"], 40.0)
+
+    def test_a_new_launch_waits_only_for_turns_that_are_not_over(self):
+        self.assertEqual(next_stagger_index(100, []), 0)
+        self.assertEqual(next_stagger_index(100, [20, 40, 60]), 0)  # started long ago
+        self.assertEqual(next_stagger_index(100, [40, 120]), 1)
+        self.assertEqual(next_stagger_index(100, [125]), 2)
 
     def test_one_preset_expands_multiple_secure_tokens(self):
         prepared = prepare_active_presets(

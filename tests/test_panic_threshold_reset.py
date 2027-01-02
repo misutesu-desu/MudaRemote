@@ -10,14 +10,13 @@ from tests.test_roll_window_production import _build_runtime
 
 class PanicThresholdResetTests(unittest.TestCase):
     def test_local_claim_reset_restores_min_kakera_after_panic_window(self):
-        bot = _build_runtime()
+        bot = _build_runtime(min_kakera=300)
         now = datetime.datetime.now(datetime.timezone.utc)
         boundary = now + datetime.timedelta(seconds=60)
         anchor = ResetAnchor("claim", bot.claim_interval)
         anchor.observe(boundary, now)
         bot.claim_reset_anchor = anchor
         bot.next_claim_reset_at_utc = anchor.next_boundary_at_utc
-        bot.min_kakera = 300
         bot.claim_right_available = True
         # Lurker Strategy's panic window dumps everything before the reset.
         bot.current_min_kakera_for_roll_claim = 0

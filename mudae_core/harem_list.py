@@ -48,10 +48,12 @@ CLICK_DELAY_SECONDS = (0.9, 1.8)
 RETRY_DELAY_SECONDS = (1.5, 3.0)
 
 _CUSTOM_EMOJI = re.compile(r"<a?:[A-Za-z0-9_~]+:\d+>")
-_PAGE_FOOTER = re.compile(r"(?:page|p[aá]gina|seite)\s*(?P<i>\d+)\s*/\s*(?P<n>\d+)", re.IGNORECASE)
-_MMI_FOOTER = re.compile(r"belongs to\s+(?P<owner>.+?)\s*~~\s*(?P<i>\d+)\s*/\s*(?P<n>\d+)", re.IGNORECASE)
+_PAGE_FOOTER = re.compile(r"(?:page|p[aá]gina|seite)\s*(?P<i>\d[\d,]*)\s*/\s*(?P<n>\d[\d,]*)", re.IGNORECASE)
+_MMI_FOOTER = re.compile(r"belongs to\s+(?P<owner>.+?)\s*~~\s*(?P<i>\d[\d,]*)\s*/\s*(?P<n>\d[\d,]*)", re.IGNORECASE)
 # «Name's harem», «Names' harem» (a name ending in s), and the localized «Harem de/di/von Name».
 _AUTHOR = re.compile(r"^(?P<owner>.+?)(?:'|’)s?\s+harem\b", re.IGNORECASE)
+# The same title without the apostrophe: «Names harem». The s may or may not be part of the name.
+_AUTHOR_PLAIN = re.compile(r"^(?P<owner>.+?)\s+harem$", re.IGNORECASE)
 _AUTHOR_LOCALIZED = re.compile(r"^har[eé]m\s+(?:de|di|da|do|von|van)\s+(?P<owner>.+?)\s*$", re.IGNORECASE)
 _TOTAL_VALUE = re.compile(r"total value\s*:\s*\**\s*(?P<num>" + NUMBER + r")", re.IGNORECASE)
 _RANK_LINE = re.compile(r"^#(?P<rank>\d+)\s*[-–—]\s*(?P<name>.+?)\s+(?P<num>" + NUMBER + r")\s*ka\s*$", re.IGNORECASE)
@@ -130,15 +132,20 @@ def has_visible_text(text) -> bool:
 
 def owner_from_author(author_text) -> Optional[str]:
     text = clean_line(author_text)
-    match = _AUTHOR.match(text) or _AUTHOR_LOCALIZED.match(text)
+    match = _AUTHOR.match(text) or _AUTHOR_LOCALIZED.match(text) or _AUTHOR_PLAIN.match(text)
     return match.group("owner").strip() if match else None
+
+
+def _is_plain_title(author_text) -> bool:
+    text = clean_line(author_text)
+    return not (_AUTHOR.match(text) or _AUTHOR_LOCALIZED.match(text)) and _AUTHOR_PLAIN.match(text) is not None
 
 
 def parse_page_footer(text) -> Optional[Tuple[int, int]]:
     match = _PAGE_FOOTER.search(_text(text))
     if not match:
         return None
-    return int(match.group("i")), int(match.group("n"))
+    return parse_amount(match.group("i")), parse_amount(match.group("n"))
 
 
 def parse_mmi_footer(text) -> Optional[Tuple[str, int, int]]:
@@ -146,7 +153,7 @@ def parse_mmi_footer(text) -> Optional[Tuple[str, int, int]]:
     match = _MMI_FOOTER.search(clean_line(text))
     if not match:
         return None
-    return match.group("owner").strip(), int(match.group("i")), int(match.group("n"))
+    return match.group("owner").strip(), parse_amount(match.group("i")), parse_amount(match.group("n"))
 
 
 @dataclass(frozen=True)
@@ -168,6 +175,7 @@ class HaremPage:
     card_value: Optional[int] = None
     message_id: object = None
     channel_id: object = None
+    plain_title: bool = False  # «Names harem»: ``owner`` may end with the possessive s
 
     @property
     def character_total(self) -> Optional[int]:
@@ -186,6 +194,12 @@ def _parts(message_or_embed):
         "description": _text(_get(embed, "description")),
         "footer": _text(_get(footer, "text") if footer is not None else ""),
     }
+
+
+def is_empty_list(lines) -> bool:
+    """«(No results)» in any language: one line, all of it in brackets."""
+    shown = [line for line in lines if has_visible_text(line)]
+    return len(shown) == 1 and re.match(r"^\([^()]*\)$", shown[0]) is not None
 
 
 def parse_harem_page(message, kind) -> Optional[HaremPage]:
@@ -219,7 +233,11 @@ def parse_harem_page(message, kind) -> Optional[HaremPage]:
     if footer is None and parts["footer"].strip():
         return None
     page, pages = footer if footer is not None else (1, 1)
+    plain = _is_plain_title(parts["author"])
     lines = [clean_line(line) for line in parts["description"].splitlines()]
+    if pages == 1 and is_empty_list(lines):
+        return HaremPage(kind, owner, page, pages, total_value=0 if kind == LIST_MMRK else None,
+                         message_id=message_id, channel_id=channel_id, plain_title=plain)
     if kind == LIST_MMRK:
         total = None
         ranked = []
@@ -235,15 +253,24 @@ def parse_harem_page(message, kind) -> Optional[HaremPage]:
         if total is None and not ranked:
             return None
         return HaremPage(kind, owner, page, pages, names=tuple(item.name for item in ranked),
-                         ranked=tuple(ranked), total_value=total, message_id=message_id, channel_id=channel_id)
+                         ranked=tuple(ranked), total_value=total, message_id=message_id, channel_id=channel_id,
+                         plain_title=plain)
     names = tuple(line for line in lines if line and has_visible_text(line) and not _HEADER_LINE.match(line))
-    return HaremPage(kind, owner, page, pages, names=names, message_id=message_id, channel_id=channel_id)
+    return HaremPage(kind, owner, page, pages, names=names, message_id=message_id, channel_id=channel_id,
+                     plain_title=plain)
 
 
 def owner_matches(owner, own_names) -> bool:
     """The list's owner is one of this account's names (username, global name, server nick), case-folded."""
     folded = clean_line(owner).casefold()
     return bool(folded) and any(folded == clean_line(name).casefold() for name in own_names or () if name)
+
+
+def page_belongs_to(page, own_names) -> bool:
+    """``owner_matches`` for a page; a title without an apostrophe may carry the possessive s."""
+    if owner_matches(page.owner, own_names):
+        return True
+    return page.plain_title and page.owner[-1:].casefold() == "s" and owner_matches(page.owner[:-1], own_names)
 
 
 # ---------------------------------------------------------------------------
@@ -479,7 +506,7 @@ class HaremPager:
                         continue
                 page = parse_harem_page(incoming, self.current.kind)
                 if page is not None and page.owner is not None and reader.own_names \
-                        and not owner_matches(page.owner, reader.own_names):
+                        and not page_belongs_to(page, reader.own_names):
                     continue  # another user's list
                 seen = describe_page(page, incoming)
                 if page is None or page.page == self.current.page:
@@ -670,7 +697,7 @@ class HaremListReader:
                             clean_line(author.get("author"))[:80], kind))
                     continue
                 answers_ours = replied_to is not None and replied_to == sent_id
-                if not owner_matches(page.owner, own_names) and not answers_ours:
+                if not page_belongs_to(page, own_names) and not answers_ours:
                     self._reject(kind, rejected, "a list titled \"{}'s harem\" is not this account's (expected one of: {})".format(
                         page.owner, ", ".join(self.own_names) or "no names"))
                     continue  # another user's list in the channel

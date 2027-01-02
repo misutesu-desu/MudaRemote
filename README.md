@@ -36,7 +36,7 @@ Rolls, claims, Kakera, wishlists, `$mk`, `$rt`, multiple accounts and a bunch of
 
 If you're on Windows you can just download the `.exe`, open it and set everything up from the interface. You don't need Python and you don't need to edit JSON files just to get started.
 Want to use the cloud version? [Try MudaRemote Pro for 14 days](https://mudaremote.misutesu.com/pro.html).
-Don't want to leave your PC on all day? There's also an optional cloud version, **MudaRemote Pro**, that runs the bot on a server for you. More about it [further down](https://github.com/misutesu-desu/MudaRemote#mudaremote-pro-closed-beta).
+Don't want to leave your PC on all day? There's also an optional cloud version, **MudaRemote Pro**, that runs the bot on a server for you. More about it [further down](#mudaremote-pro-%EF%B8%8F).
 
 > [!WARNING]
 > MudaRemote is a self-bot. Self-bots are against Discord's Terms of Service and using one can get your account banned.
@@ -353,7 +353,7 @@ If you're not sure how to get your token or set things up, check the wiki or ask
 
 ## 💬 Discord
 
-There are **310+ people** in the MudaRemote Discord now.
+There are **400+ people** in the MudaRemote Discord now.
 
 People use it for:
 

@@ -507,7 +507,7 @@ class PrivateRollSyncDelayTests(unittest.IsolatedAsyncioTestCase):
             {"_pre_roll_status_required": True},
             {"last_tu_snapshot_complete": False},
             {"rolls_left": 1},
-            {"roll_reset_at_utc": now + datetime.timedelta(minutes=4)},
+            {"roll_reset_at_utc": now + datetime.timedelta(minutes=35)},
             {"auto_oh_enabled": True, "sphere_game_counts": {"oh": 1}},
             {"auto_oc_enabled": True, "sphere_game_refill_at_utc": now - datetime.timedelta(seconds=1)},
         ):
@@ -535,8 +535,18 @@ class PrivateRollSyncDelayTests(unittest.IsolatedAsyncioTestCase):
         mudae_bot.clear_status_dirty(client)
         with mock.patch.object(mudae_bot._tu_interval_coordinator, "reserve", return_value=0), \
                 mock.patch.object(mudae_bot, "pause_interruptible_sleep", new=mock.AsyncMock(return_value=True)):
-            for _ in range(3):
-                await client._runtime_check_status(client, channel, "$")
+            status = client._runtime_check_status
+            wait_cell = status.__closure__[status.__code__.co_freevars.index("humanized_wait_and_proceed")]
+            original_wait, wait = wait_cell.cell_contents, mock.AsyncMock()
+            wait_cell.cell_contents = wait
+            try:
+                for _ in range(3):
+                    client._status_cycle_not_before_monotonic = 0.0
+                    await status(client, channel, "$")
+            finally:
+                wait_cell.cell_contents = original_wait
+                client._status_cycle_not_before_monotonic = 0.0
+            self.assertEqual([call.args[3] for call in wait.await_args_list], ["rolls replenishment"] * 3)
             self.assertEqual(channel.sent, [])
             channel.snapshot = channel.snapshot.replace("**1** rolls", "**30** rolls")
             with mock.patch.object(mudae_bot.datetime, "datetime", wraps=datetime.datetime) as clock:
@@ -749,6 +759,23 @@ class PrivateRollSyncDelayTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(channel.sent, ["$tu", "$wa", "$wa"])
         self.assertFalse(client._us_in_flight)
         self.assertEqual(client.us_pulled_this_cycle, 2)
+
+    async def test_a_large_us_that_brought_nothing_lowers_the_next_step(self):
+        for requested, cap in ((100, 20), (20, 100)):
+            with self.subTest(requested=requested):
+                client = _create_test_client(
+                    server_reset_minute=None, last_tu_snapshot_complete=False,
+                    humanization_window_minutes=0,
+                )
+                channel = _attach_status_channel(client)
+                client.tu_query_count = 2
+                client._us_in_flight = True
+                client._us_pending_amount = requested
+                mark_status_dirty(client, {"rolls"}, reason="auto-us-sent")
+                with mock.patch.object(mudae_bot._tu_interval_coordinator, "reserve", return_value=0), \
+                        mock.patch.object(mudae_bot, "pause_interruptible_sleep", new=mock.AsyncMock(return_value=True)):
+                    await client._runtime_check_status(client, channel, "$")
+                self.assertEqual((client._us_in_flight, client._us_batch_cap), (False, cap))
 
     async def test_stale_same_cycle_status_refresh_does_not_delay_roll_again(self):
         client = _create_test_client(
