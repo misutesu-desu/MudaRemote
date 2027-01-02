@@ -401,6 +401,7 @@ from mudae_core.claiming import restore_rule, restore_skip_reason, rt_not_used_l
 from mudae_core.fast_setup import FastSetup
 from mudae_core.perk_upgrade import Perk10Settings, PerkUpgrader, sphere_games_pending
 from mudae_core import manual_commands as _manual
+from mudae_core.account_roles import account_label_for, labelled_message
 from mudae_core import loop_watchdog as _loop_watchdog
 from mudae_core.claiming import CLAIM_WINDOW_SECONDS, hybrid_defers_roll, roll_age_seconds, window_closed_line
 from mudae_core.memory_diag import install_interaction_limit, memory_report, release_free_memory, small_member_cache
@@ -1371,6 +1372,21 @@ def run_bot(preset_name, preset_data, log_function=print_log):
                 log_function(safe, safe_name, log_type)
 
         BotLogger = RuntimeLogger
+
+    # A profile with several tokens: every line says which account it is ("main", "alt 1"), never the token.
+    account_log_label = account_label_for(preset_data)
+    if account_log_label:
+        unlabelled_logger = BotLogger
+
+        class LabelledLogger:
+            @staticmethod
+            def log(message, *args, **kwargs):
+                return unlabelled_logger.log(labelled_message(account_log_label, message), *args, **kwargs)
+
+            def __getattr__(self, name):
+                return getattr(unlabelled_logger, name)
+
+        BotLogger = LabelledLogger()
 
     token = preset_data.get("token")
     prefix = preset_data.get("prefix", "/////////////")
