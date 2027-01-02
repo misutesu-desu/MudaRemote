@@ -30,6 +30,11 @@ try:
         validate_preset,
     )
     from mudae_core.fast_setup import rearm, setup_round
+    from mudae_core.account_state import AccountStateStore, default_state_path
+    from mudae_core.player_stats import account_id
+    from mudae_core.shop_upgrade import (
+        PERK_NAMES as SHOP_PERK_NAMES, STATE_SECTION as SHOP_STATE, normalize_perks, shop_facts,
+    )
     from mudae_core.filters import split_dollar_names
     from mudae_core.key_limit import normalize_scope
     from mudae_core.running_bots import end_process_tree, running_bots, stop as stop_running_bot
@@ -52,6 +57,11 @@ except (ModuleNotFoundError, ImportError) as core_error:
     from mudae_core import SecretStore, active_stagger_seconds, next_stagger_index, prepare_active_presets
     from mudae_core.config import atomic_write_json, load_json, parse_inactive_hours, parse_scheduled_times, validate_preset
     from mudae_core.fast_setup import rearm, setup_round
+    from mudae_core.account_state import AccountStateStore, default_state_path
+    from mudae_core.player_stats import account_id
+    from mudae_core.shop_upgrade import (
+        PERK_NAMES as SHOP_PERK_NAMES, STATE_SECTION as SHOP_STATE, normalize_perks, shop_facts,
+    )
     from mudae_core.filters import split_dollar_names
     from mudae_core.key_limit import normalize_scope
     from mudae_core.running_bots import end_process_tree, running_bots, stop as stop_running_bot
@@ -483,6 +493,106 @@ class ChipListWidget(tk.Frame):
         return self.entry.bind(sequence, func, add)
 
 
+class ShopPerkPicker(tk.Frame):
+    """The ten perks of $shop as a list with arrows; ``chip_widget`` keeps the numbers, the first is bought first.
+
+    While the bot chooses (``auto``), the list is only the order. Otherwise a
+    perk is bought when its box is ticked. ``facts()`` gives the levels and the
+    automatic order the bot last saw.
+    """
+
+    def __init__(self, parent, chip_widget, auto, facts):
+        super().__init__(parent, bg=parent.cget("bg"))
+        self.chip_widget = chip_widget
+        self.auto = auto
+        self.facts = facts
+        self.buttons = {}
+        chip_widget.change_callback = self.refresh
+        auto.trace_add("write", lambda *_: self.refresh())
+        self.refresh()
+
+    def rows(self):
+        """``(perks in line, the others)`` as they are shown."""
+        facts = self.facts()
+        picked = list(normalize_perks(self.chip_widget.chips))
+        if not self.auto.get():
+            return picked, [perk for perk in SHOP_PERK_NAMES if perk not in picked]
+        known = facts["perks"]
+        everything = picked + [perk for perk in facts["order"] if perk not in picked]
+
+        def skipped(perk):
+            fact = known.get(str(perk))
+            return bool(known) and (fact is None or fact["unread"] or not fact["left"])
+
+        return [perk for perk in everything if not skipped(perk)], [perk for perk in everything if skipped(perk)]
+
+    def _store(self, perks):
+        self.chip_widget.chips = [str(perk) for perk in perks]
+        if self.chip_widget.state_callback:
+            self.chip_widget.state_callback()
+        self.chip_widget._redraw_chips()
+
+    def move(self, perk, step):
+        line, rest = self.rows()
+        place = line.index(perk)
+        line.insert(place + step, line.pop(place))
+        # A skipped perk keeps its place among the chosen ones: another account may still need it.
+        picked = normalize_perks(self.chip_widget.chips)
+        self._store(line + [other for other in rest if other in picked] if self.auto.get() else line)
+
+    def toggle(self, perk):
+        picked = list(normalize_perks(self.chip_widget.chips))
+        self._store([other for other in picked if other != perk] if perk in picked else picked + [perk])
+
+    def _level(self, perk, skipped):
+        known = self.facts()["perks"]
+        fact = known.get(str(perk))
+        if not known:
+            return ""
+        if fact is None or fact["unread"]:
+            text = "level not read"
+        elif fact["left"]:
+            return "level {} - {:,} to max".format(fact["level"], fact["left"])
+        else:
+            text = "MAX"
+        return text + (", skipped" if skipped else "")
+
+    def refresh(self):
+        for child in self.winfo_children():
+            child.destroy()
+        self.buttons = {}
+        line, rest = self.rows()
+        auto = bool(self.auto.get())
+        for place, perk in enumerate(line + rest):
+            inside = place < len(line)
+            row = tk.Frame(self, bg=BG_INPUT if inside else BG_PANEL)
+            row.pack(fill=tk.X, pady=1)
+
+            def button(name, text, command, enabled=True):
+                self.buttons[perk, name] = made = tk.Button(
+                    row, text=text, command=command, bg=BG_PANEL, fg=TEXT_MAIN, activebackground=BG_INPUT,
+                    activeforeground=TEXT_MAIN, bd=0, font=("Segoe UI", 9), padx=8, pady=2, cursor="hand2",
+                    state=tk.NORMAL if enabled else tk.DISABLED)
+                made.pack(side=tk.RIGHT, padx=(4, 2), pady=2)
+
+            if not auto:
+                button("buy", "On" if inside else "Off", lambda value=perk: self.toggle(value))
+            if inside:
+                button("down", "↓", lambda value=perk: self.move(value, 1), place < len(line) - 1)
+                button("up", "↑", lambda value=perk: self.move(value, -1), place > 0)
+            tk.Label(row, text=self._level(perk, auto and not inside), bg=row.cget("bg"), fg=TEXT_MUTED,
+                     font=("Segoe UI", 8)).pack(side=tk.RIGHT, padx=6)
+            tk.Label(row, text="{}  Perk {}: {}".format(place + 1 if inside else "-", perk, SHOP_PERK_NAMES[perk][0]),
+                     bg=row.cget("bg"), fg=TEXT_MAIN if inside else TEXT_MUTED, font=("Segoe UI", 9),
+                     anchor=tk.W).pack(side=tk.LEFT, padx=6)
+        if auto and self.chip_widget.chips:
+            self.buttons["automatic"] = reset = tk.Button(
+                self, text="Back to the automatic order", command=lambda: self._store([]), bg=BG_PANEL, fg=TEXT_MAIN,
+                activebackground=BG_INPUT, activeforeground=TEXT_MAIN, bd=0, font=("Segoe UI", 8), padx=8, pady=3,
+                cursor="hand2")
+            reset.pack(anchor=tk.W, pady=(4, 0))
+
+
 class EmojiOptionPicker(tk.Frame):
     """Visual emoji picker with explicit selection state and optional reordering."""
     _COLORS = {
@@ -692,6 +802,12 @@ DEFAULTS = {
     "perk10_daily_cap": 3,
     "perk10_amount": 0,
     "perk10_now_round": 0,
+    "auto_shop": False,
+    "shop_auto_pick": True,
+    "shop_perks": [],
+    "shop_save_up": True,
+    "shop_keep_spheres": 0,
+    "shop_now_round": 0,
     "roll_speed": 0.4,
     "snipe_delay": 2,
     "series_snipe_delay": 3,
@@ -1335,6 +1451,8 @@ class PresetEditor:
         self.current_preset = None
         self._fast_setup_draft = None
         self._perk10_now_round_draft = None
+        self._shop_now_round_draft = None
+        self._shop_facts = shop_facts(None)
         self.widgets = {}  # Store widget references for data binding
         self.settings_fields = []  # References for real-time search/filter
         self.subframe_controls = {}  # Map of subframe -> control_key
@@ -3340,6 +3458,38 @@ class PresetEditor:
             bg_color=BG_PANEL, fg_color=TEXT_MAIN, hover_bg=BG_INPUT,
         ).pack(anchor=tk.W)
         self._register_settings_widget(perk10_frame.content, perk10_button_row, "Upgrade perk 10 now", "perk10_now_round")
+        shop_frame = CollapsibleLabelFrame(power_frame.content, text="Shop upgrade", start_open=False)
+        shop_frame.pack(fill=tk.X, pady=(5, 10))
+        self.add_checkbox(
+            shop_frame.content, "auto_shop", "Upgrade the shop automatically (spends spheres in $shop)",
+            description="Raises the perks of $shop up to level 10. Perk 10 uses only what the shop does not save.",
+        )
+        self.add_checkbox(
+            shop_frame.content, "shop_save_up", "Save up and max the perk in one go",
+            description="On: waits until the spheres pay for every missing level of a perk, then buys them all. "
+                        "Off: buys each level as soon as the spheres pay for it.",
+        )
+        self.add_number_field(
+            shop_frame.content, "shop_keep_spheres", "Spheres the shop leaves untouched", 0,
+            description="It never spends below this number.",
+        )
+        self.add_checkbox(
+            shop_frame.content, "shop_auto_pick", "Let the bot choose the perks",
+            description="On: raises every perk and skips the maxed ones; the list below is only the order. "
+                        "Off: only the perks you turn on are bought.",
+        )
+        self.add_list_field(
+            shop_frame.content, "shop_perks", "Shop perks, the top one is bought first",
+            description="Use the arrows to change the order. When you choose the perks yourself, only those that are on "
+                        "are bought.",
+        )
+        shop_button_row = tk.Frame(shop_frame.content, bg=self._get_parent_bg(shop_frame.content))
+        shop_button_row.pack(fill=tk.X, pady=5)
+        self.create_flat_button(
+            shop_button_row, "Upgrade the shop now", self._request_upgrade_shop,
+            bg_color=BG_PANEL, fg_color=TEXT_MAIN, hover_bg=BG_INPUT,
+        ).pack(anchor=tk.W)
+        self._register_settings_widget(shop_frame.content, shop_button_row, "Upgrade the shop now", "shop_now_round")
         self.add_checkbox(power_frame.content, "dk_power_management", "Smart Power Refill (Uses $dk right when a kakera needs more power than you have. Needs Auto $dk)")
         self.add_text_field(
             power_frame.content, "dk_schedule_time",
@@ -3718,6 +3868,10 @@ class PresetEditor:
             picker.pack(fill=tk.X, before=entry)
             self.add_custom_emoji_toggle(container, entry)
 
+        if key == "shop_perks":
+            entry.pack_forget()
+            ShopPerkPicker(container, entry, self.widgets["shop_auto_pick"], lambda: self._shop_facts).pack(fill=tk.X)
+
         self._register_settings_widget(parent, container, label + " " + (description or ""), key)
         self._bind_focus_highlight(entry)
 
@@ -3891,6 +4045,7 @@ class PresetEditor:
         data = self.presets[preset_name]
         self._fast_setup_draft = None
         self._perk10_now_round_draft = None
+        self._shop_now_round_draft = None
 
         # Update title
         self.title_label.config(text=preset_name)
@@ -3907,6 +4062,9 @@ class PresetEditor:
             preset_name,
             data.get("tokens") or data.get("token", ""),
         )
+        users = [account_id(token) for token in stored_tokens]
+        self._shop_facts = shop_facts(
+            AccountStateStore(default_state_path(get_base_path())).get(users[0], SHOP_STATE) if users and users[0] else None)
         for key in ["token", "additional_tokens", "prefix", "mudae_prefix", "channel_id", "command_channel_id", "forcedivorce_channel_id",
                     "roll_command", "fast_setup_message",
                     "min_kakera", "delay_seconds", "start_delay", "roll_speed",
@@ -3918,7 +4076,7 @@ class PresetEditor:
                     "main_account_id", "webhook_url", "dk_schedule_time", "auto_divorce_max_kakera", "rt_min_kakera", "rt_valuable_roll_min_kakera", "snipe_chat_delay_min", "snipe_chat_delay_max",
                     "max_claim_rank", "max_like_rank", "hybrid_panic_instant_claim_min_kakera",
                     "hybrid_panic_instant_claim_max_rank", "oh_unknown_explore_clicks", "sphere_collect_any_last",
-                    "perk10_min_spheres", "perk10_max_characters", "perk10_daily_cap", "perk10_amount",
+                    "perk10_min_spheres", "perk10_max_characters", "perk10_daily_cap", "perk10_amount", "shop_keep_spheres",
                     "scrap_target_id", "slash_claim_target", "kl_amount", "kl_arlp_every", "scrap_amount",
                     "loot_min_cooldown", "loot_max_cooldown", "slash_claim_limit", "slash_claim_window_minutes"]:
             if key in self.widgets:
@@ -3942,7 +4100,7 @@ class PresetEditor:
             self.widgets["key_limit_pause_scope"].set(normalize_scope(data.get("key_limit_pause_scope")))
 
         # Populate boolean fields
-        for key in ["rolling", "use_slash_rolls", "pause_on_key_limit", "fast_setup", "auto_perk10", "snipe_mode", "snipe_ignore_min_kakera_reset",
+        for key in ["rolling", "use_slash_rolls", "pause_on_key_limit", "fast_setup", "auto_perk10", "auto_shop", "shop_auto_pick", "shop_save_up", "snipe_mode", "snipe_ignore_min_kakera_reset",
                     "series_snipe_mode", "series_snipe_only_self_rolls", "kakera_snipe_mode", "kakera_reaction_snipe_mode",
                     "reactive_snipe_on_own_rolls", "key_mode", "only_chaos", "perk_eight_only", "shop_perk_7_only",
                     "auto_free_claim",
@@ -3967,7 +4125,7 @@ class PresetEditor:
         # [NEW] Include randomized_claim_reactions and kakera_priority_order in list field population
         for key in ["wishlist", "series_wishlist", "avoid_list", "kakera_reaction_snipe_targets",
                     "randomized_claim_reactions", "kakera_priority_order",
-                    "snipe_chat_messages", "kakera_snipe_chat_messages", "farm_characters",
+                    "snipe_chat_messages", "kakera_snipe_chat_messages", "farm_characters", "shop_perks",
                     "auto_divorce_series", "auto_divorce_blacklist", "auto_divorce_blacklist_series",
                     "snipe_channels", "kakera_snipe_channels", "sphere_click_targets", "oh_priority_order", "oc_reward_priority_order",
                     "webhook_log_types", "debug_log_categories", "character_snipe_targets",
@@ -3979,7 +4137,7 @@ class PresetEditor:
                     if key == "farm_characters" and not value and data.get("farm_character"):
                         value = [data["farm_character"]]
                     if isinstance(value, list):
-                        serialized = ", ".join(value)
+                        serialized = ", ".join(map(str, value))
                         if isinstance(widget, ChipListWidget):
                             widget.replace(serialized)
                         else:
@@ -4004,7 +4162,7 @@ class PresetEditor:
                     entry.configure(state="normal")
                     value = data[key]
                     if isinstance(value, list):
-                        serialized = ", ".join(value)
+                        serialized = ", ".join(map(str, value))
                         if isinstance(entry, ChipListWidget):
                             entry.replace(serialized)
                         else:
@@ -4156,6 +4314,14 @@ class PresetEditor:
         self._perk10_now_round_draft += 1
         self.mark_dirty()
 
+    def _request_upgrade_shop(self):
+        if not self.current_preset:
+            return
+        if self._shop_now_round_draft is None:
+            self._shop_now_round_draft = setup_round(self.presets[self.current_preset].get("shop_now_round", 0))
+        self._shop_now_round_draft += 1
+        self.mark_dirty()
+
     def save_current_preset(self, show_success=True, require_runtime=False):
         """Save the current form data to the preset."""
         if not self.current_preset:
@@ -4173,6 +4339,11 @@ class PresetEditor:
             if now_round is None:
                 now_round = self.presets[self.current_preset].get("perk10_now_round", 0)
             data["perk10_now_round"] = now_round
+        if "auto_shop" in self.widgets:
+            shop_round = self._shop_now_round_draft
+            if shop_round is None:
+                shop_round = self.presets[self.current_preset].get("shop_now_round", 0)
+            data["shop_now_round"] = shop_round
 
         resolved_token = self.widgets["token"].get().strip() if "token" in self.widgets else ""
         additional_token_text = (
@@ -4213,14 +4384,14 @@ class PresetEditor:
                     "auto_divorce_max_kakera", "rt_min_kakera", "rt_valuable_roll_min_kakera", "snipe_chat_delay_min", "snipe_chat_delay_max", "max_claim_rank", "max_like_rank",
                     "hybrid_panic_instant_claim_min_kakera", "hybrid_panic_instant_claim_max_rank",
                     "oh_unknown_explore_clicks", "sphere_collect_any_last", "kl_amount", "kl_arlp_every", "scrap_amount",
-                    "perk10_min_spheres", "perk10_max_characters", "perk10_daily_cap", "perk10_amount",
+                    "perk10_min_spheres", "perk10_max_characters", "perk10_daily_cap", "perk10_amount", "shop_keep_spheres",
                     "loot_min_cooldown", "loot_max_cooldown", "slash_claim_limit", "slash_claim_window_minutes"]
         for key in numeric_keys:
             if key in self.widgets:
                 value = self.widgets[key].get().strip()
                 if value:
                     try:
-                        if key in {"perk10_min_spheres", "perk10_max_characters", "perk10_daily_cap", "perk10_amount"}:
+                        if key in {"shop_keep_spheres", "perk10_min_spheres", "perk10_max_characters", "perk10_daily_cap", "perk10_amount"}:
                             data[key] = int(value.replace(",", ""))
                             continue
                         if key in {"kl_amount", "kl_arlp_every", "scrap_amount", "slash_claim_limit", "slash_claim_window_minutes"}:
@@ -4289,7 +4460,7 @@ class PresetEditor:
             data["key_limit_pause_scope"] = self.widgets["key_limit_pause_scope"].get()
 
         # Collect boolean fields
-        for key in ["rolling", "use_slash_rolls", "pause_on_key_limit", "fast_setup", "auto_perk10", "snipe_mode", "snipe_ignore_min_kakera_reset",
+        for key in ["rolling", "use_slash_rolls", "pause_on_key_limit", "fast_setup", "auto_perk10", "auto_shop", "shop_auto_pick", "shop_save_up", "snipe_mode", "snipe_ignore_min_kakera_reset",
                     "series_snipe_mode", "series_snipe_only_self_rolls", "kakera_snipe_mode", "kakera_reaction_snipe_mode",
                     "reactive_snipe_on_own_rolls", "key_mode", "only_chaos", "perk_eight_only", "shop_perk_7_only",
                     "auto_free_claim",
@@ -4310,7 +4481,7 @@ class PresetEditor:
         # [NEW] Include randomized_claim_reactions and kakera_priority_order in list collection
         for key in ["wishlist", "series_wishlist", "avoid_list", "kakera_reaction_snipe_targets",
                     "randomized_claim_reactions", "kakera_priority_order",
-                    "snipe_chat_messages", "kakera_snipe_chat_messages", "farm_characters",
+                    "snipe_chat_messages", "kakera_snipe_chat_messages", "farm_characters", "shop_perks",
                     "auto_divorce_series", "auto_divorce_blacklist", "auto_divorce_blacklist_series",
                     "snipe_channels", "kakera_snipe_channels", "sphere_click_targets", "oh_priority_order", "oc_reward_priority_order",
                     "webhook_log_types", "debug_log_categories", "character_snipe_targets",
@@ -4321,6 +4492,8 @@ class PresetEditor:
                     data[key] = [item.strip() for item in value.split(",") if item.strip()]
                 else:
                     data[key] = []
+        if "shop_perks" in data:
+            data["shop_perks"] = [int(item) if item.isdigit() else item for item in data["shop_perks"]]
         data["farm_character"] = data.get("farm_characters", [""])[0] if data.get("farm_characters") else ""
 
         # Collect optional emoji fields
@@ -4458,6 +4631,7 @@ class PresetEditor:
         if saved:
             self._fast_setup_draft = None
             self._perk10_now_round_draft = None
+            self._shop_now_round_draft = None
         return saved
 
     def _manage_autostart(self, preset_name, enable):

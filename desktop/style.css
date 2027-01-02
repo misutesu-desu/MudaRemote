@@ -80,6 +80,11 @@ h3{font-size:15px;font-weight:600}
 .inline:has(.mini){align-items:end}.inline{display:flex;align-items:center;gap:8px;flex-wrap:wrap}.stack{display:grid;gap:8px;justify-items:start}
 .inline input{width:120px}.inline .flex-1{min-width:130px}.round{min-width:64px;padding-bottom:10px}
 .mini small{margin:0 0 3px}.choices{display:flex;flex-wrap:wrap;gap:6px}.choices button{padding:7px 11px}
+.perks{display:grid;gap:8px}.perks ol{display:grid;gap:5px}
+.perks li{display:flex;align-items:center;gap:8px;padding:6px 8px 6px 10px;border:1px solid #33394c;border-radius:9px;background:#111520;font-size:13px}
+.perks li.off{opacity:.62}.perks li>span{flex:1;min-width:0}.perks li small{margin:0}.perks .place{min-width:18px;font-variant-numeric:tabular-nums}
+.perks em{font-style:normal;font-size:12px;color:#9aa1b5;white-space:nowrap}.perks li button:not(.switch){padding:5px 10px}
+.perks .link{justify-self:start}.tall .control:has(.perks){justify-items:stretch}
 .crystals{display:grid;gap:10px}.crystals img{flex:none;width:22px;height:22px;object-fit:contain}
 .crystals ol{display:grid;grid-template-columns:repeat(auto-fill,minmax(236px,1fr));gap:6px}
 .crystals li{display:flex;align-items:center;gap:8px;padding:5px 6px 5px 10px;border:1px solid #33394c;border-radius:9px;background:#111520;font-size:13px}

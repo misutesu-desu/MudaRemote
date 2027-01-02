@@ -190,6 +190,7 @@ There is support for:
 * `$oc`
 * `$oq`
 * `$ot`
+* `$shop` upgrades, bought as soon as the spheres are there
 
 If multiple eligible Kakera show up together, MudaRemote can use your configured priority instead of just clicking randomly.
 

@@ -8,12 +8,12 @@
     {
       "path": "mudae_bot.py",
       "url": "https://raw.githubusercontent.com/misutesu-desu/MudaRemote/v5.3.24/mudae_bot.py",
-      "sha256": "4ccb39c0091ecf986158e50c9554de3cfd1e76e4ccab3bfe75995fe0172a56f9"
+      "sha256": "3bd4c8a525ee5a737d2df6df0b2a72e8718800d83199e3c59ec7feada6109a52"
     },
     {
       "path": "mudae_preset_editor.py",
       "url": "https://raw.githubusercontent.com/misutesu-desu/MudaRemote/v5.3.24/mudae_preset_editor.py",
-      "sha256": "94ef90bd15a4b3a9ef155bdc55e8a96e5e69c3867184dfa9f94f6a97437f9a83"
+      "sha256": "2c6d664a6f399138e3fe45f8b78fdbc13f82c617cc21eda8d7529718c9d6f305"
     },
     {
       "path": "mudae_core/__init__.py",
@@ -28,7 +28,7 @@
     {
       "path": "mudae_core/config.py",
       "url": "https://raw.githubusercontent.com/misutesu-desu/MudaRemote/v5.3.24/mudae_core/config.py",
-      "sha256": "1dc976cb13d479a8489e8629855ab64a71b1f759aa773a9eba95fc30c0580fe6"
+      "sha256": "420e8a64e0a8b2c18ce9b0a5b668c03443f740023da5f7f08b17969e6cccf564"
     },
     {
       "path": "mudae_core/kakera.py",
@@ -83,7 +83,7 @@
     {
       "path": "mudae_core/bot_config.py",
       "url": "https://raw.githubusercontent.com/misutesu-desu/MudaRemote/v5.3.24/mudae_core/bot_config.py",
-      "sha256": "34ab6217e994d13c885f972fb7beef9a37c8b548f8d2d470a8c7b3012c1fb4a6"
+      "sha256": "921a8cb57815b4dc445c2471af83b7437344663da616413ec7f9a4a7240c0787"
     },
     {
       "path": "mudae_core/activity_events.py",
@@ -173,12 +173,12 @@
     {
       "path": "mudae_core/manual_commands.py",
       "url": "https://raw.githubusercontent.com/misutesu-desu/MudaRemote/v5.3.24/mudae_core/manual_commands.py",
-      "sha256": "ab3d621ee538d2507c344fa97988d46bd359cfa555be97519f54af83fc8dd7f3"
+      "sha256": "ad3940a022411adb99767787846022cac3024aab28411392bdb5b66a242f0bcc"
     },
     {
       "path": "mudae_core/bot_reply.py",
       "url": "https://raw.githubusercontent.com/misutesu-desu/MudaRemote/v5.3.24/mudae_core/bot_reply.py",
-      "sha256": "f539a01360c7a2c82a5315fd4a7d4fa282b56e991a75e90065eeee07b11fea3b"
+      "sha256": "9707e66c8f2d9eff2c0c7d5fd17958d382202d1c135403a629c8d0cbf45b13c7"
     },
     {
       "path": "mudae_core/harem_list.py",
@@ -188,7 +188,7 @@
     {
       "path": "mudae_core/perk_upgrade.py",
       "url": "https://raw.githubusercontent.com/misutesu-desu/MudaRemote/v5.3.24/mudae_core/perk_upgrade.py",
-      "sha256": "86f81dff24c5585abbc5840b2abf5130b60c879eb7a64467419ca15b4ea2a65b"
+      "sha256": "5afd67b08fec27d9792130d20ebda6fd6b2a803a5a8a3eeb4c9a834438a4cc52"
     },
     {
       "path": "mudae_core/loop_watchdog.py",
@@ -198,7 +198,7 @@
     {
       "path": "mudae_core/player.json",
       "url": "https://raw.githubusercontent.com/misutesu-desu/MudaRemote/v5.3.24/mudae_core/player.json",
-      "sha256": "dadda44fb8c57239c0b7743fba4fa306c59adec80579d49fd77c9befb4503763"
+      "sha256": "85d6a0b9a5393e39d720770a6e4bff793e70708edc08562853d661c1485ccafe"
     },
     {
       "path": "mudae_core/player_stats.py",
@@ -208,12 +208,27 @@
     {
       "path": "mudae_core/player_ui.py",
       "url": "https://raw.githubusercontent.com/misutesu-desu/MudaRemote/v5.3.24/mudae_core/player_ui.py",
-      "sha256": "e3d748486fad4f69be2247d85b09fbf9898d4810237184152dd4745fa2402726"
+      "sha256": "bbaaf2a2b97f9b3def8ccbe9b8fc4f7aac4f4ce74342951eb75d417646cd5785"
     },
     {
       "path": "mudae_core/running_bots.py",
       "url": "https://raw.githubusercontent.com/misutesu-desu/MudaRemote/v5.3.24/mudae_core/running_bots.py",
       "sha256": "2dff8071b29adc04c3fc66d44d7975fc0d660cfa3abe7a19a32d078a92d6e44a"
+    },
+    {
+      "path": "mudae_core/component_cards.py",
+      "url": "https://raw.githubusercontent.com/misutesu-desu/MudaRemote/v5.3.24/mudae_core/component_cards.py",
+      "sha256": "0873fd8b158b2294d1eeaf36a00e5867d03e9e69a8476207d01ef984c66817e4"
+    },
+    {
+      "path": "mudae_core/shop_service.py",
+      "url": "https://raw.githubusercontent.com/misutesu-desu/MudaRemote/v5.3.24/mudae_core/shop_service.py",
+      "sha256": "d093d8d51ab9c7e8f2fd4fe03313ea18a83438b458e3c96f6216dc8e20d9046f"
+    },
+    {
+      "path": "mudae_core/shop_upgrade.py",
+      "url": "https://raw.githubusercontent.com/misutesu-desu/MudaRemote/v5.3.24/mudae_core/shop_upgrade.py",
+      "sha256": "3d829730f7e12538a213c9d7f4ea5c86acc222a2ac87c6290ee89bd335adc765"
     }
   ],
   "apk_version": "1.2.37",

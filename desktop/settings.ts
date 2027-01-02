@@ -38,7 +38,7 @@ export const categories:Category[] = [
   {title:'Power and $dk',keys:['auto_dk_enabled','auto_dk_min_power','dk_power_management','dk_schedule_time','max_dk_power','kakera_power_thresholds']},
   {title:'Crystal colors',keys:['kakera_emojis','kakera_priority_order','chaos_emojis','sphere_perk_emojis','op5_kakera_emojis','mk_kakera_emojis']},
  ]},
- {title:'Spheres',hint:'Sphere games, sphere buttons and perk 10.',groups:[
+ {title:'Spheres',hint:'Sphere games, sphere buttons, perk 10 and the shop.',groups:[
   {title:'All games',keys:['sphere_games_daily_only']},
   {title:'Harvest ($oh)',keys:['auto_oh_enabled','oh_use_individually','oh_wait_enabled','oh_wait_count','oh_priority_order','oh_unknown_explore_clicks']},
   {title:'Chest ($oc)',keys:['auto_oc_enabled','oc_wait_enabled','oc_wait_count','oc_collect_after_red','oc_reward_priority_order']},
@@ -46,6 +46,7 @@ export const categories:Category[] = [
   {title:'Trace ($ot)',keys:['auto_ot_enabled','ot_wait_enabled','ot_wait_count']},
   {title:'Sphere buttons',keys:['sphere_click_targets','sphere_collect_any_last']},
   {title:'Perk 10',keys:['auto_perk10','perk10_min_spheres','perk10_max_characters','perk10_daily_cap','perk10_amount']},
+  {title:'Shop ($shop)',keys:['auto_shop','shop_auto_pick','shop_perks','shop_save_up','shop_keep_spheres']},
  ]},
  {title:'Keys and divorce',hint:'Key farming, the farming loop and automatic divorces.',groups:[
   {title:'Keys',keys:['key_mode']},
@@ -70,7 +71,7 @@ export const categories:Category[] = [
 
 // Counters the app keeps for its own buttons, and the single farm character that
 // farm_characters replaced.
-export const internal = ['fast_setup_round','perk10_now_round','farm_character']
+export const internal = ['fast_setup_round','perk10_now_round','shop_now_round','farm_character']
 
 // Edited on the Wishlist page, where long lists stay quick.
 export const listPages = ['wishlist','series_wishlist','avoid_list']

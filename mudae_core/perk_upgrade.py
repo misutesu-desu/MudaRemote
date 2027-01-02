@@ -360,7 +360,7 @@ class UpgradeOutcome:
     bot_text: str = ""
 
     def __post_init__(self):
-        self.reason = _ascii_text(self.reason)
+        self.reason = ascii_text(self.reason)
 
 
 @dataclass
@@ -374,7 +374,7 @@ class _Attempt:
     listed: str = ""  # what $mmz- returned (shortened), for the ERROR log of a refused command
 
 
-def _ascii_text(text):
+def ascii_text(text):
     text = text.replace(" \u2014 ", ", ").translate(str.maketrans({
         "\xab": None, "\xbb": None, "\xb7": ",", "\u2014": ",",
         "\u2026": "...", "\u2705": "ack",
@@ -403,7 +403,7 @@ class PerkUpgrader:
         self.store = store
         self._send = send
         self._wait = wait
-        self._log = lambda message, level: log(_ascii_text(message), level)
+        self._log = lambda message, level: log(ascii_text(message), level)
         self._clock = clock
         self._monotonic = monotonic
         self.question_timeout = question_timeout
@@ -504,8 +504,8 @@ class PerkUpgrader:
         self.store.put(self.key, STATE_SECTION_EMPTY, {"at": self._clock().isoformat(), "reason": reason})
 
     # -- decisions -------------------------------------------------------
-    def blocker(self, settings: Perk10Settings, *, stock, games_reason=None, busy_reason=None) -> Optional[str]:
-        """Why no upgrade may start now (None: one may start)."""
+    def blocker(self, settings: Perk10Settings, *, stock, games_reason=None, busy_reason=None, held="") -> Optional[str]:
+        """Why no upgrade may start now (None: one may start); ``held`` says what of the stock is set aside."""
         if not settings.enabled:
             return "off"
         if self._attempt is not None or self.state != IDLE:
@@ -526,7 +526,7 @@ class PerkUpgrader:
         if stock is None:
             return "the sphere stock is unknown (it is read from the next $tu or sphere game result)"
         if stock < settings.min_spheres:
-            return "spheres {:,} are below {:,}".format(stock, settings.min_spheres)
+            return "spheres {:,} are below {:,}".format(stock, settings.min_spheres) + held
         if self.upgrades_today() >= settings.daily_cap:
             return "the daily limit of {} upgrade(s) is reached".format(settings.daily_cap)
         return None
@@ -535,10 +535,11 @@ class PerkUpgrader:
                             games: Callable[[], Optional[str]] = lambda: None,
                             busy: Callable[[], Optional[str]] = lambda: None) -> UpgradeOutcome:
         stock = totals.spheres if totals is not None else None
-        reason = self.blocker(settings, stock=stock, games_reason=games(), busy_reason=busy())
+        reason = self.blocker(settings, stock=stock, games_reason=games(), busy_reason=busy(),
+                              held=getattr(totals, "held_note", ""))
         if reason is not None:
             if reason != "off" and self._attempt is None:
-                self.status = "Perk 10 waits: {}.".format(_ascii_text(reason))
+                self.status = "Perk 10 waits: {}.".format(ascii_text(reason))
             elif reason == "off":
                 self.status = "Perk 10: off."
             return UpgradeOutcome("skipped", reason)
@@ -573,7 +574,7 @@ class PerkUpgrader:
 
     # -- Upgrade perk 10 now ----------------------------------------------
     def _manual_note(self, text, level="INFO"):
-        self.status = "Perk 10 (now): " + _ascii_text(text)
+        self.status = "Perk 10 (now): " + ascii_text(text)
         self._log("Perk 10 Upgrade perk 10 now: " + text, level)
 
     async def upgrade_now(self, channel, settings: Perk10Settings, *, own_id, own_names, totals, prefix="$",
