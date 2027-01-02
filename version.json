@@ -8,12 +8,12 @@
     {
       "path": "mudae_bot.py",
       "url": "https://raw.githubusercontent.com/misutesu-desu/MudaRemote/v5.3.24/mudae_bot.py",
-      "sha256": "4ccb39c0091ecf986158e50c9554de3cfd1e76e4ccab3bfe75995fe0172a56f9"
+      "sha256": "a5358f62f727d7f72a64a33400ff8de71fabb1e510c8f2b3309a82229eddea1d"
     },
     {
       "path": "mudae_preset_editor.py",
       "url": "https://raw.githubusercontent.com/misutesu-desu/MudaRemote/v5.3.24/mudae_preset_editor.py",
-      "sha256": "94ef90bd15a4b3a9ef155bdc55e8a96e5e69c3867184dfa9f94f6a97437f9a83"
+      "sha256": "780a78e2117e53faf8a4393af06183bb09c59e11b23a1497ff973c29ea2569d4"
     },
     {
       "path": "mudae_core/__init__.py",
@@ -28,7 +28,7 @@
     {
       "path": "mudae_core/config.py",
       "url": "https://raw.githubusercontent.com/misutesu-desu/MudaRemote/v5.3.24/mudae_core/config.py",
-      "sha256": "1dc976cb13d479a8489e8629855ab64a71b1f759aa773a9eba95fc30c0580fe6"
+      "sha256": "cc34c16b63f17719ed9a19c61ca52d763924a195f35f84f645949c32405346aa"
     },
     {
       "path": "mudae_core/kakera.py",
@@ -83,7 +83,7 @@
     {
       "path": "mudae_core/bot_config.py",
       "url": "https://raw.githubusercontent.com/misutesu-desu/MudaRemote/v5.3.24/mudae_core/bot_config.py",
-      "sha256": "34ab6217e994d13c885f972fb7beef9a37c8b548f8d2d470a8c7b3012c1fb4a6"
+      "sha256": "c65a2725c75ad46144241420be8a5e916c22c9341912e7984c82e52cf23847a8"
     },
     {
       "path": "mudae_core/activity_events.py",
@@ -181,6 +181,14 @@
       "sha256": "f539a01360c7a2c82a5315fd4a7d4fa282b56e991a75e90065eeee07b11fea3b"
     },
     {
+      "path": "mudae_core/button_presses.py",
+      "sha256": "1ac42cdf1c5290f5a20613f27e1a387af61116a035f5d1ae613ee985c80e4d6b"
+    },
+    {
+      "path": "mudae_core/button_record.py",
+      "sha256": "a580947ca7e96893e36387abacebf12a78c54f023c091c933f6829e6ef0386fd"
+    },
+    {
       "path": "mudae_core/harem_list.py",
       "url": "https://raw.githubusercontent.com/misutesu-desu/MudaRemote/v5.3.24/mudae_core/harem_list.py",
       "sha256": "24217c88136cfc03fcaa396aacc44d77233ac9a3745c61d7bf86b5fda7bd6e62"
@@ -196,9 +204,13 @@
       "sha256": "adc048ac16a17d8b5a85e2cf43b75516add7bd2617da3010ebaaf8cbfdeda2f1"
     },
     {
+      "path": "mudae_core/message_parts.py",
+      "sha256": "41f4771212e3d337978988db014acdbe3cf50f4c71f200b1078a7c7c49225ddf"
+    },
+    {
       "path": "mudae_core/player.json",
       "url": "https://raw.githubusercontent.com/misutesu-desu/MudaRemote/v5.3.24/mudae_core/player.json",
-      "sha256": "dadda44fb8c57239c0b7743fba4fa306c59adec80579d49fd77c9befb4503763"
+      "sha256": "7632af0b0b44307290cef4d62fe15f3266a7473c77a5bc36b3c7d16eb3191577"
     },
     {
       "path": "mudae_core/player_stats.py",

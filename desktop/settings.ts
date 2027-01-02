@@ -64,7 +64,7 @@ export const categories:Category[] = [
  {title:'Startup and logs',hint:'First-run setup, extra commands and what gets logged.',groups:[
   {title:'Startup',keys:['autostart','fast_setup','fast_setup_message']},
   {title:'Extra commands',keys:['auto_p_enabled']},
-  {title:'Logs',keys:['debug_mode','debug_log_categories','webhook_url','webhook_log_types']},
+  {title:'Logs',keys:['debug_mode','debug_log_categories','record_button_presses','webhook_url','webhook_log_types']},
  ]},
 ]
 
