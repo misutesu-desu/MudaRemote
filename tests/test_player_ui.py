@@ -8,6 +8,7 @@ from pathlib import Path
 from unittest.mock import Mock, patch
 
 from android.generate_schema import main as generate_schema
+from mudae_core.account_state import AccountStateStore, default_state_path
 from mudae_core.player_ui import BUNDLE, PRO_PAGE, Dashboard, PRIVATE, crystal_icons, token_key
 from mudae_core import player_stats, player_ui
 from mudae_core.running_bots import RunningBot
@@ -37,6 +38,28 @@ class PlayerDashboardTests(unittest.TestCase):
                 self.dashboard.request(action, {"name": "Main"})
                 after = {k: self.editor.presets["Main"].get(k, 0) for k in before}
                 self.assertEqual(after, dict(before, **{key: before[key] + 1}))
+
+    def test_the_shop_facts_of_each_account_reach_the_page(self):
+        def token(user):
+            return base64.b64encode(user.encode()).decode().rstrip("=") + ".a.b"
+        with tempfile.TemporaryDirectory() as directory, patch.dict(os.environ):
+            os.environ.pop("MUDAREMOTE_RUNTIME_HOME", None)
+            bot = AccountStateStore(default_state_path(directory))
+            bot.put("123456789012345678", "shop", {"levels": {"5": 6, "1": 10}, "unread": [1], "stock": 50000})
+            self.editor.secret_store.get_tokens.return_value = [
+                token("123456789012345678"), token("223456789012345678"), "odd-token"]
+            dashboard = Dashboard(self.editor, directory)
+            self.addCleanup(dashboard.db.close)
+            player_stats.write(dashboard.db, "Main", "Main", "name", 123456789012345678, "alice", time.time())
+            known, unread = dashboard.request("shops", {"name": "Main"})["shops"]
+            self.assertEqual((known["name"], known["stock"], known["order"][0]), ("alice", 50000, 5))
+            self.assertEqual(known["perks"]["5"], {"level": 6, "next": 28000, "left": 136000, "unread": False})
+            self.assertEqual(known["perks"]["1"], {"level": 10, "next": 0, "left": 0, "unread": True})
+            self.assertEqual((unread["name"], unread["stock"], unread["perks"]), ("", None, {}))
+            bot.put("123456789012345678", "shop", {"levels": {"5": 7}, "stock": 22000})
+            again = dashboard.request("shops", {"name": "Main"})["shops"][0]
+            self.assertEqual((again["stock"], again["perks"]["5"]["level"]), (22000, 7))
+            dashboard.db.close()
 
     def test_one_token_changes_without_touching_the_others(self):
         self.editor.secret_store.get_tokens.return_value = ["first", "second", "third"]

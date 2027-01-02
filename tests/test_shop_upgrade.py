@@ -13,7 +13,7 @@ from mudae_core.account_state import AccountStateStore
 from mudae_core.component_cards import Button, command_id
 from mudae_core.shop_upgrade import (
     Goal, ShopSettings, ShopUpgrader, SpheresAboveReserve, _Turns, _within, cost_between, names_new_level, next_goal,
-    automatic_order, normalize_perks, nothing_left, parse_shop_card, perks_to_raise, price_of, question_problem, shows_max, unknown_perk, validate_shop_settings,
+    automatic_order, normalize_perks, nothing_left, parse_shop_card, perks_to_raise, price_of, question_problem, shop_facts, shows_max, unknown_perk, validate_shop_settings,
 )
 from mudae_core.totals import SPHERES, AccountTotals
 from tests.shop_cards import (
@@ -573,6 +573,17 @@ class RunTests(Harness):
             upgrader, totals = self.make(shop, 140_000, key="{}#1".format(change))
             await self.go(upgrader, totals)
             self.assertEqual((shop.presses, totals.spheres), ([], 140_000), change)
+
+    async def test_the_settings_page_knows_the_stock_only_while_the_switch_is_on(self):
+        upgrader, totals = self.make(FakeShop(START, 1_000), 1_000)
+        await self.go(upgrader, totals)
+        facts = lambda: shop_facts(upgrader.store.get(upgrader.key, "shop"))
+        upgrader.show(AUTO, 1_234)
+        self.assertEqual(facts()["stock"], 1_234)
+        self.assertEqual({int(perk): fact["level"] for perk, fact in facts()["perks"].items()}, upgrader.levels())
+        upgrader.show(ShopSettings(False, (), True, 0), 5_000)
+        self.assertIsNone(facts()["stock"])
+        self.assertEqual(shop_facts(None), {"perks": {}, "order": list(range(1, 11)), "stock": None})
 
     async def test_nothing_chosen_buys_nothing_and_says_so(self):
         shop = FakeShop(START, 500_000)

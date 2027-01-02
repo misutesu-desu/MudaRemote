@@ -235,6 +235,24 @@ def _may_rise(levels, unread) -> Tuple[int, ...]:
     return tuple(perk for perk in unread if (levels or {}).get(perk) != MAX_LEVEL)
 
 
+def shop_facts(state) -> dict:
+    """What the settings page needs to say what the shop saves for.
+
+    ``perks``: the level, the price of the next level and the spheres left to
+    the maximum; ``order``: the automatic order; ``stock``: the spheres the
+    account has while the switch is on (None: not known).
+    """
+    levels, hidden = remembered_levels(state), unread_perks(state)
+    stock = state.get("stock") if isinstance(state, dict) else None
+    return {
+        "perks": {str(perk): {"level": level, "next": price_of(level + 1) if level < MAX_LEVEL else 0,
+                              "left": cost_between(level, MAX_LEVEL), "unread": perk in hidden}
+                  for perk, level in sorted(levels.items())},
+        "order": list(automatic_order(levels)),
+        "stock": stock if isinstance(stock, int) and not isinstance(stock, bool) else None,
+    }
+
+
 def unknown_perk(levels, perks) -> Optional[int]:
     """The chosen perk whose turn it is but whose level is not known (None: there is no such perk)."""
     if next_goal(levels, perks) is not None:
@@ -821,13 +839,16 @@ class ShopUpgrader:
         return line
 
     def show(self, settings, stock):
-        """Keep ``status`` up to date."""
+        """Keep ``status`` and the stock the settings page shows up to date."""
         line = self.line(settings, stock)
         self.status = line["text"] if line else "Shop: off."
         retry = self.retry_at() if line and "again" in line else None
         if retry is not None:
             self.status += " Paused{}; next try {}.".format(
                 " ({})".format(line["why"]) if line.get("why") else "", retry.astimezone().strftime("%a %H:%M"))
+        shown = stock if settings.enabled else None
+        if self.key and self._state().get("stock") != shown:
+            self._put(stock=shown)
 
     def end_pause(self):
         """The player changed the shop's settings: what stopped the last run may be gone, so it need not wait."""

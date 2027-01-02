@@ -1,5 +1,7 @@
 import React from 'react'
 
+import {ShopPerks} from './shop'
+
 type Update = (value:any)=>void
 type Props = {value:any; label:string; update:Update}
 
@@ -100,7 +102,8 @@ export const special:Record<string,(props:Props)=>React.ReactElement>={
  roll_command:RollType, reactive_kakera_delay_range:Range, inactive_hours:Hours, kakera_power_thresholds:Powers, claim_rounds_thresholds:Rounds,
  kakera_emojis:pick(kakera), chaos_emojis:pick(kakera), sphere_perk_emojis:pick(kakera), op5_kakera_emojis:pick(kakera), mk_kakera_emojis:pick(kakera),
  kakera_priority_order:pick(kakera,true), sphere_click_targets:pick(spheres), oh_priority_order:pick(spheres,true), oc_reward_priority_order:pick(spheres,true),
+ shop_perks:ShopPerks,
  webhook_log_types:p=><Choices {...p} options={['ERROR','WARN','CLAIM','KAKERA','INFO','CHECK','RESET','DEBUG','ALL']}/>,
  debug_log_categories:p=><Choices {...p} options={['all','claim','kakera','roll','status','sphere','coordination','other']}/>,
 }
-export const wide=['kakera_power_thresholds','claim_rounds_thresholds','webhook_log_types','debug_log_categories','inactive_hours','reactive_kakera_delay_range']
+export const wide=['shop_perks','kakera_power_thresholds','claim_rounds_thresholds','webhook_log_types','debug_log_categories','inactive_hours','reactive_kakera_delay_range']

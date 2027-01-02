@@ -12,9 +12,11 @@ import webbrowser
 from datetime import datetime
 from pathlib import Path
 
+from .account_state import AccountStateStore, default_state_path
 from .config import validate_preset
 from . import player_stats
 from .fast_setup import rearm, setup_round
+from .shop_upgrade import STATE_SECTION as SHOP_STATE, shop_facts
 
 BUNDLE = Path(__file__).with_name("player.json")
 PRIVATE = {"token", "tokens", "additional_tokens", "webhook_url"}
@@ -82,6 +84,16 @@ class Dashboard:
         names = dict(self.db.execute("SELECT id,name FROM names"))
         return [dict(key=token_key(token), name=names.get(player_stats.account_id(token), ""))
                 for token in self._tokens(name)]
+
+    def _shops(self, name):
+        """What the bots know of ``$shop`` on each account of the preset, in the order of its tokens."""
+        if not self.directory:
+            return []
+        # Read anew each time: the running bots write this file.
+        store = AccountStateStore(default_state_path(self.directory))
+        names = dict(self.db.execute("SELECT id,name FROM names"))
+        ids = [player_stats.account_id(token) for token in self._tokens(name)]
+        return [dict(shop_facts(store.get(user, SHOP_STATE)), name=names.get(user, "")) for user in ids if user]
 
     def _set_token(self, name, key, value):
         """Replace or remove the token ``key`` points at; without a key, add the given ones."""
@@ -436,6 +448,8 @@ class Dashboard:
             return self._state()
         if action == "accounts":
             return {"accounts": self._accounts(name)}
+        if action == "shops":
+            return {"shops": self._shops(name)}
         if action == "reveal":
             for token in self._tokens(name):
                 if token_key(token) == payload["key"]:

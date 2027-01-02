@@ -11,7 +11,7 @@ from unittest import mock
 
 from mudae_core import bot_config
 from mudae_core.config import validate_preset
-from mudae_core.shop_upgrade import SHOP_DEFAULTS, ShopSettings
+from mudae_core.shop_upgrade import SHOP_DEFAULTS, ShopSettings, shop_facts
 
 try:
     import mudae_preset_editor as editor
@@ -76,6 +76,55 @@ class ShopSettingsTests(unittest.TestCase):
         self.assertEqual({key: saved[key] for key in (*SHOP_DEFAULTS, "shop_now_round")},
                          {"auto_shop": True, "shop_perks": [5, 3], "shop_save_up": False, "shop_keep_spheres": 2000,
                           "shop_auto_pick": False, "shop_now_round": 5})
+
+
+@unittest.skipIf(editor is None, "needs Tk")
+class ShopPerkPickerTests(unittest.TestCase):
+    """The list with arrows in the editor."""
+
+    def setUp(self):
+        try:
+            self.root = editor.tk.Tk()
+        except editor.tk.TclError:
+            self.skipTest("no display")
+        self.addCleanup(self.root.destroy)
+        self.root.withdraw()
+        self.facts = shop_facts(None)
+        self.changes = []
+        self.chips = editor.ChipListWidget(self.root, *["#111111"] * 6, state_callback=lambda: self.changes.append(1))
+        self.auto = editor.tk.BooleanVar(self.root, True)
+        self.picker = editor.ShopPerkPicker(self.root, self.chips, self.auto, lambda: self.facts)
+
+    def press(self, *key):
+        self.picker.buttons[key if len(key) > 1 else key[0]].invoke()
+
+    def test_the_arrows_change_the_order_and_mark_the_preset(self):
+        self.press(3, "up")
+        self.assertEqual(self.chips.get(), "1, 3, 2, 4, 5, 6, 7, 8, 9, 10")
+        self.press(3, "down")
+        self.assertEqual(self.chips.get(), "1, 2, 3, 4, 5, 6, 7, 8, 9, 10")
+        self.assertEqual(len(self.changes), 2)
+        self.assertEqual(self.picker.buttons[1, "up"]["state"], "disabled")
+        self.assertEqual(self.picker.buttons[10, "down"]["state"], "disabled")
+        self.press("automatic")
+        self.assertEqual(self.chips.get(), "")
+
+    def test_while_the_bot_chooses_maxed_and_unread_perks_are_skipped(self):
+        self.facts = shop_facts({"levels": {str(perk): 10 if perk == 1 else perk - 1 for perk in range(1, 11)}, "unread": [4]})
+        self.chips.insert(0, "1, 2")
+        self.assertEqual(self.picker.rows(), ([2, 10, 9, 8, 7, 6, 5, 3], [1, 4]))
+        self.assertNotIn((1, "up"), self.picker.buttons)
+        self.press(10, "up")
+        self.assertEqual(self.chips.get(), "10, 2, 9, 8, 7, 6, 5, 3, 1")
+
+    def test_the_player_turns_perks_on_when_he_chooses(self):
+        self.auto.set(False)
+        self.press(5, "buy")
+        self.press(3, "buy")
+        self.press(3, "up")
+        self.assertEqual(self.chips.get(), "3, 5")
+        self.press(5, "buy")
+        self.assertEqual((self.chips.get(), self.picker.rows()[0]), ("3", [3]))
 
 
 if __name__ == "__main__":

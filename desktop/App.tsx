@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { categories, internal, listPages, needs, splitLabel, type Category } from './settings'
+import {ShopSection} from './shop'
 import { Icons, special, wide } from './controls'
 import { SortMenu, readSort, sorted, type Order } from './sort'
 function Service({panel,disabled,invoke}:{panel:Panel,disabled:boolean,invoke:(p:Values)=>Promise<boolean>}){
@@ -455,7 +456,7 @@ function App(){
       <button className="primary mt-3" onClick={()=>{change(strategies[strategy]);preview('')}}>Use this style</button>}</div>}</section>}
     {sections.filter(g=>g.keys.length).map(g=><React.Fragment key={g.title}>
      <h3 className="group">{g.title}</h3>{g.hint&&<p className="group-hint">{g.hint}</p>}
-     <section>{g.keys.map(setting)}
+     <section>{g.keys.includes('shop_perks')?<ShopSection key={current.name} preset={current.name} get={get} lines={!query}>{g.keys.map(setting)}</ShopSection>:g.keys.map(setting)}
       {!query&&g.title==='Startup'&&<div className="row"><p className="flex-1">Send the fast setup message one more time.</p><button disabled={dirty||busy||!get('fast_setup')} onClick={()=>run('rearm')}>Send again</button></div>}
       {!query&&g.title==='Perk 10'&&<div className="row"><p className="flex-1">Run one upgrade now, even with the switch off.</p><button disabled={dirty||busy} onClick={()=>run('perk')}>Upgrade now</button></div>}
       {!query&&g.title==='Shop ($shop)'&&<div className="row"><p className="flex-1">Open the shop once and buy what these settings allow, even with the switch off.</p><button disabled={dirty||busy} onClick={()=>run('shop')}>Upgrade now</button></div>}

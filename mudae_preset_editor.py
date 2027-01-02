@@ -30,6 +30,11 @@ try:
         validate_preset,
     )
     from mudae_core.fast_setup import rearm, setup_round
+    from mudae_core.account_state import AccountStateStore, default_state_path
+    from mudae_core.player_stats import account_id
+    from mudae_core.shop_upgrade import (
+        PERK_NAMES as SHOP_PERK_NAMES, STATE_SECTION as SHOP_STATE, normalize_perks, shop_facts,
+    )
     from mudae_core.filters import split_dollar_names
     from mudae_core.key_limit import normalize_scope
     from mudae_core.running_bots import end_process_tree, running_bots, stop as stop_running_bot
@@ -52,6 +57,11 @@ except (ModuleNotFoundError, ImportError) as core_error:
     from mudae_core import SecretStore, active_stagger_seconds, next_stagger_index, prepare_active_presets
     from mudae_core.config import atomic_write_json, load_json, parse_inactive_hours, parse_scheduled_times, validate_preset
     from mudae_core.fast_setup import rearm, setup_round
+    from mudae_core.account_state import AccountStateStore, default_state_path
+    from mudae_core.player_stats import account_id
+    from mudae_core.shop_upgrade import (
+        PERK_NAMES as SHOP_PERK_NAMES, STATE_SECTION as SHOP_STATE, normalize_perks, shop_facts,
+    )
     from mudae_core.filters import split_dollar_names
     from mudae_core.key_limit import normalize_scope
     from mudae_core.running_bots import end_process_tree, running_bots, stop as stop_running_bot
@@ -481,6 +491,106 @@ class ChipListWidget(tk.Frame):
 
     def bind(self, sequence=None, func=None, add=None):
         return self.entry.bind(sequence, func, add)
+
+
+class ShopPerkPicker(tk.Frame):
+    """The ten perks of $shop as a list with arrows; ``chip_widget`` keeps the numbers, the first is bought first.
+
+    While the bot chooses (``auto``), the list is only the order. Otherwise a
+    perk is bought when its box is ticked. ``facts()`` gives the levels and the
+    automatic order the bot last saw.
+    """
+
+    def __init__(self, parent, chip_widget, auto, facts):
+        super().__init__(parent, bg=parent.cget("bg"))
+        self.chip_widget = chip_widget
+        self.auto = auto
+        self.facts = facts
+        self.buttons = {}
+        chip_widget.change_callback = self.refresh
+        auto.trace_add("write", lambda *_: self.refresh())
+        self.refresh()
+
+    def rows(self):
+        """``(perks in line, the others)`` as they are shown."""
+        facts = self.facts()
+        picked = list(normalize_perks(self.chip_widget.chips))
+        if not self.auto.get():
+            return picked, [perk for perk in SHOP_PERK_NAMES if perk not in picked]
+        known = facts["perks"]
+        everything = picked + [perk for perk in facts["order"] if perk not in picked]
+
+        def skipped(perk):
+            fact = known.get(str(perk))
+            return bool(known) and (fact is None or fact["unread"] or not fact["left"])
+
+        return [perk for perk in everything if not skipped(perk)], [perk for perk in everything if skipped(perk)]
+
+    def _store(self, perks):
+        self.chip_widget.chips = [str(perk) for perk in perks]
+        if self.chip_widget.state_callback:
+            self.chip_widget.state_callback()
+        self.chip_widget._redraw_chips()
+
+    def move(self, perk, step):
+        line, rest = self.rows()
+        place = line.index(perk)
+        line.insert(place + step, line.pop(place))
+        # A skipped perk keeps its place among the chosen ones: another account may still need it.
+        picked = normalize_perks(self.chip_widget.chips)
+        self._store(line + [other for other in rest if other in picked] if self.auto.get() else line)
+
+    def toggle(self, perk):
+        picked = list(normalize_perks(self.chip_widget.chips))
+        self._store([other for other in picked if other != perk] if perk in picked else picked + [perk])
+
+    def _level(self, perk, skipped):
+        known = self.facts()["perks"]
+        fact = known.get(str(perk))
+        if not known:
+            return ""
+        if fact is None or fact["unread"]:
+            text = "level not read"
+        elif fact["left"]:
+            return "level {} - {:,} to max".format(fact["level"], fact["left"])
+        else:
+            text = "MAX"
+        return text + (", skipped" if skipped else "")
+
+    def refresh(self):
+        for child in self.winfo_children():
+            child.destroy()
+        self.buttons = {}
+        line, rest = self.rows()
+        auto = bool(self.auto.get())
+        for place, perk in enumerate(line + rest):
+            inside = place < len(line)
+            row = tk.Frame(self, bg=BG_INPUT if inside else BG_PANEL)
+            row.pack(fill=tk.X, pady=1)
+
+            def button(name, text, command, enabled=True):
+                self.buttons[perk, name] = made = tk.Button(
+                    row, text=text, command=command, bg=BG_PANEL, fg=TEXT_MAIN, activebackground=BG_INPUT,
+                    activeforeground=TEXT_MAIN, bd=0, font=("Segoe UI", 9), padx=8, pady=2, cursor="hand2",
+                    state=tk.NORMAL if enabled else tk.DISABLED)
+                made.pack(side=tk.RIGHT, padx=(4, 2), pady=2)
+
+            if not auto:
+                button("buy", "On" if inside else "Off", lambda value=perk: self.toggle(value))
+            if inside:
+                button("down", "↓", lambda value=perk: self.move(value, 1), place < len(line) - 1)
+                button("up", "↑", lambda value=perk: self.move(value, -1), place > 0)
+            tk.Label(row, text=self._level(perk, auto and not inside), bg=row.cget("bg"), fg=TEXT_MUTED,
+                     font=("Segoe UI", 8)).pack(side=tk.RIGHT, padx=6)
+            tk.Label(row, text="{}  Perk {}: {}".format(place + 1 if inside else "-", perk, SHOP_PERK_NAMES[perk][0]),
+                     bg=row.cget("bg"), fg=TEXT_MAIN if inside else TEXT_MUTED, font=("Segoe UI", 9),
+                     anchor=tk.W).pack(side=tk.LEFT, padx=6)
+        if auto and self.chip_widget.chips:
+            self.buttons["automatic"] = reset = tk.Button(
+                self, text="Back to the automatic order", command=lambda: self._store([]), bg=BG_PANEL, fg=TEXT_MAIN,
+                activebackground=BG_INPUT, activeforeground=TEXT_MAIN, bd=0, font=("Segoe UI", 8), padx=8, pady=3,
+                cursor="hand2")
+            reset.pack(anchor=tk.W, pady=(4, 0))
 
 
 class EmojiOptionPicker(tk.Frame):
@@ -1342,6 +1452,7 @@ class PresetEditor:
         self._fast_setup_draft = None
         self._perk10_now_round_draft = None
         self._shop_now_round_draft = None
+        self._shop_facts = shop_facts(None)
         self.widgets = {}  # Store widget references for data binding
         self.settings_fields = []  # References for real-time search/filter
         self.subframe_controls = {}  # Map of subframe -> control_key
@@ -3365,12 +3476,12 @@ class PresetEditor:
         self.add_checkbox(
             shop_frame.content, "shop_auto_pick", "Let the bot choose the perks",
             description="On: raises every perk and skips the maxed ones; the list below is only the order. "
-                        "Off: only the perks in the list are bought.",
+                        "Off: only the perks you turn on are bought.",
         )
         self.add_list_field(
-            shop_frame.content, "shop_perks", "Shop perks, the first is bought first (numbers 1 to 10)",
-            description="When the bot chooses: these come first, then the rest; empty = the fewest spheres left first. "
-                        "When you choose: only these are bought; empty = none.",
+            shop_frame.content, "shop_perks", "Shop perks, the top one is bought first",
+            description="Use the arrows to change the order. When you choose the perks yourself, only those that are on "
+                        "are bought.",
         )
         shop_button_row = tk.Frame(shop_frame.content, bg=self._get_parent_bg(shop_frame.content))
         shop_button_row.pack(fill=tk.X, pady=5)
@@ -3757,6 +3868,10 @@ class PresetEditor:
             picker.pack(fill=tk.X, before=entry)
             self.add_custom_emoji_toggle(container, entry)
 
+        if key == "shop_perks":
+            entry.pack_forget()
+            ShopPerkPicker(container, entry, self.widgets["shop_auto_pick"], lambda: self._shop_facts).pack(fill=tk.X)
+
         self._register_settings_widget(parent, container, label + " " + (description or ""), key)
         self._bind_focus_highlight(entry)
 
@@ -3947,6 +4062,9 @@ class PresetEditor:
             preset_name,
             data.get("tokens") or data.get("token", ""),
         )
+        users = [account_id(token) for token in stored_tokens]
+        self._shop_facts = shop_facts(
+            AccountStateStore(default_state_path(get_base_path())).get(users[0], SHOP_STATE) if users and users[0] else None)
         for key in ["token", "additional_tokens", "prefix", "mudae_prefix", "channel_id", "command_channel_id", "forcedivorce_channel_id",
                     "roll_command", "fast_setup_message",
                     "min_kakera", "delay_seconds", "start_delay", "roll_speed",
