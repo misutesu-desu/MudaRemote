@@ -167,10 +167,10 @@ class ManualCommandsBotTests(unittest.IsolatedAsyncioTestCase):
 
         with mock.patch.object(self.command_channel, "send", new=send_with_echo):
             await self.bot.events["on_ready"]()
-        self.assertEqual(self.command_channel.sent, [DEFAULT_FAST_SETUP_MESSAGE])
+        self.assertEqual(self.command_channel.sent, [DEFAULT_FAST_SETUP_MESSAGE, "$setfooter", "$perstogglebutton 2"])
         await self.receive(DEFAULT_FAST_SETUP_MESSAGE, message_id=8001)
         self.assertIsNone(self.bot.manual_watch.current())
-        await self.receive(DEFAULT_FAST_SETUP_MESSAGE, message_id=8002)
+        await self.receive(DEFAULT_FAST_SETUP_MESSAGE, message_id=8004)
         self.assertEqual(self.bot.manual_watch.current().kind, mc.OTHER)
 
     async def test_cancelled_send_can_still_echo_once(self):
@@ -260,7 +260,7 @@ class ManualCommandsBotTests(unittest.IsolatedAsyncioTestCase):
             mudae_bot.asyncio, "sleep", new=mock.AsyncMock(),
         ):
             await health_tasks[0]
-        self.assertEqual(self.command_channel.sent, [DEFAULT_FAST_SETUP_MESSAGE])
+        self.assertEqual(self.command_channel.sent, [DEFAULT_FAST_SETUP_MESSAGE, "$setfooter", "$perstogglebutton 2"])
         self.assertEqual(self.bot.fast_setup_runner.record()["state"], "sent")
         self.assertEqual(self.roll_channel.sent, [])
 
