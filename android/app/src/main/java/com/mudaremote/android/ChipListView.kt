@@ -26,6 +26,8 @@ class ChipListView(
     context: Context,
     private val key: String,
     initialData: JSONArray?,
+    // Token chips: fingerprint -> Discord username learned at login (AccountNames).
+    private val accountNames: Map<String, String> = emptyMap(),
     private val onListChanged: (JSONArray) -> Unit
 ) : LinearLayout(context) {
 
@@ -268,11 +270,15 @@ class ChipListView(
     }
 
     private fun maskedTokenLabel(item: String): String {
+        val name = AccountNames.nameFor(accountNames, item)
+        if (name.isNotEmpty()) return "Account $name"
         if (item.length < 8) return "Account token (masked)"
         return "Account token ****${item.takeLast(4)}"
     }
 
     private fun maskedTokenDescription(item: String): String {
+        val name = AccountNames.nameFor(accountNames, item)
+        if (name.isNotEmpty()) return "account $name"
         if (item.length < 8) return "masked account token"
         return "account token ending in ${item.takeLast(4)}"
     }

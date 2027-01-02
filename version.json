@@ -8,12 +8,12 @@
     {
       "path": "mudae_bot.py",
       "url": "https://raw.githubusercontent.com/misutesu-desu/MudaRemote/v5.3.24/mudae_bot.py",
-      "sha256": "4ccb39c0091ecf986158e50c9554de3cfd1e76e4ccab3bfe75995fe0172a56f9"
+      "sha256": "b551a5c3f0ce88d67197baf92e0618f258a8857ec9a0b19256c004029b3405b4"
     },
     {
       "path": "mudae_preset_editor.py",
       "url": "https://raw.githubusercontent.com/misutesu-desu/MudaRemote/v5.3.24/mudae_preset_editor.py",
-      "sha256": "94ef90bd15a4b3a9ef155bdc55e8a96e5e69c3867184dfa9f94f6a97437f9a83"
+      "sha256": "02560a0e6f0ca7af3282de949b0532815b4bd46da3a16b994cc12d1c6b1b987d"
     },
     {
       "path": "mudae_core/__init__.py",
@@ -43,7 +43,7 @@
     {
       "path": "mudae_core/runtime.py",
       "url": "https://raw.githubusercontent.com/misutesu-desu/MudaRemote/v5.3.24/mudae_core/runtime.py",
-      "sha256": "e1b136d0280b552f9dd513896db65f8e94f0373702150c07995a6f2d9111a92a"
+      "sha256": "4f5c6adebc0dbb32be8127ce5fc1ea1d7277c630936dbc2414f640021c74b9c4"
     },
     {
       "path": "mudae_core/secrets.py",
@@ -93,7 +93,7 @@
     {
       "path": "mudae_core/bot_runtime.py",
       "url": "https://raw.githubusercontent.com/misutesu-desu/MudaRemote/v5.3.24/mudae_core/bot_runtime.py",
-      "sha256": "a36146c7e7b94af7e801b750e56c66da72ceb8ef649fe609b0d431a591a67113"
+      "sha256": "96cfb8d3f99389457de2ee5566468f7584d2422b64dfd4925e6a6867036b8550"
     },
     {
       "path": "mudae_core/worker.py",
@@ -214,6 +214,11 @@
       "path": "mudae_core/running_bots.py",
       "url": "https://raw.githubusercontent.com/misutesu-desu/MudaRemote/v5.3.24/mudae_core/running_bots.py",
       "sha256": "2dff8071b29adc04c3fc66d44d7975fc0d660cfa3abe7a19a32d078a92d6e44a"
+    },
+    {
+      "path": "mudae_core/account_names.py",
+      "url": "https://raw.githubusercontent.com/misutesu-desu/MudaRemote/v5.3.24/mudae_core/account_names.py",
+      "sha256": "8b17925c8a617ca402046f1eddcb06afc0a2107bff920038181c8ec35dc6195e"
     }
   ],
   "apk_version": "1.2.37",

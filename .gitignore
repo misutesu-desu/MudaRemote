@@ -1,6 +1,7 @@
 # Local credentials and user configuration
 .mudae-secrets.json
 presets.json
+account_state.json
 /.agents/
 /memory-bank/
 /wiki.txt
