@@ -58,7 +58,7 @@
     {
       "path": "mudae_core/spheres.py",
       "url": "https://raw.githubusercontent.com/misutesu-desu/MudaRemote/v5.3.24/mudae_core/spheres.py",
-      "sha256": "39e5b3773a89747481deeb6143d1494e256b5ac642a3d564c6f16c3044fba40c"
+      "sha256": "97858e65726755560587f424b87b9bcd4546981ab90910ad5fc24129d7ea95eb"
     },
     {
       "path": "mudae_core/filters.py",
@@ -123,7 +123,7 @@
     {
       "path": "mudae_core/sphere_runtime.py",
       "url": "https://raw.githubusercontent.com/misutesu-desu/MudaRemote/v5.3.24/mudae_core/sphere_runtime.py",
-      "sha256": "86c77bae7d33361da8239b2d1b1412d4cd035c4e82a821c3611171e3ca40bd9a"
+      "sha256": "b1e814083dca88bdd1c0e400637299b8ae28ec74c0f0b7bbab927d8b90aa0b1e"
     },
     {
       "path": "requirements.txt",
@@ -194,6 +194,10 @@
       "path": "mudae_core/loop_watchdog.py",
       "url": "https://raw.githubusercontent.com/misutesu-desu/MudaRemote/v5.3.24/mudae_core/loop_watchdog.py",
       "sha256": "adc048ac16a17d8b5a85e2cf43b75516add7bd2617da3010ebaaf8cbfdeda2f1"
+    },
+    {
+      "path": "mudae_core/oc_solver.py",
+      "sha256": "a0ef7f7970f76b25d9c99deb815a5e125a1d1f6a652340b1c9f102b001b52d3f"
     },
     {
       "path": "mudae_core/player.json",
