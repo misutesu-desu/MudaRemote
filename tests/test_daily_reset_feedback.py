@@ -376,7 +376,8 @@ class PreRollStatusTests(unittest.IsolatedAsyncioTestCase):
         check = mock.AsyncMock()
         scope = dict(client=bot, datetime=datetime, timezone=datetime.timezone.utc,
                      status_dirty_fields=mudae_bot.status_dirty_fields,
-                     mark_status_dirty=mudae_bot.mark_status_dirty, check_status=check)
+                     mark_status_dirty=mudae_bot.mark_status_dirty, check_status=check,
+                     hour_question=lambda: SimpleNamespace(allowed=False))
         exec(production_functions('refresh_status_before_rolls'), scope)
         self.assertTrue(await scope['refresh_status_before_rolls'](object(), bot.current_roll_cycle_id))
         check.assert_not_awaited()

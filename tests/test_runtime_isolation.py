@@ -12,6 +12,7 @@ from unittest.mock import patch
 
 import mudae_bot
 from mudae_core.bot_runtime import BotInstance
+from tests.fresh_state import forget_everything
 from tests.test_snipe_startup import _Bot
 
 
@@ -38,6 +39,7 @@ class _RuntimeClient(_Bot):
 class RuntimeIsolationTests(unittest.TestCase):
     def test_desktop_runner_disables_duplicate_discord_log_handler(self):
         client = _RuntimeClient(lambda *_args: None)
+        forget_everything()
         mudae_bot._mobile_runtime_stop_event.clear()
         with patch.object(mudae_bot.commands, "Bot", return_value=client), \
              patch.object(mudae_bot, "IS_TERMUX", False):
@@ -124,6 +126,7 @@ with patch.object(mudae_bot, "atomic_write_json", side_effect=denied) as writes,
             raise RuntimeError("client startup failed for " + token)
 
         client = _RuntimeClient(on_run)
+        forget_everything()
         mudae_bot._mobile_runtime_stop_event.clear()
         try:
             with patch.object(mudae_bot.commands, "Bot", new=lambda *args, **kwargs: client), \
@@ -143,6 +146,7 @@ with patch.object(mudae_bot, "atomic_write_json", side_effect=denied) as writes,
                 self.assertTrue(instance.stop(timeout=2))
                 self.assertTrue(client.closed)
         finally:
+            forget_everything()
             mudae_bot._mobile_runtime_stop_event.clear()
 
         serialized_events = repr([(event.event_type, event.data) for event in events])

@@ -136,7 +136,7 @@ class LivePresetReload:
             return True
         if any(getattr(self.client, name, False) for name in (
             "is_processing_cycle", "is_actively_rolling", "is_claiming",
-            "_us_in_flight", "_rt_command_in_flight",
+            "_rt_command_in_flight",
         )):
             return True
         for name in ("_sphere_game_lock", "_kakera_action_lock", "_farm_release_lock"):

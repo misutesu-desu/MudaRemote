@@ -5,6 +5,7 @@ from unittest import mock
 
 import mudae_bot
 from tests.test_snipe_startup import _Bot, _Channel
+from tests.fresh_state import forget_everything
 
 
 class LootLifecycleTests(unittest.IsolatedAsyncioTestCase):
@@ -12,6 +13,7 @@ class LootLifecycleTests(unittest.IsolatedAsyncioTestCase):
         bot = _Bot()
         bot.process_commands = mock.AsyncMock()
         bot.run = mock.Mock()
+        forget_everything()
         mudae_bot._mobile_runtime_stop_event.clear()
         with mock.patch.object(mudae_bot.commands, "Bot", return_value=bot):
             mudae_bot.run_bot("loot-test", {

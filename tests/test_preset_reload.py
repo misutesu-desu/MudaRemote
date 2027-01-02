@@ -156,6 +156,8 @@ class ProductionReloadTests(unittest.IsolatedAsyncioTestCase):
         from tests.test_snipe_startup import _Bot
         client = _Bot()
         client.run = mock.Mock()
+        from tests.fresh_state import forget_everything
+        forget_everything()
         mudae_bot._mobile_runtime_stop_event.clear()
         with mock.patch.object(mudae_bot.commands, "Bot", return_value=client):
             mudae_bot.run_bot("profile #2", {**BASE, "token": "dummy", "_source_preset_name": "profile"})

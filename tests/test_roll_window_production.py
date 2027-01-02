@@ -12,6 +12,7 @@ from mudae_core.runtime import (
     reconcile_authoritative_current_roll_count,
 )
 from mudae_core.status import ResetAnchor, status_refresh_reasons
+from tests.fresh_state import forget_everything
 
 
 class _Handle:
@@ -82,6 +83,7 @@ class _Channel:
 
 def _build_runtime(**preset_overrides):
     bot = _Bot()
+    forget_everything()
     mudae_bot._mobile_runtime_stop_event.clear()
     with mock.patch.object(mudae_bot.commands, "Bot", return_value=bot):
         mudae_bot.run_bot(

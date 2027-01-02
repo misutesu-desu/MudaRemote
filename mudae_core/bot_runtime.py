@@ -633,6 +633,9 @@ class BotInstance:
                     finally:
                         async def cleanup():
                             client._runtime_stopping = True
+                            save_known_status = getattr(client, "_save_known_status", None)
+                            if save_known_status is not None:
+                                save_known_status()
                             for event_name in ("_runtime_state_event", "_immediate_check_event"):
                                 event = getattr(client, event_name, None)
                                 if event is not None:

@@ -101,7 +101,7 @@ class DkScheduleRuntimeTests(unittest.IsolatedAsyncioTestCase):
         bot.dk_schedule_time = due.strftime('%H:%M')
         bot.dk_schedule_utc_offset = offset
         await self.run_status(bot, channel)
-        self.assertEqual(channel.sent[:2], ['$tu', '$dk'])
+        self.assertEqual(channel.sent, ['$dk'])
         self.assertEqual(bot._last_scheduled_dk_window, (zone_now(offset).date(), due.strftime('%H:%M')))
 
     async def test_due_schedule_skips_timing_variation(self):
@@ -113,7 +113,7 @@ class DkScheduleRuntimeTests(unittest.IsolatedAsyncioTestCase):
         bot.roll_reset_at_utc = datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(minutes=26)
         with mock.patch.object(mudae_bot.random, 'uniform', return_value=40 * 60):
             await self.run_status(bot, channel)
-        self.assertEqual(channel.sent[:2], ['$tu', '$dk'])
+        self.assertEqual(channel.sent, ['$dk'])
 
     async def test_timing_variation_still_delays_a_routine_tu(self):
         bot, channel = self.waiting_bot(last_window=(datetime.date.today(), '00:00'))

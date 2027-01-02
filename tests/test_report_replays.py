@@ -62,7 +62,6 @@ class SavedRollReplay(unittest.IsolatedAsyncioTestCase):
         bot.auto_us_stop_on_claim = False
         bot.bulk_us_enabled = False
         bot.us_pulled_this_cycle = 0
-        bot._us_in_flight = False
         bot._us_retry_after = 0.0
         bot.auto_rolls_enabled = False
         _, sent = _send_auto_us(bot, [True])

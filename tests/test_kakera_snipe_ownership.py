@@ -5,6 +5,7 @@ import unittest
 from unittest import mock
 
 import mudae_bot
+from tests.fresh_state import forget_everything
 
 
 class _Handle:
@@ -87,6 +88,7 @@ def _create_test_client(
     **preset_options,
 ):
     bot = _Bot(user_id=7001, user_name="snipe-bot")
+    forget_everything()
     mudae_bot._mobile_runtime_stop_event.clear()
     with mock.patch.object(mudae_bot.commands, "Bot", return_value=bot):
         mudae_bot.run_bot(

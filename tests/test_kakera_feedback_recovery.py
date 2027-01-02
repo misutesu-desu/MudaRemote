@@ -8,6 +8,7 @@ from unittest import mock
 import mudae_bot
 from mudae_core.coordinator import GlobalIntervalCoordinator
 from mudae_core.status import clear_status_dirty, status_dirty_fields
+from mudae_core.status_keeper import HourlyQuestion
 from tests.test_kakera_snipe_ownership import _create_test_client, _build_roll_message, _Channel
 
 
@@ -53,13 +54,14 @@ class KakeraFeedbackRecoveryTests(unittest.IsolatedAsyncioTestCase):
                 self.bot._tu_response_future.set_result(snapshot)
             return SimpleNamespace(id=len(self.command_channel.sent))
         self.command_channel.send = send
+        self.bot.status_keeper.question = HourlyQuestion()  # each of these is an hour of its own
         self.bot.last_tu_snapshot_complete = False
         self.bot.last_tu_query_utc = None
         self.bot._tu_next_allowed_monotonic = 0
         await self.bot._runtime_check_status(self.bot, self.channel, '$', proceed_to_rolls=False)
         self.assertIn('$tu', self.command_channel.sent)
 
-    async def chaos_result(self, suffix='', message_id=9200):
+    async def chaos_result(self, suffix='', message_id=9200, power=80):
         self.bot.kakera_emojis = self.bot.chaos_emojis = ['kakeraC']
         msg, button = _build_roll_message(
             self.channel, message_id, self.bot.user.id, self.bot.user.name, 'kakeraC',
@@ -73,7 +75,7 @@ class KakeraFeedbackRecoveryTests(unittest.IsolatedAsyncioTestCase):
         button.click.side_effect = result
         await self.bot.events['on_message'](msg)
         button.click.assert_awaited_once()
-        self.assertEqual(self.bot.current_dk_power, 80)
+        self.assertEqual(self.bot.current_dk_power, power)
 
     async def test_unknown_reaction_uses_power_not_false_cooldown(self):
         self.bot.kakera_react_available = None
@@ -138,30 +140,27 @@ class KakeraFeedbackRecoveryTests(unittest.IsolatedAsyncioTestCase):
         await bot.events['on_message'](msg)
         button.click.assert_awaited_once()
 
-    async def test_same_message_discount_reconciles_without_early_dk(self):
+    async def test_same_message_discount_is_counted_without_early_dk(self):
         bot = self.bot
         bot.auto_dk_enabled = bot.dk_power_management = True
         bot.auto_dk_min_power = 90
         bot.dk_stock_count = 1
-        await self.chaos_result(DISCOUNT.replace('50%', '**50%**'))
-        self.assertIn('power', status_dirty_fields(bot))
-        self.assertNotIn('$dk', self.command_channel.sent)
-        await self.status(power=90)
-        self.assertEqual(bot.current_dk_power, 90)
+        # Half of the click came back: no $tu is needed to know it.
+        await self.chaos_result(DISCOUNT.replace('50%', '**50%**'), power=90)
         self.assertNotIn('power', status_dirty_fields(bot))
-        # Duplicate receipt cannot re-arm the consumed context.
+        self.assertEqual(self.command_channel.sent, [])
+        # A duplicate receipt is not counted twice.
         await bot.events['on_message'](self.content(DISCOUNT))
-        self.assertNotIn('power', status_dirty_fields(bot))
+        self.assertEqual(bot.current_dk_power, 90)
 
     async def test_followup_discount_survives_extra_roll_bonus(self):
         self.bot.rolling_enabled = True
         await self.chaos_result()
-        self.assertNotIn('power', status_dirty_fields(self.bot))
         before = self.bot.rolls_left
         await self.bot.events['on_message'](self.content('+5 rolls this hour.'))
         self.assertEqual(self.bot.rolls_left, before + 5)
         await self.bot.events['on_message'](self.content(DISCOUNT))
-        self.assertIn('power', status_dirty_fields(self.bot))
+        self.assertEqual(self.bot.current_dk_power, 90)
 
     async def test_foreign_channel_expired_and_unrelated_bonus_do_not_reconcile(self):
         await self.chaos_result()
@@ -170,10 +169,8 @@ class KakeraFeedbackRecoveryTests(unittest.IsolatedAsyncioTestCase):
             self.content('50% discount on another item'),
         ):
             await self.bot.events['on_message'](message)
-            self.assertNotIn('power', status_dirty_fields(self.bot))
         with mock.patch.object(mudae_bot.time, 'monotonic', return_value=time.monotonic() + 11):
             await self.bot.events['on_message'](self.content(DISCOUNT))
-        self.assertNotIn('power', status_dirty_fields(self.bot))
         self.assertEqual(self.bot.current_dk_power, 80)
 
     async def test_foreign_reward_breaks_anonymous_bonus_attribution(self):
@@ -182,7 +179,6 @@ class KakeraFeedbackRecoveryTests(unittest.IsolatedAsyncioTestCase):
             '<:kakeraC:123> **someone-else +150** ($k)\n' + DISCOUNT,
         ))
         await self.bot.events['on_message'](self.content(DISCOUNT))
-        self.assertNotIn('power', status_dirty_fields(self.bot))
         self.assertEqual(self.bot.current_dk_power, 80)
 
     async def test_discount_during_status_send_invalidates_old_power(self):
@@ -190,10 +186,7 @@ class KakeraFeedbackRecoveryTests(unittest.IsolatedAsyncioTestCase):
         async def discount_during_send():
             await self.bot.events['on_message'](self.content(DISCOUNT))
         await self.status(power=80, during_send=discount_during_send)
-        self.assertIn('power', status_dirty_fields(self.bot))
-        await self.status(power=90)
         self.assertEqual(self.bot.current_dk_power, 90)
-        self.assertNotIn('power', status_dirty_fields(self.bot))
 
 
 if __name__ == '__main__':
