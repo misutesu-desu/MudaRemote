@@ -49,7 +49,7 @@ export const categories:Category[] = [
  ]},
  {title:'Keys and divorce',hint:'Key farming, the farming loop and automatic divorces.',groups:[
   {title:'Keys',keys:['key_mode']},
-  {title:'Kakera farming loop',keys:['farm_character_enabled','farm_characters','forcedivorce_channel_id','farm_forcedivorce_before_roll','farm_forcedivorce_after_claim','farm_forcedivorce_after_other_claim']},
+  {title:'Kakera farming loop',keys:['farm_character_enabled','farm_characters','forcedivorce_channel_id','farm_forcedivorce_before_roll','farm_forcedivorce_after_claim','farm_forcedivorce_after_other_claim','farm_alts_claim_normally','farm_accounts']},
   {title:'Auto-divorce',keys:['auto_divorce_enabled','auto_divorce_max_kakera','auto_divorce_series','auto_divorce_protect_wishes','auto_divorce_blacklist','auto_divorce_blacklist_series']},
  ]},
  {title:'Timing',hint:'Reset times, breaks and random delays.',groups:[
@@ -96,6 +96,7 @@ export const needs:Record<string,string> = {
  auto_divorce_max_kakera:'auto_divorce_enabled', auto_divorce_series:'auto_divorce_enabled', auto_divorce_protect_wishes:'auto_divorce_enabled',
  auto_divorce_blacklist:'auto_divorce_enabled', auto_divorce_blacklist_series:'auto_divorce_enabled',
  humanization_window_minutes:'humanization_enabled', humanization_inactivity_seconds:'humanization_enabled',
+ farm_alts_claim_normally:'farm_character_enabled', farm_accounts:'farm_character_enabled',
  fast_setup_message:'fast_setup',
  debug_log_categories:'debug_mode',
 }

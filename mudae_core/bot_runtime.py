@@ -895,6 +895,7 @@ class RuntimeManager:
             instance_id = self.start_instance(
                 preset_name=account_name,
                 preset_data={**copy.deepcopy(preset_data), "_source_preset_name": preset_name,
+                             "_account_index": idx,
                              "persistent_stagger_seconds": active_stagger_seconds(start_index + idx - 1)},
                 credentials={"token": token},
                 instance_id=f"{preset_name.replace(' ', '-')}-{idx}",
